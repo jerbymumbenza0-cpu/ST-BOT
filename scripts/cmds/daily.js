@@ -34,6 +34,55 @@ function fitText(ctx, text, maxWidth, startSize, minSize, weight = "") {
 	return out;
 }
 
+function splitNameIntoTwoLines(ctx, name, maxWidth, fontSize, weight = "bold") {
+	const clean = String(name || "Membre").trim().replace(/\s+/g, " ");
+	ctx.font = `${weight ? `${weight} ` : ""}${fontSize}px Sans`;
+
+	if (ctx.measureText(clean).width <= maxWidth) {
+		return [clean];
+	}
+
+	const words = clean.split(" ");
+	if (words.length === 1) {
+		return [fitText(ctx, clean, maxWidth, fontSize, 11, weight)];
+	}
+
+	let bestSplit = [words.slice(0, -1).join(" "), words[words.length - 1]];
+	let bestDiff = Infinity;
+
+	for (let i = 1; i < words.length; i++) {
+		const line1 = words.slice(0, i).join(" ");
+		const line2 = words.slice(i).join(" ");
+		const w1 = ctx.measureText(line1).width;
+		const w2 = ctx.measureText(line2).width;
+		const diff = Math.abs(w1 - w2);
+		if (diff < bestDiff) {
+			bestDiff = diff;
+			bestSplit = [line1, line2];
+		}
+	}
+
+	return [
+		fitText(ctx, bestSplit[0], maxWidth, fontSize, 11, weight),
+		fitText(ctx, bestSplit[1], maxWidth, fontSize, 11, weight)
+	];
+}
+
+function drawMultilineCenteredName(ctx, name, cx, topY, maxWidth, color, fontSize = 14) {
+	const lines = splitNameIntoTwoLines(ctx, name, maxWidth, fontSize, "bold");
+	ctx.save();
+	ctx.textAlign = "center";
+	ctx.fillStyle = color;
+	ctx.font = `bold ${fontSize}px Sans`;
+	ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
+	ctx.shadowBlur = 4;
+
+	lines.forEach((line, idx) => {
+		ctx.fillText(line, cx, topY + idx * (fontSize + 4));
+	});
+	ctx.restore();
+}
+
 function drawRoundedRect(ctx, x, y, w, h, r) {
 	const radius = Math.min(r, w / 2, h / 2);
 	ctx.beginPath();
@@ -324,9 +373,9 @@ function renderGiftAlreadyFrame(ctx, w, h, img, { userName, nextTimeStr }, phase
 
 	drawCyberGrid(ctx, w, h, "rgba(251, 113, 133, 0.06)", 32);
 
-	const avRadius = 66;
+	const avRadius = 56;
 	const cx = 104;
-	const cy = h / 2;
+	const cy = 92;
 
 	const radial = ctx.createRadialGradient(cx, cy, 12, cx, cy, 140);
 	radial.addColorStop(0, glow);
@@ -358,18 +407,8 @@ function renderGiftAlreadyFrame(ctx, w, h, img, { userName, nextTimeStr }, phase
 
 	drawAvatarCircle(ctx, img, cx, cy, avRadius, accent, glow);
 
-	ctx.save();
-	drawRoundedRect(ctx, cx - 54, cy + avRadius - 8, 108, 24, 12);
-	ctx.fillStyle = "#1f0b18";
-	ctx.fill();
-	ctx.strokeStyle = accent;
-	ctx.lineWidth = 1.5;
-	ctx.stroke();
-	ctx.textAlign = "center";
-	ctx.fillStyle = softAccent;
-	ctx.font = "bold 11px Sans";
-	ctx.fillText("COOLDOWN 24H", cx, cy + avRadius + 8);
-	ctx.restore();
+	// Nom complet sous le profil (jusqu'à 2 lignes centrées)
+	drawMultilineCenteredName(ctx, userName, cx, cy + avRadius + 22, 164, "#ffffff", 13.5);
 
 	const px = 204;
 	const py = 24;
@@ -446,9 +485,9 @@ function renderGiftResetFrame(ctx, w, h, img, { userName }, phase = 0.25) {
 
 	drawCyberGrid(ctx, w, h, "rgba(34, 211, 238, 0.06)", 32);
 
-	const avRadius = 66;
+	const avRadius = 56;
 	const cx = 104;
-	const cy = h / 2;
+	const cy = 92;
 
 	const radial = ctx.createRadialGradient(cx, cy, 12, cx, cy, 145);
 	radial.addColorStop(0, glow);
@@ -480,18 +519,8 @@ function renderGiftResetFrame(ctx, w, h, img, { userName }, phase = 0.25) {
 
 	drawAvatarCircle(ctx, img, cx, cy, avRadius, accent, glow);
 
-	ctx.save();
-	drawRoundedRect(ctx, cx - 50, cy + avRadius - 8, 100, 24, 12);
-	ctx.fillStyle = "#06202e";
-	ctx.fill();
-	ctx.strokeStyle = accent;
-	ctx.lineWidth = 1.5;
-	ctx.stroke();
-	ctx.textAlign = "center";
-	ctx.fillStyle = softAccent;
-	ctx.font = "bold 11px Sans";
-	ctx.fillText("COMPTEUR OK", cx, cy + avRadius + 8);
-	ctx.restore();
+	// Nom complet sous le profil (jusqu'à 2 lignes centrées)
+	drawMultilineCenteredName(ctx, userName, cx, cy + avRadius + 22, 164, "#ffffff", 13.5);
 
 	const px = 204;
 	const py = 24;
@@ -551,12 +580,12 @@ async function generateGiftResetImage(payload) {
 	return renderCanvasToFile(w, h, "daily_reset", 0.25, (ctx, phase) => {
 		renderGiftResetFrame(ctx, w, h, img, payload, phase);
 	});
-			}
-			module.exports = {
+}
+module.exports = {
 	config: {
 		name: "daily",
 		aliases: ["quotidien", "bonus"],
-		version: "4.1",
+		version: "4.2",
 		author: "Pedro",
 		countDown: 2,
 		role: 0,
@@ -867,4 +896,4 @@ async function generateGiftResetImage(payload) {
 		}
 	}
 };
-							 
+			
