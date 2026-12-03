@@ -42,8 +42,8 @@ function parseAmount(input) {
 
 const LIMIT_INTERVAL_HOURS = 1;
 const MAX_PLAYS = 100;
-const MAX_BET = 10_000_000;
-const MIN_BET = 1000;
+const MAX_BET = 1_000_000_000; // 1B
+const MIN_BET = 1;             // 1$
 
 const WHEEL_SEGMENTS = [
   { label: "🏆 JACKPOT", multiplier: 25, probability: 0.015, type: "jackpot", emoji: "🏆", color: "#FFD700" },
@@ -70,7 +70,7 @@ module.exports = {
   config: {
     name: "wheel",
     aliases: ["roue", "fortune"],
-    version: "5.0",
+    version: "5.1",
     author: "Christus",
     countDown: 5,
     role: 0,
@@ -95,12 +95,12 @@ module.exports = {
     const sub = args[0]?.toLowerCase();
 
     if (sub === "info") {
-      const infoMsg = `${fonts.bold("🎡 ROUE DE LA FORTUNE v5.0")}\n━━━━━━━━━━━━━━━━━━━━\n` +
+      const infoMsg = `${fonts.bold("🎡 ROUE DE LA FORTUNE v5.1")}\n━━━━━━━━━━━━━━━━━━━━\n` +
         `💰 Mise : ${formatMoney(MIN_BET)} → ${formatMoney(MAX_BET)}\n` +
         `🎯 Limite : ${MAX_PLAYS} tours / ${LIMIT_INTERVAL_HOURS}h\n` +
         `🏆 Jackpot progressif (2% des mises)\n\n` +
         `${fonts.bold("🎯 SEGMENTS")}\n` +
-        WHEEL_SEGMENTS.map(s => `   ${s.emoji} ${s.label} x${s.multiplier} (${(s.probability*100).toFixed(1)}%)`).join("\n") +
+        WHEEL_SEGMENTS.map(s => `   ${s.emoji} ${s.label} x${s.multiplier} (${(s.probability * 100).toFixed(1)}%)`).join("\n") +
         `\n\n${fonts.bold("✨ ÉVÉNEMENTS SPÉCIAUX")}\n` +
         `• Multiplicateurs aléatoires (x2-x3)\n` +
         `• Bonus de série\n` +
@@ -121,7 +121,7 @@ module.exports = {
         totalSpins: 0, totalWon: 0, totalWagered: 0, biggestWin: 0,
         currentStreak: 0, highestStreak: 0, jackpotsWon: 0, lastSpins: []
       };
-      const winRate = stats.totalSpins ? ((stats.totalWon / stats.totalWagered) * 100).toFixed(2) : 0;
+      const winRate = stats.totalWagered ? ((stats.totalWon / stats.totalWagered) * 100).toFixed(2) : 0;
       const statsMsg = `${fonts.bold("📊 VOS STATISTIQUES")}\n━━━━━━━━━━━━━━━━━━━━\n` +
         `🎡 Tours : ${stats.totalSpins}\n` +
         `💰 Gains totaux : ${formatMoney(stats.totalWon)}\n` +
@@ -142,7 +142,13 @@ module.exports = {
         const stats = u.data?.wheelStats;
         if (stats && stats.totalSpins > 0) {
           const netProfit = (stats.totalWon || 0) - (stats.totalWagered || 0);
-          leaderboard.push({ name: u.name || "Inconnu", netProfit, totalWon: stats.totalWon, totalSpins: stats.totalSpins, jackpots: stats.jackpotsWon || 0 });
+          leaderboard.push({
+            name: u.name || "Inconnu",
+            netProfit,
+            totalWon: stats.totalWon,
+            totalSpins: stats.totalSpins,
+            jackpots: stats.jackpotsWon || 0
+          });
         }
       }
       leaderboard.sort((a, b) => b.netProfit - a.netProfit);
@@ -186,7 +192,10 @@ module.exports = {
     if ((user.money || 0) < bet) return message.reply(fonts.bold(`❌ Solde insuffisant. Vous avez ${formatMoney(user.money)}.`));
 
     const now = Date.now();
-    let wheelStats = user.data.wheelStats || { totalSpins: 0, totalWon: 0, totalWagered: 0, biggestWin: 0, currentStreak: 0, highestStreak: 0, jackpotsWon: 0, lastSpins: [] };
+    let wheelStats = user.data.wheelStats || {
+      totalSpins: 0, totalWon: 0, totalWagered: 0, biggestWin: 0,
+      currentStreak: 0, highestStreak: 0, jackpotsWon: 0, lastSpins: []
+    };
     let validSpins = (wheelStats.lastSpins || []).filter(t => now - t < LIMIT_INTERVAL_HOURS * 3600 * 1000);
     if (validSpins.length >= MAX_PLAYS) {
       const nextTime = new Date(validSpins[0] + LIMIT_INTERVAL_HOURS * 3600 * 1000);
@@ -198,11 +207,13 @@ module.exports = {
     wheelStats.totalWagered = (wheelStats.totalWagered || 0) + bet;
     wheelStats.lastSpins = validSpins.slice(-MAX_PLAYS);
 
-    await usersData.set(senderID, { money: user.money - bet, data: { ...user.data, wheelStats } });
-
     const jackpotContribution = Math.floor(bet * 0.02);
     let currentJackpot = (user.data.progressiveJackpot || 0) + jackpotContribution;
-    await usersData.set(senderID, { "data.progressiveJackpot": currentJackpot });
+
+    await usersData.set(senderID, {
+      money: user.money - bet,
+      data: { ...user.data, wheelStats, progressiveJackpot: currentJackpot }
+    });
 
     const animMsg = await message.reply(fonts.sansSerif("🎡 Lancement de la roue..."));
     await new Promise(r => setTimeout(r, 500));
@@ -213,7 +224,7 @@ module.exports = {
 
     let rand = Math.random();
     let cumul = 0;
-    let result = null;
+    let result = WHEEL_SEGMENTS[WHEEL_SEGMENTS.length - 1];
     for (const seg of WHEEL_SEGMENTS) {
       cumul += seg.probability;
       if (rand < cumul) { result = { ...seg }; break; }
@@ -234,8 +245,8 @@ module.exports = {
     let specialBonus = 0;
 
     if (result.type === "jackpot") {
-      jackpotWin = Math.floor(currentJackpot * (0.5 + Math.random()));
-      await usersData.set(senderID, { "data.progressiveJackpot": 0, "data.wheelStats.jackpotsWon": (wheelStats.jackpotsWon || 0) + 1 });
+      jackpotWin = Math.floor(currentJackpot * (0.5 + Math.random() * 1.5));
+      currentJackpot = 0;
     }
 
     if (result.type === "bankrupt") {
@@ -255,7 +266,10 @@ module.exports = {
     wheelStats.highestStreak = highestStreak;
     if (result.type === "jackpot") wheelStats.jackpotsWon = (wheelStats.jackpotsWon || 0) + 1;
 
-    await usersData.set(senderID, { money: finalBalance, "data.wheelStats": wheelStats });
+    await usersData.set(senderID, {
+      money: finalBalance,
+      data: { ...user.data, wheelStats, progressiveJackpot: currentJackpot }
+    });
 
     let resultMsg = `${fonts.bold("🎡 RÉSULTAT DE LA ROUE")}\n━━━━━━━━━━━━━━━━━━━━\n` +
       `🎯 Segment : ${result.emoji} ${result.label}\n` +
@@ -278,7 +292,7 @@ module.exports = {
 
     if (result.type === "jackpot") {
       await new Promise(r => setTimeout(r, 1000));
-      await message.reply(fonts.bold(`🎊 🎊 🎊 JACKPOT GÉANT ! ${jackpotWin.toLocaleString()} coins gagnés ! 🎊 🎊 🎊`));
+      await message.reply(fonts.bold(`🎊 🎊 🎊 JACKPOT GÉANT ! ${formatMoney(jackpotWin)} gagnés ! 🎊 🎊 🎊`));
     } else if (totalWinnings > bet * 3) {
       await new Promise(r => setTimeout(r, 800));
       await message.reply(fonts.bold("🎉 VICTOIRE ÉCLATANTE ! LA ROUE VOUS SOURIT ! 🎉"));
