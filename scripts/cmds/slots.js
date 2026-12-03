@@ -515,5 +515,4 @@ function winTypePreview(result) {
   if (payouts[joined]) return true;
   if (payouts[result[0] + result[1]] || payouts[result[1] + result[2]]) return true;
   return false;
-    }
-      
+            }
