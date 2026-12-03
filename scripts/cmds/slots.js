@@ -5,10 +5,13 @@ const GIFEncoder = require("gif-encoder-2");
 const twemoji = require("twemoji");
 const fetch = require("node-fetch");
 
+const DEFAULT_MIN_BET = 1;
+const DEFAULT_MAX_BET = 1_000_000_000;
+const DEFAULT_BET = 10_000;
+
 // --- Game Configuration ---
 const symbols = ["🍒", "🍋", "🍊", "🍉", "⭐", "🔔", "💎", "7️⃣"];
 
-// Récompenses (multiplicateurs) augmentées
 const payouts = {
   "7️⃣7️⃣7️⃣": 500,
   "💎💎💎": 250,
@@ -44,13 +47,13 @@ function generateWeightedReelStrip() {
   for (const [symbol, weight] of Object.entries(weights)) {
     for (let i = 0; i < weight; i++) weightedStrip.push(symbol);
   }
-  // Shuffle
   for (let i = weightedStrip.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [weightedStrip[i], weightedStrip[j]] = [weightedStrip[j], weightedStrip[i]];
   }
   return weightedStrip;
 }
+
 const weightedReelStrips = [
   generateWeightedReelStrip(),
   generateWeightedReelStrip(),
@@ -74,8 +77,7 @@ async function preloadEmojis() {
       }
 
       const buffer = await response.buffer();
-      const img = await loadImage(buffer);
-      emojiCache[emoji] = img;
+      emojiCache[emoji] = await loadImage(buffer);
     } catch (error) {
       console.warn(`Failed to load emoji ${emoji}: ${error.message}`);
       const tempCanvas = createCanvas(72, 72);
@@ -114,19 +116,59 @@ function drawEmoji(ctx, x, y, emoji, size = 70) {
   ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
 }
 
-// --- Shorten Number Helper ---
-const units = ["", "K", "M", "B", "T", "Q", "S", "O", "N", "D"];
+// --- Money Formatting & Parsing ---
+function formatMoney(amount) {
+  if (isNaN(amount) || amount === null || amount === undefined) return "0$";
+  amount = Number(amount);
+  if (!isFinite(amount)) return amount > 0 ? "∞$" : "-∞$";
 
-function shortenNumber(num) {
-  if (typeof num !== "number") num = Number(num) || 0;
-  if (num < 1000) return String(num);
-  let unitIndex = 0;
-  let n = num;
-  while (n >= 1000 && unitIndex < units.length - 1) {
-    n /= 1000;
-    unitIndex++;
+  const scales = [
+    { value: 1e18, suffix: "Qi" },
+    { value: 1e15, suffix: "Qa" },
+    { value: 1e12, suffix: "T" },
+    { value: 1e9, suffix: "B" },
+    { value: 1e6, suffix: "M" },
+    { value: 1e3, suffix: "K" }
+  ];
+
+  const scale = scales.find((s) => Math.abs(amount) >= s.value);
+  if (scale) {
+    const scaled = (amount / scale.value).toFixed(2);
+    const clean = scaled.endsWith(".00") ? scaled.slice(0, -3) : scaled;
+    return `${amount < 0 ? "-" : ""}${clean}${scale.suffix}$`;
   }
-  return n.toFixed(2).replace(/\.?0+$/, "") + units[unitIndex];
+
+  return `${Math.floor(amount).toLocaleString("en-US")}$`;
+}
+
+function parseBetInput(input, balance, maxBet) {
+  if (!input) return DEFAULT_BET;
+  const cleaned = String(input).trim().toLowerCase().replace(/[$€£,\s]/g, "");
+
+  if (["all", "tout", "max"].includes(cleaned)) {
+    return Math.min(Math.floor(balance), maxBet);
+  }
+  if (["half", "moitie", "moitié", "demi"].includes(cleaned)) {
+    return Math.floor(balance / 2);
+  }
+
+  const match = cleaned.match(/^(\d+(?:\.\d+)?)([kmbtq]?)$/);
+  if (!match) return NaN;
+
+  let value = parseFloat(match[1]);
+  const multipliers = {
+    k: 1e3,
+    m: 1e6,
+    b: 1e9,
+    t: 1e12,
+    q: 1e15
+  };
+
+  if (match[2] && multipliers[match[2]]) {
+    value *= multipliers[match[2]];
+  }
+
+  return Number.isFinite(value) ? Math.floor(value) : NaN;
 }
 
 // --- Game Functions ---
@@ -144,22 +186,31 @@ function getResult() {
   return [reel1, reel2, reel3];
 }
 
-function calculateWinnings(result, bet, baseBonus = 5000, jackpotBonus = 250000) {
+function calculateWinnings(result, bet, streak = 0, baseBonus = 5000, jackpotBonus = 250000, maxBonusCap = 250_000_000) {
   const joined = result.join("");
+  const streakBonusRate = streak >= 3 ? Math.min((streak - 2) * 0.1, 0.5) : 0;
+  const streakBonus = Math.min(Math.floor(bet * streakBonusRate), maxBonusCap);
+
   if (payouts[joined]) {
     const mult = payouts[joined];
-    const bonus = baseBonus + (mult >= 100 ? jackpotBonus : baseBonus * 2);
-    return { amount: (bet * mult) + bonus, bonus, winType: "JACKPOT" };
+    const scaledBonus = Math.min(Math.floor(bet * 0.1), maxBonusCap);
+    const fixedBonus = baseBonus + (mult >= 100 ? jackpotBonus : baseBonus * 2);
+    const bonus = Math.min(Math.max(fixedBonus, scaledBonus) + streakBonus, maxBonusCap);
+    return { amount: Math.floor(bet * mult) + bonus, bonus, streakBonus, mult, winType: "JACKPOT" };
   }
+
   const two01 = result[0] + result[1];
   const two12 = result[1] + result[2];
-  if (payouts[two01]) {
-    return { amount: (bet * payouts[two01]) + baseBonus, bonus: baseBonus, winType: "DOUBLE" };
+  const matchedPairKey = payouts[two01] ? two01 : payouts[two12] ? two12 : null;
+
+  if (matchedPairKey) {
+    const mult = payouts[matchedPairKey];
+    const scaledBonus = Math.min(Math.floor(bet * 0.05), maxBonusCap);
+    const bonus = Math.min(Math.max(baseBonus, scaledBonus) + streakBonus, maxBonusCap);
+    return { amount: Math.floor(bet * mult) + bonus, bonus, streakBonus, mult, winType: "DOUBLE" };
   }
-  if (payouts[two12]) {
-    return { amount: (bet * payouts[two12]) + baseBonus, bonus: baseBonus, winType: "DOUBLE" };
-  }
-  return { amount: 0, bonus: 0, winType: "LOSS" };
+
+  return { amount: 0, bonus: 0, streakBonus: 0, mult: 0, winType: "LOSS" };
 }
 
 // --- Module Export ---
@@ -167,45 +218,31 @@ module.exports = {
   config: {
     name: "slots",
     aliases: ["slots"],
-    version: "2.5.0",
+    version: "3.0.0",
     author: "TawsiN | Updated by ST",
     role: 0,
-    shortDescription: { en: "Play the slot machine" },
-    longDescription: { en: "Slot machine game with animated GIF + colored Twemoji rendering." },
+    shortDescription: { en: "Play the slot machine (1$ - 1B)" },
+    longDescription: { en: "Slot machine game with animated GIF, streak bonuses, and colored Twemoji rendering." },
     category: "economy",
-    guide: { en: "{pn} [bet_amount] (Default: 10,000)" },
+    guide: { en: "{pn} [bet_amount|all|half] (Default: 10,000$ | Min: 1$ | Max: 1B)" },
     envConfig: {
-      defaultBet: 10000,      // Mise par défaut si aucun montant n'est précisé
-      minBet: 100,            // Mise minimum
-      maxBet: 100000000,      // Limite maximale de mise (100 000 000 $)
-      baseBonus: 5000,        // Prime de base sur chaque gain
-      jackpotBonus: 250000    // Prime supplémentaire sur les jackpots
+      defaultBet: DEFAULT_BET,
+      minBet: DEFAULT_MIN_BET,
+      maxBet: DEFAULT_MAX_BET,
+      baseBonus: 5000,
+      jackpotBonus: 250000,
+      maxBonusCap: 250_000_000
     }
   },
 
   ST: async function ({ api, event, message, usersData, args, envCommands, commandName }) {
     const cfg = envCommands?.[commandName] || this.config.envConfig;
-    const defaultBet = cfg.defaultBet ?? 10000;
-    const minBet = cfg.minBet ?? 100;
-    const maxBet = cfg.maxBet ?? 100000000;
+    const defaultBet = cfg.defaultBet ?? DEFAULT_BET;
+    const minBet = cfg.minBet ?? DEFAULT_MIN_BET;
+    const maxBet = cfg.maxBet ?? DEFAULT_MAX_BET;
     const baseBonus = cfg.baseBonus ?? 5000;
     const jackpotBonus = cfg.jackpotBonus ?? 250000;
-
-    let betAmount = defaultBet;
-    if (args[0]) {
-      betAmount = parseInt(args[0].replace(/[,_$]/g, ""), 10);
-      if (isNaN(betAmount)) {
-        return message.reply("Please enter a valid bet amount.");
-      }
-    }
-
-    if (betAmount < minBet) {
-      return message.reply(`Minimum bet is $${shortenNumber(minBet)}.`);
-    }
-
-    if (betAmount > maxBet) {
-      return message.reply(`Maximum bet limit is $${shortenNumber(maxBet)}.`);
-    }
+    const maxBonusCap = cfg.maxBonusCap ?? 250_000_000;
 
     const senderID = event.senderID;
 
@@ -215,129 +252,209 @@ module.exports = {
 
     let userData = await usersData.get(senderID);
     if (!userData) {
-      userData = { money: 500, name: null, data: {} };
+      userData = { money: 500, name: "Player", data: {} };
     }
 
-    if (typeof userData.money !== "number" || userData.money < betAmount) {
-      return message.reply("You don't have enough money to place that bet.");
+    const currentBalance = typeof userData.money === "number" ? userData.money : 0;
+    const betAmount = parseBetInput(args[0], currentBalance, maxBet);
+
+    if (isNaN(betAmount)) {
+      return message.reply("❌ Montant invalide ! Exemples : `slots 100`, `slots 25k`, `slots 5m`, `slots 1b`, `slots half`, `slots all`");
     }
 
-    const processingMessage = await message.reply("🎰 Slot machine creating, please wait...");
+    if (betAmount < minBet) {
+      return message.reply(`❌ Mise minimum : **${formatMoney(minBet)}**.`);
+    }
+
+    if (betAmount > maxBet) {
+      return message.reply(`❌ Mise maximum : **${formatMoney(maxBet)}**.`);
+    }
+
+    if (currentBalance < betAmount) {
+      return message.reply(
+        `❌ Solde insuffisant !\n` +
+        `💰 Solde : **${formatMoney(currentBalance)}**\n` +
+        `🎰 Mise : **${formatMoney(betAmount)}**`
+      );
+    }
+
+    const processingMessage = await message.reply("🎰 Création de la machine à sous, veuillez patienter...");
+    const cacheDir = path.join(__dirname, "cache");
+    const gifPath = path.join(cacheDir, `slot_${senderID}_${Date.now()}.gif`);
+
+    const cleanupGif = async () => {
+      try {
+        if (await fs.pathExists(gifPath)) {
+          await fs.unlink(gifPath);
+        }
+      } catch (_) {}
+    };
+
+    const unsendLoading = () => {
+      try {
+        if (processingMessage?.messageID && typeof message.unsend === "function") {
+          message.unsend(processingMessage.messageID).catch(() => {});
+        }
+      } catch (_) {}
+    };
 
     try {
       await preloadEmojis();
 
-      userData.money -= betAmount;
-      await usersData.set(senderID, { ...userData });
+      const prevData = { ...(userData.data || {}) };
+      const prevStats = {
+        ...(prevData.slotsStats || { spins: 0, wins: 0, streak: 0, bestStreak: 0 })
+      };
+
+      const balanceAfterBet = currentBalance - betAmount;
+      await usersData.set(senderID, {
+        ...userData,
+        money: balanceAfterBet,
+        data: prevData
+      });
 
       const result = getResult();
-      const { amount: winnings, bonus, winType } = calculateWinnings(result, betAmount, baseBonus, jackpotBonus);
+      const previewWin = winTypePreview(result);
+      const nextStreak = previewWin ? (prevStats.streak || 0) + 1 : 0;
+      const bestStreak = Math.max(prevStats.bestStreak || 0, nextStreak);
 
-      if (winnings > 0) {
-        userData.money += winnings;
-        await usersData.set(senderID, { ...userData });
-      }
+      const { amount: winnings, bonus, streakBonus, mult, winType } = calculateWinnings(
+        result,
+        betAmount,
+        nextStreak,
+        baseBonus,
+        jackpotBonus,
+        maxBonusCap
+      );
 
-      const cacheDir = path.join(__dirname, "cache");
+      const newBalance = balanceAfterBet + winnings;
+      const netDelta = winnings - betAmount;
+
+      const updatedStats = {
+        spins: (prevStats.spins || 0) + 1,
+        wins: (prevStats.wins || 0) + (winnings > 0 ? 1 : 0),
+        streak: nextStreak,
+        bestStreak
+      };
+
+      await usersData.set(senderID, {
+        ...userData,
+        money: newBalance,
+        data: {
+          ...prevData,
+          slotsStats: updatedStats
+        }
+      });
+
       await fs.ensureDir(cacheDir);
-      const gifPath = path.join(cacheDir, `slot_${senderID}_${Date.now()}.gif`);
 
-      const canvasWidth = 600;
-      const canvasHeight = 400;
+      const canvasWidth = 640;
+      const canvasHeight = 420;
       const encoder = new GIFEncoder(canvasWidth, canvasHeight);
       const gifStream = fs.createWriteStream(gifPath);
       encoder.createReadStream().pipe(gifStream);
 
       encoder.start();
       encoder.setRepeat(0);
-      encoder.setDelay(100);
-      encoder.setQuality(15);
+      encoder.setDelay(95);
+      encoder.setQuality(14);
 
       const canvas = createCanvas(canvasWidth, canvasHeight);
       const ctx = canvas.getContext("2d");
 
-      const reelWidth = 100;
-      const reelHeight = 100;
-      const reelPositionsX = [150, 300, 450];
-      const reelWindowY = 190;
-      const frameCount = 30;
+      const reelWidth = 108;
+      const reelHeight = 108;
+      const reelPositionsX = [165, 320, 475];
+      const reelWindowY = 200;
+      const frameCount = 32;
       const spinDurationBase = 10;
+
+      const isWinningReel = (idx) => {
+        if (winType === "JACKPOT") return true;
+        if (winType === "DOUBLE") {
+          return (result[0] === result[1] && (idx === 0 || idx === 1)) ||
+                 (result[1] === result[2] && (idx === 1 || idx === 2));
+        }
+        return false;
+      };
 
       for (let i = 0; i < frameCount; i++) {
         const gradient = ctx.createLinearGradient(0, 0, canvasWidth, canvasHeight);
-        gradient.addColorStop(0, "#1a1a2e");
-        gradient.addColorStop(1, "#16213e");
+        gradient.addColorStop(0, "#191530");
+        gradient.addColorStop(1, "#0f1e36");
         ctx.fillStyle = gradient;
         ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
-        ctx.fillStyle = "#222242";
-        ctx.fillRect(80, 110, 440, 160);
+        ctx.fillStyle = "#202040";
+        ctx.fillRect(85, 115, 470, 170);
         ctx.strokeStyle = "#ffcc00";
         ctx.lineWidth = 5;
-        ctx.strokeRect(80, 110, 440, 160);
+        ctx.strokeRect(85, 115, 470, 170);
 
         ctx.fillStyle = "#ffcc00";
-        ctx.shadowColor = "rgba(255, 204, 0, 0.6)";
-        ctx.shadowBlur = 10;
-        ctx.font = "bold 44px Arial";
+        ctx.shadowColor = "rgba(255, 204, 0, 0.7)";
+        ctx.shadowBlur = 12;
+        ctx.font = "bold 42px Arial";
         ctx.textAlign = "center";
-        ctx.fillText("SLOT MACHINE", canvasWidth / 2, 60);
+        ctx.fillText("SLOT MACHINE ROYALE", canvasWidth / 2, 62);
         ctx.shadowBlur = 0;
+
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "bold 16px Arial";
+        ctx.fillText(`Mise: ${formatMoney(betAmount)}  |  Série: ${nextStreak}  |  Solde: ${formatMoney(newBalance)}`, canvasWidth / 2, 96);
         ctx.textAlign = "left";
 
         for (let r = 0; r < 3; r++) {
+          const stopped = i >= spinDurationBase + r * 6;
           ctx.save();
           ctx.beginPath();
           ctx.rect(reelPositionsX[r] - reelWidth / 2, reelWindowY - reelHeight / 2, reelWidth, reelHeight);
           ctx.clip();
 
-          const stopFrame = spinDurationBase + r * 6;
-          if (i < stopFrame) {
-            const spinOffset = (i * 20 + r * 10) % 120;
+          if (!stopped) {
+            const spinOffset = (i * 22 + r * 12) % 120;
             for (let s = -1; s < 2; s++) {
               const randomSymbol = symbols[Math.floor(Math.random() * symbols.length)];
-              drawEmoji(ctx, reelPositionsX[r], reelWindowY + spinOffset + s * 100 - 50, randomSymbol, 70);
+              drawEmoji(ctx, reelPositionsX[r], reelWindowY + spinOffset + s * 100 - 50, randomSymbol, 74);
             }
           } else {
-            if (winType !== "LOSS") {
-              ctx.shadowColor = "#ffcc00";
-              ctx.shadowBlur = 15;
+            if (isWinningReel(r)) {
+              ctx.shadowColor = "#00ff88";
+              ctx.shadowBlur = 18;
             }
-            drawEmoji(ctx, reelPositionsX[r], reelWindowY, result[r], 70);
+            drawEmoji(ctx, reelPositionsX[r], reelWindowY, result[r], 76);
             ctx.shadowBlur = 0;
           }
           ctx.restore();
 
-          ctx.strokeStyle = "#444466";
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = stopped && isWinningReel(r) ? "#00ff88" : "#4b5563";
+          ctx.lineWidth = stopped && isWinningReel(r) ? 4 : 2;
           ctx.strokeRect(reelPositionsX[r] - reelWidth / 2, reelWindowY - reelHeight / 2, reelWidth, reelHeight);
         }
 
         if (i >= frameCount - 2) {
-          ctx.fillStyle = winnings > 0 ? "#4ade80" : "#ef4444";
-          ctx.font = "bold 26px Arial";
           ctx.textAlign = "center";
-
-          if (winType === "JACKPOT") {
-            ctx.fillText(`JACKPOT! ${result.join(" ")}`, canvasWidth / 2, 312);
-          } else if (winType === "DOUBLE") {
-            ctx.fillText(`DOUBLE! ${result.join(" ")}`, canvasWidth / 2, 312);
-          } else {
-            ctx.fillText("NO WIN", canvasWidth / 2, 318);
-            ctx.fillStyle = "#ef4444";
-            ctx.font = "bold 20px Arial";
-            ctx.fillText(`You lost: $${shortenNumber(betAmount)}`, canvasWidth / 2, 350);
-          }
-
           if (winnings > 0) {
+            ctx.fillStyle = "#4ade80";
+            ctx.font = "bold 26px Arial";
+            ctx.fillText(`${winType}! ${result.join(" ")} (${mult}x)`, canvasWidth / 2, 325);
+
             ctx.fillStyle = "#ffcc00";
             ctx.font = "bold 20px Arial";
-            ctx.fillText(`Won: $${shortenNumber(winnings)} (Bonus: +$${shortenNumber(bonus)})`, canvasWidth / 2, 348);
+            ctx.fillText(`Gain: +${formatMoney(winnings)} (Bonus: +${formatMoney(bonus)})`, canvasWidth / 2, 360);
+          } else {
+            ctx.fillStyle = "#f87171";
+            ctx.font = "bold 26px Arial";
+            ctx.fillText("AUCUN GAIN", canvasWidth / 2, 325);
+
+            ctx.fillStyle = "#fca5a5";
+            ctx.font = "bold 20px Arial";
+            ctx.fillText(`Perte: -${formatMoney(betAmount)}`, canvasWidth / 2, 360);
           }
 
           ctx.fillStyle = "#ffffff";
           ctx.font = "bold 18px Arial";
-          ctx.fillText(`Bet: $${shortenNumber(betAmount)} | Balance: $${shortenNumber(userData.money)}`, canvasWidth / 2, 382);
+          ctx.fillText(`Nouveau solde: ${formatMoney(newBalance)}`, canvasWidth / 2, 396);
         }
 
         encoder.addFrame(ctx);
@@ -352,49 +469,51 @@ module.exports = {
         gifStream.on("error", reject);
       });
 
-      let resultMessage = "🎰 Slot Result 🎰\n";
-      resultMessage += `Bet: $${shortenNumber(betAmount)}\n`;
-      resultMessage += `Result: ${result.join(" ")}\n`;
+      const netSign = netDelta > 0 ? "+" : "";
+      let resultMessage = "🎰 **RÉSULTAT DES SLOTS** 🎰\n";
+      resultMessage += `━━━━━━━━━━━━━━━━━━━━\n`;
+      resultMessage += `🎲 **Tirage :** ${result.join(" | ")}\n`;
+      resultMessage += `💰 **Mise :** ${formatMoney(betAmount)}\n`;
 
       if (winType === "JACKPOT") {
-        resultMessage += `JACKPOT! Three ${result[0]} symbols!\n`;
+        resultMessage += `\n🏆 **JACKPOT !** (${mult}x)\n`;
+        resultMessage += `🎁 **Bonus :** +${formatMoney(bonus)}${streakBonus > 0 ? ` (dont série +${formatMoney(streakBonus)})` : ""}\n`;
+        resultMessage += `💵 **Gain brut :** +${formatMoney(winnings)}\n`;
+        resultMessage += `📈 **Bilan net :** ${netSign}${formatMoney(netDelta)}\n`;
       } else if (winType === "DOUBLE") {
-        resultMessage += `DOUBLE! Two matching symbols!\n`;
+        resultMessage += `\n🎊 **DOUBLE !** (${mult}x)\n`;
+        resultMessage += `🎁 **Bonus :** +${formatMoney(bonus)}${streakBonus > 0 ? ` (dont série +${formatMoney(streakBonus)})` : ""}\n`;
+        resultMessage += `💵 **Gain brut :** +${formatMoney(winnings)}\n`;
+        resultMessage += `📈 **Bilan net :** ${netSign}${formatMoney(netDelta)}\n`;
       } else {
-        resultMessage += `No winning combination.\n`;
-        resultMessage += `You lost: $${shortenNumber(betAmount)}\n`;
+        resultMessage += `\n💔 **Aucune combinaison gagnante.**\n`;
+        resultMessage += `📉 **Bilan net :** ${formatMoney(netDelta)}\n`;
       }
 
-      if (winnings > 0) {
-        resultMessage += `Bonus: +$${shortenNumber(bonus)}\n`;
-        resultMessage += `You won: $${shortenNumber(winnings)}!\n`;
-      }
-
-      resultMessage += `New balance: $${shortenNumber(userData.money)}`;
+      resultMessage += `━━━━━━━━━━━━━━━━━━━━\n`;
+      resultMessage += `🔥 **Série :** ${nextStreak} (Record : ${bestStreak})\n`;
+      resultMessage += `💳 **Nouveau solde :** ${formatMoney(newBalance)}`;
 
       await message.reply({
         body: resultMessage,
         attachment: fs.createReadStream(gifPath),
       });
 
-      try {
-        await fs.unlink(gifPath);
-      } catch (e) {}
-
-      try {
-        if (processingMessage && processingMessage.messageID && typeof message.unsend === "function") {
-          message.unsend(processingMessage.messageID).catch(() => {});
-        }
-      } catch (e) {}
+      await cleanupGif();
+      unsendLoading();
     } catch (error) {
       console.error("Slot machine error:", error);
-      try {
-        if (processingMessage && typeof message.unsend === "function") {
-          message.unsend(processingMessage.messageID).catch(() => {});
-        }
-      } catch (e) {}
-      return message.reply("Sorry, the slot machine encountered an error. Please try again later.");
+      await cleanupGif();
+      unsendLoading();
+      return message.reply("❌ Désolé, une erreur est survenue avec la machine à sous.");
     }
   },
 };
-  
+
+function winTypePreview(result) {
+  const joined = result.join("");
+  if (payouts[joined]) return true;
+  if (payouts[result[0] + result[1]] || payouts[result[1] + result[2]]) return true;
+  return false;
+    }
+      
