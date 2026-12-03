@@ -70,13 +70,27 @@ function getAdminArray() {
   );
 }
 
+async function getAllRecords(store) {
+  if (!store) return [];
+  if (typeof store.getAll === "function") {
+    const raw = await store.getAll();
+    if (Array.isArray(raw)) {
+      return raw.map((item) => [String(item?.userID || item?.threadID || item?.id || ""), item]).filter(([id]) => id);
+    }
+    if (raw && typeof raw === "object") {
+      return Object.entries(raw);
+    }
+  }
+  return [];
+}
+
 function buildMainMenu(p, cmd) {
   return (
     `╔══════════════════════════════╗\n` +
     `   『 🛡️ BOT ADMIN MENU 』\n` +
     `╚══════════════════════════════╝\n` +
     `▸ Accès : Admins du bot uniquement\n` +
-    `▸ Montants : ${formatMoney(MIN_AMOUNT)} à ${formatMoney(MAX_AMOUNT)} (k, m, b)\n` +
+    `▸ addmoney : sans limite | set/remove : ${formatMoney(MIN_AMOUNT)} à ${formatMoney(MAX_AMOUNT)}\n` +
     `▸ Aide option : \`${p}${cmd} menu <option>\`\n\n` +
     `┌─『 📊 SYSTÈME & ADMINS 』\n` +
     `│ ▸ ${p}${cmd} menu [option]\n` +
@@ -84,11 +98,13 @@ function buildMainMenu(p, cmd) {
     `│ ▸ ${p}${cmd} add <@mention|reply|UID>\n` +
     `│ ▸ ${p}${cmd} remove <@mention|reply|UID>\n` +
     `└──────────────────────────────\n\n` +
-    `┌─『 🔨 MODÉRATION 』\n` +
+    `┌─『 🔨 MODÉRATION & LISTES 』\n` +
     `│ ▸ ${p}${cmd} ban <@mention|reply|UID> [raison]\n` +
     `│ ▸ ${p}${cmd} unban <UID|@mention|reply>\n` +
+    `│ ▸ ${p}${cmd} banlist\n` +
     `│ ▸ ${p}${cmd} bangroup [TID] [raison]\n` +
     `│ ▸ ${p}${cmd} ungroup [TID]\n` +
+    `│ ▸ ${p}${cmd} grouplist | ${p}${cmd} checkgroup [TID]\n` +
     `└──────────────────────────────\n\n` +
     `┌─『 💰 ÉCONOMIE (ARGENT) 』\n` +
     `│ ▸ ${p}${cmd} addmoney <montant> [@mention|reply|UID]\n` +
@@ -108,16 +124,19 @@ function buildSubcommandMenu(p, cmd, topic) {
     remove: { title: "➖ REMOVE ADMIN", desc: "Retire un admin du bot.", syntax: `${p}${cmd} remove <@mention|reply|UID>`, examples: [`${p}${cmd} remove 100084729104`] },
     ban: { title: "🔨 BAN USER", desc: "Bannit un utilisateur avec raison.", syntax: `${p}${cmd} ban <@mention|reply|UID> [raison]`, examples: [`${p}${cmd} ban 100084729104 Spam`, `${p}${cmd} ban @Pseudo Triche`] },
     unban: { title: "🔓 UNBAN USER", desc: "Débannit un utilisateur.", syntax: `${p}${cmd} unban <UID|@mention|reply>`, examples: [`${p}${cmd} unban 100084729104`] },
+    banlist: { title: "📜 BAN LIST", desc: "Affiche la liste des utilisateurs bannis.", syntax: `${p}${cmd} banlist`, examples: [`${p}${cmd} banlist`] },
     bangroup: { title: "🚫 BAN GROUP", desc: "Bannit un groupe (TID ou groupe actuel).", syntax: `${p}${cmd} bangroup [TID] [raison]`, examples: [`${p}${cmd} bangroup Règles`, `${p}${cmd} bangroup 987654321012345 Spam`] },
     ungroup: { title: "✅ UNGROUP", desc: "Débannit un groupe (TID ou groupe actuel).", syntax: `${p}${cmd} ungroup [TID]`, examples: [`${p}${cmd} ungroup`, `${p}${cmd} ungroup 987654321012345`] },
-    addmoney: { title: "💵 ADD MONEY", desc: "Ajoute de l'argent (1$ à 1B).", syntax: `${p}${cmd} addmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} addmoney 10m 100084729104`] },
+    grouplist: { title: "📋 GROUP LIST", desc: "Affiche tous les groupes bannis.", syntax: `${p}${cmd} grouplist`, examples: [`${p}${cmd} grouplist`] },
+    checkgroup: { title: "🔎 CHECK GROUP", desc: "Vérifie si un groupe est banni (TID ou groupe actuel).", syntax: `${p}${cmd} checkgroup [TID]`, examples: [`${p}${cmd} checkgroup`, `${p}${cmd} checkgroup 987654321012345`] },
+    addmoney: { title: "💵 ADD MONEY", desc: "Ajoute de l'argent sans limite maximale.", syntax: `${p}${cmd} addmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} addmoney 10t 100084729104`, `${p}${cmd} addmoney 500m`] },
     setmoney: { title: "💳 SET MONEY", desc: "Définit un solde exact (1$ à 1B).", syntax: `${p}${cmd} setmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} setmoney 5m 100084729104`] },
     removemoney: { title: "✂️ REMOVE MONEY", desc: "Retire un montant à un UID (min 0$).", syntax: `${p}${cmd} removemoney <montant> <UID|@mention|reply>`, examples: [`${p}${cmd} removemoney 2m 100084729104`] },
     resetmoney: { title: "🧹 RESET MONEY (0$)", desc: "Remet le solde d'une personne à 0$.", syntax: `${p}${cmd} resetmoney <UID|@mention|reply>`, examples: [`${p}${cmd} resetmoney 100084729104`] }
   };
   const info = guides[key];
   if (!info) {
-    return `╔══════════════════════════════╗\n   『 ❓ OPTION INCONNUE 』\n╚══════════════════════════════╝\n▸ Option : \`${topic}\`\n▸ Exemple : \`${p}${cmd} menu ban\``;
+    return `╔══════════════════════════════╗\n   『 ❓ OPTION INCONNUE 』\n╚══════════════════════════════╝\n▸ Option : \`${topic}\`\n▸ Exemple : \`${p}${cmd} menu banlist\``;
   }
   return (
     `╔══════════════════════════════╗\n` +
@@ -130,11 +149,12 @@ function buildSubcommandMenu(p, cmd, topic) {
     `\n└──────────────────────────────`
   );
 }
+
 module.exports = {
   config: {
     name: "bot",
     aliases: ["botmenu", "bctrl"],
-    version: "3.1.0",
+    version: "3.2.0",
     author: "Assistant",
     countDown: 2,
     role: 2,
@@ -148,9 +168,9 @@ module.exports = {
         `╚══════════════════════════════╝\n` +
         `▸ {pn} — Menu général\n` +
         `▸ {pn} menu <option> — Aide d'une option\n` +
-        `▸ {pn} ban <UID|@mention|reply> [raison]\n` +
-        `▸ {pn} removemoney <montant> <UID>\n` +
-        `▸ {pn} resetmoney <UID>`
+        `▸ {pn} banlist — Liste des users bannis\n` +
+        `▸ {pn} grouplist | {pn} checkgroup [TID]\n` +
+        `▸ {pn} addmoney <montant> [UID] — Sans limite`
     }
   },
 
@@ -172,8 +192,14 @@ module.exports = {
       const memMB = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
       const uptime = formatUptime(process.uptime());
       let totalUsers = 0, totalThreads = 0;
-      try { const u = await usersData?.getAll?.(); if (u) totalUsers = Object.keys(u).length; } catch (_) {}
-      try { const t = await threadsData?.getAll?.(); if (t) totalThreads = Object.keys(t).length; } catch (_) {}
+      try {
+        const u = await getAllRecords(usersData);
+        totalUsers = u.length;
+      } catch (_) {}
+      try {
+        const t = await getAllRecords(threadsData);
+        totalThreads = t.length;
+      } catch (_) {}
       const adminList = getAdminArray() || [];
       return message.reply(
         `╔══════════════════════════════╗\n   『 📊 STATUT DU BOT 』\n╚══════════════════════════════╝\n` +
@@ -187,6 +213,61 @@ module.exports = {
       return message.reply(
         `╔══════════════════════════════╗\n   『 👑 LISTE DES ADMINS 』\n╚══════════════════════════════╝\n` +
         adminList.map((id, i) => `▸ ${i + 1}. ${id}`).join("\n")
+      );
+    }
+
+    if (sub === "banlist" || sub === "bannedusers") {
+      if (!usersData) return message.reply("⚠️ Base `usersData` indisponible.");
+      const records = await getAllRecords(usersData);
+      const banned = records.filter(([, u]) => Boolean(u?.data?.banned?.status));
+      if (!banned.length) return message.reply("✅ Aucun utilisateur banni.");
+      return message.reply(
+        `╔══════════════════════════════╗\n   『 📜 UTILISATEURS BANNIS (${banned.length}) 』\n╚══════════════════════════════╝\n` +
+        banned.map(([uid, u], i) => `${i + 1}. \`${uid}\` — ${u.data.banned.reason || "Aucune raison"}`).join("\n")
+      );
+    }
+
+    if (sub === "grouplist" || sub === "bannedgroups") {
+      if (!threadsData) return message.reply("⚠️ Base `threadsData` indisponible.");
+      const records = await getAllRecords(threadsData);
+      const bannedGroups = records.filter(([, t]) => Boolean(t?.data?.banned?.status));
+      if (!bannedGroups.length) return message.reply("✅ Aucun groupe banni.");
+      return message.reply(
+        `╔══════════════════════════════╗\n   『 📋 GROUPES BANNIS (${bannedGroups.length}) 』\n╚══════════════════════════════╝\n` +
+        bannedGroups
+          .map(([tid, t], i) => {
+            const name = t?.threadInfo?.threadName || t?.name || "Groupe";
+            const reason = t.data.banned.reason || "Aucune raison";
+            return `${i + 1}. ${name} (\`${tid}\`) — ${reason}`;
+          })
+          .join("\n")
+      );
+    }
+
+    if (sub === "checkgroup" || sub === "groupstatus") {
+      if (!threadsData?.get) return message.reply("⚠️ Base `threadsData` indisponible.");
+      const hasExplicitTid = Boolean(args[1] && /^\d{5,}$/.test(String(args[1]).trim()));
+      const targetTid = hasExplicitTid ? String(args[1]).trim() : String(threadID || "").trim();
+      if (!targetTid) return message.reply("❌ TID introuvable.");
+
+      const info = (await threadsData.get(targetTid)) || { data: {} };
+      const groupName = info?.threadInfo?.threadName || info?.name || "Inconnu";
+      const bannedInfo = info?.data?.banned;
+
+      if (bannedInfo?.status) {
+        return message.reply(
+          `╔══════════════════════════════╗\n   『 🚫 GROUPE BANNI 』\n╚══════════════════════════════╝\n` +
+          `▸ Nom : ${groupName}\n` +
+          `▸ TID : \`${targetTid}\`\n` +
+          `▸ Raison : ${bannedInfo.reason || "Aucune raison"}`
+        );
+      }
+
+      return message.reply(
+        `╔══════════════════════════════╗\n   『 ✅ GROUPE NON BANNI 』\n╚══════════════════════════════╝\n` +
+        `▸ Nom : ${groupName}\n` +
+        `▸ TID : \`${targetTid}\`\n` +
+        `▸ Statut : Autorisé`
       );
     }
 
@@ -262,9 +343,15 @@ module.exports = {
     if (sub === "addmoney" || sub === "setmoney" || sub === "removemoney") {
       if (!usersData?.get || !usersData?.set) return message.reply("⚠️ Base `usersData` indisponible.");
       const amount = parseAmount(args[1]);
-      if (isNaN(amount) || amount < MIN_AMOUNT || amount > MAX_AMOUNT) {
+
+      if (sub === "addmoney") {
+        if (isNaN(amount) || !Number.isFinite(amount) || amount <= 0) {
+          return message.reply("❌ Montant invalide pour `addmoney` (doit être supérieur à 0$).");
+        }
+      } else if (isNaN(amount) || amount < MIN_AMOUNT || amount > MAX_AMOUNT) {
         return message.reply(`❌ Montant invalide (${formatMoney(MIN_AMOUNT)} à ${formatMoney(MAX_AMOUNT)}).`);
       }
+
       const targetID = extractTargetID(event, args.slice(2)) || (sub === "removemoney" ? null : String(senderID || "").trim());
       if (!targetID) return message.reply(`❌ Précisez l'UID de la cible. Aide : \`${activePrefix}${cmdName} menu ${sub}\``);
 
@@ -284,3 +371,4 @@ module.exports = {
     return message.reply(`❌ Option inconnue : \`${sub}\`. Tapez \`${activePrefix}${cmdName} menu\`.`);
   }
 };
+  
