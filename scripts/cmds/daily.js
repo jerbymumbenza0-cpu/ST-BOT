@@ -3,11 +3,6 @@ const path = require("path");
 const moment = require("moment-timezone");
 const { createCanvas, loadImage } = require("canvas");
 
-let GifEncoder = null;
-try {
-	GifEncoder = require("gifencoder");
-} catch (_) {}
-
 const avatarCache = new Map();
 
 async function getAvatarBuffer(userID) {
@@ -39,14 +34,50 @@ function fitText(ctx, text, maxWidth, startSize, minSize, weight = "") {
 	return out;
 }
 
+function drawRoundedRect(ctx, x, y, w, h, r) {
+	const radius = Math.min(r, w / 2, h / 2);
+	ctx.beginPath();
+	ctx.moveTo(x + radius, y);
+	ctx.arcTo(x + w, y, x + w, y + h, radius);
+	ctx.arcTo(x + w, y + h, x, y + h, radius);
+	ctx.arcTo(x, y + h, x, y, radius);
+	ctx.arcTo(x, y, x + w, y, radius);
+	ctx.closePath();
+}
+
+function drawCyberGrid(ctx, w, h, color, step = 28) {
+	ctx.save();
+	ctx.strokeStyle = color;
+	ctx.lineWidth = 1;
+	for (let x = 0; x <= w; x += step) {
+		ctx.beginPath();
+		ctx.moveTo(x, 0);
+		ctx.lineTo(x, h);
+		ctx.stroke();
+	}
+	for (let y = 0; y <= h; y += step) {
+		ctx.beginPath();
+		ctx.moveTo(0, y);
+		ctx.lineTo(w, y);
+		ctx.stroke();
+	}
+	ctx.restore();
+}
+
 function drawAvatarCircle(ctx, img, cx, cy, radius, borderColor, glowColor) {
 	ctx.save();
 	ctx.shadowColor = glowColor;
-	ctx.shadowBlur = 12;
+	ctx.shadowBlur = 16;
+	ctx.beginPath();
+	ctx.arc(cx, cy, radius + 4, 0, Math.PI * 2);
+	ctx.strokeStyle = borderColor;
+	ctx.lineWidth = 2;
+	ctx.stroke();
+
 	ctx.beginPath();
 	ctx.arc(cx, cy, radius, 0, Math.PI * 2);
 	ctx.strokeStyle = borderColor;
-	ctx.lineWidth = 3;
+	ctx.lineWidth = 3.5;
 	ctx.stroke();
 	ctx.restore();
 
@@ -65,179 +96,252 @@ function drawAvatarCircle(ctx, img, cx, cy, radius, borderColor, glowColor) {
 	ctx.beginPath();
 	ctx.arc(cx, cy, radius, 0, Math.PI * 2);
 	ctx.strokeStyle = "#ffffff";
-	ctx.lineWidth = 3;
+	ctx.lineWidth = 2.5;
 	ctx.stroke();
 }
 
-async function encodeGifFromFrames(w, h, prefix, totalFrames, drawFrameFn) {
+function drawWeekCalendarBar(ctx, x, y, w, h, activeDayIndex, { borderCol, accentCol, glowRgba }) {
+	const daysShort = ["LUN", "MAR", "MER", "JEU", "VEN", "SAM", "DIM"];
+	const gap = 8;
+	const slotW = (w - gap * (daysShort.length - 1)) / daysShort.length;
+
+	ctx.save();
+	drawRoundedRect(ctx, x - 8, y - 6, w + 16, h + 12, 16);
+	ctx.fillStyle = "rgba(5, 13, 28, 0.78)";
+	ctx.fill();
+	ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+	ctx.lineWidth = 1.2;
+	ctx.stroke();
+
+	for (let i = 0; i < daysShort.length; i++) {
+		const sx = x + i * (slotW + gap);
+		const isSelected = i === activeDayIndex;
+
+		ctx.save();
+		if (isSelected) {
+			ctx.shadowColor = glowRgba;
+			ctx.shadowBlur = 16;
+		}
+		drawRoundedRect(ctx, sx, y, slotW, h, 11);
+		if (isSelected) {
+			const grad = ctx.createLinearGradient(sx, y, sx, y + h);
+			grad.addColorStop(0, accentCol);
+			grad.addColorStop(1, borderCol);
+			ctx.fillStyle = grad;
+			ctx.fill();
+			ctx.strokeStyle = "#ffffff";
+			ctx.lineWidth = 2;
+			ctx.stroke();
+		} else {
+			ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+			ctx.fill();
+			ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+			ctx.lineWidth = 1;
+			ctx.stroke();
+		}
+		ctx.restore();
+
+		if (isSelected) {
+			ctx.save();
+			ctx.fillStyle = "#ffffff";
+			ctx.beginPath();
+			ctx.arc(sx + slotW / 2, y - 8, 3.5, 0, Math.PI * 2);
+			ctx.fill();
+			ctx.restore();
+		}
+
+		ctx.textAlign = "center";
+		ctx.fillStyle = isSelected ? "#030712" : "#cbd5e1";
+		ctx.font = isSelected ? "bold 13px Sans" : "bold 12px Sans";
+		ctx.fillText(daysShort[i], sx + slotW / 2, y + h / 2 + 4.5);
+	}
+	ctx.restore();
+}
+
+async function renderCanvasToFile(w, h, prefix, phase, drawFn) {
 	const cacheDir = path.join(__dirname, "cache");
 	if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
 
 	const canvas = createCanvas(w, h);
 	const ctx = canvas.getContext("2d");
 
-	if (!GifEncoder) {
-		drawFrameFn(ctx, 0.25, 0);
-		const pngPath = path.join(cacheDir, `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
-		await fs.promises.writeFile(pngPath, canvas.toBuffer("image/png"));
-		return pngPath;
-	}
+	drawFn(ctx, phase);
 
-	const gifPath = path.join(cacheDir, `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.gif`);
-	const encoder = new GifEncoder(w, h);
-	const outStream = fs.createWriteStream(gifPath);
-
-	encoder.createReadStream().pipe(outStream);
-	encoder.start();
-	encoder.setRepeat(0);
-	encoder.setDelay(75);
-	encoder.setQuality(25);
-
-	for (let f = 0; f < totalFrames; f++) {
-		drawFrameFn(ctx, f / totalFrames, f);
-		encoder.addFrame(ctx);
-	}
-	encoder.finish();
-
-	await new Promise((resolve, reject) => {
-		outStream.on("finish", resolve);
-		outStream.on("error", reject);
-	});
-
-	return gifPath;
-}
-
-// 1. GIF cadeau bleu nuit / bleu électrique / cyan avec effets animés
-function renderGiftRewardFrame(ctx, w, h, img, { userName, coinText, expText, streak, chancePercent, isBonus }, phase) {
+	const filePath = path.join(
+		cacheDir,
+		`${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`
+	);
+	await fs.promises.writeFile(filePath, canvas.toBuffer("image/png"));
+	return filePath;
+		}
+		function renderGiftRewardFrame(
+	ctx,
+	w,
+	h,
+	img,
+	{ userName, coinText, expText, streak, dailyBoostPercent, chancePercent, isBonus, dayLabel, activeDayIndex, timeStr },
+	phase = 0.25
+) {
 	const pulse = 0.65 + 0.35 * Math.sin(phase * Math.PI * 2);
-	const borderCol = isBonus ? "#7dd3fc" : "#38bdf8";
-	const accentCol = isBonus ? "#93c5fd" : "#38bdf8";
-	const glowRgba = isBonus ? `rgba(125, 211, 252, ${(0.34 * pulse).toFixed(2)})` : `rgba(56, 189, 248, ${(0.30 * pulse).toFixed(2)})`;
+	const borderCol = isBonus ? "#38bdf8" : "#22d3ee";
+	const accentCol = isBonus ? "#93c5fd" : "#67e8f9";
+	const glowRgba = `rgba(56, 189, 248, ${(0.34 * pulse).toFixed(2)})`;
 
 	const bg = ctx.createLinearGradient(0, 0, w, h);
-	bg.addColorStop(0, "#040916");
-	bg.addColorStop(0.5, isBonus ? "#0b2847" : "#071d3a");
-	bg.addColorStop(1, "#040812");
+	bg.addColorStop(0, "#030712");
+	bg.addColorStop(0.5, isBonus ? "#092547" : "#061b38");
+	bg.addColorStop(1, "#03060f");
 	ctx.fillStyle = bg;
 	ctx.fillRect(0, 0, w, h);
 
-	const avSize = 116;
-	const avX = 36;
-	const avY = (h - avSize) / 2;
-	const cx = avX + avSize / 2;
-	const cy = avY + avSize / 2;
+	drawCyberGrid(ctx, w, h, "rgba(56, 189, 248, 0.06)", 32);
 
-	// Rayons lumineux tournants autour de l'avatar
-	ctx.save();
-	for (let i = 0; i < 8; i++) {
-		const angle = (i * Math.PI) / 4 + phase * Math.PI * 0.5;
-		const x2 = cx + Math.cos(angle) * 145;
-		const y2 = cy + Math.sin(angle) * 110;
-		const rg = ctx.createLinearGradient(cx, cy, x2, y2);
-		rg.addColorStop(0, glowRgba);
-		rg.addColorStop(1, "rgba(0, 0, 0, 0)");
-		ctx.strokeStyle = rg;
-		ctx.lineWidth = 2;
-		ctx.beginPath();
-		ctx.moveTo(cx, cy);
-		ctx.lineTo(x2, y2);
-		ctx.stroke();
-	}
-	ctx.restore();
-
-	// Particules et étincelles animées sur toute la carte
-	for (let i = 0; i < 14; i++) {
-		const px = ((i * 43 + phase * 75) % (w - 20)) + 10;
-		const py = h - (((i * 29 + phase * h * 1.15) % (h - 14)) + 7);
+	for (let i = 0; i < 18; i++) {
+		const px = ((i * 53 + phase * 80) % (w - 24)) + 12;
+		const py = h - (((i * 37 + phase * h * 1.1) % (h - 20)) + 10);
 		const a = 0.25 + 0.65 * Math.abs(Math.sin(phase * Math.PI * 2 + i));
-		ctx.fillStyle = i % 2 === 0 ? `rgba(56, 189, 248, ${a.toFixed(2)})` : `rgba(147, 197, 253, ${a.toFixed(2)})`;
+		ctx.fillStyle =
+			i % 2 === 0
+				? `rgba(56, 189, 248, ${a.toFixed(2)})`
+				: `rgba(147, 197, 253, ${a.toFixed(2)})`;
 		ctx.beginPath();
-		ctx.arc(px, py, 1.5 + (i % 2) * 0.5, 0, Math.PI * 2);
+		ctx.arc(px, py, 1.6 + (i % 2) * 0.7, 0, Math.PI * 2);
 		ctx.fill();
 	}
 
-	// Bordure bleue lumineuse pulsée
 	ctx.save();
 	ctx.shadowColor = borderCol;
-	ctx.shadowBlur = 9 + pulse * 4;
+	ctx.shadowBlur = 14 + pulse * 6;
+	drawRoundedRect(ctx, 10, 10, w - 20, h - 20, 22);
 	ctx.strokeStyle = borderCol;
 	ctx.lineWidth = 3;
-	ctx.strokeRect(10, 10, w - 20, h - 20);
+	ctx.stroke();
 	ctx.restore();
 
-	drawAvatarCircle(ctx, img, cx, cy, avSize / 2, borderCol, glowRgba);
-
-	const tx = 172;
-	const panelW = w - tx - 18;
-	const panelH = h - 28;
-	ctx.fillStyle = "rgba(5, 10, 22, 0.80)";
-	ctx.fillRect(tx - 6, 14, panelW + 6, panelH);
-
-	const maxW = w - tx - 24;
-	ctx.textAlign = "left";
+	const miniRadius = 24;
+	const miniCx = w - 44;
+	const miniCy = 44;
+	drawAvatarCircle(ctx, img, miniCx, miniCy, miniRadius, borderCol, glowRgba);
 
 	ctx.save();
+	ctx.textAlign = "right";
+	ctx.fillStyle = "#e0f2fe";
+	ctx.font = "bold 16px Sans";
+	ctx.fillText(timeStr, miniCx - miniRadius - 14, miniCy + 6);
+	ctx.restore();
+
+	const leftX = 28;
+	const topTitleMaxW = w - 190;
+	ctx.save();
+	ctx.textAlign = "left";
+	ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
+	ctx.shadowBlur = 5;
+
+	const mainTitle = isBonus
+		? `JACKPOT DU ${String(dayLabel).toUpperCase()} PRIS AVEC SUCCÈS`
+		: `DAILY DU ${String(dayLabel).toUpperCase()} PRIS AVEC SUCCÈS`;
+
+	ctx.fillStyle = accentCol;
+	ctx.fillText(fitText(ctx, mainTitle, topTitleMaxW, 20, 14, "bold"), leftX, 46);
+	ctx.restore();
+
+	drawWeekCalendarBar(ctx, 28, 72, w - 56, 36, activeDayIndex, {
+		borderCol,
+		accentCol,
+		glowRgba
+	});
+
+	const bx = 28;
+	const by = 124;
+	const bw = w - 56;
+	const bh = h - by - 22;
+
+	ctx.save();
+	drawRoundedRect(ctx, bx, by, bw, bh, 16);
+	ctx.fillStyle = "rgba(5, 12, 26, 0.84)";
+	ctx.fill();
+	ctx.strokeStyle = "rgba(125, 211, 252, 0.25)";
+	ctx.lineWidth = 1.4;
+	ctx.stroke();
+	ctx.restore();
+
+	const ix = bx + 18;
+	const iw = bw - 36;
+
+	ctx.save();
+	ctx.textAlign = "left";
 	ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
 	ctx.shadowBlur = 4;
 
-	ctx.fillStyle = borderCol;
-	ctx.font = "bold 17px Sans";
-	ctx.fillText(isBonus ? "GIFT JACKPOT • PRIME" : "GIFT QUOTIDIEN", tx, 38);
-
 	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitText(ctx, `+${coinText} $`, maxW, 25, 18, "bold"), tx, 74);
+	ctx.fillText(fitText(ctx, `+${coinText} $   •   +${expText} EXP`, iw, 28, 19, "bold"), ix, by + 38);
 
-	ctx.fillStyle = "#f1f5f9";
-	ctx.fillText(fitText(ctx, `Joueur : ${userName || "Membre"} • +${expText} EXP`, maxW, 13, 11), tx, 106);
+	ctx.fillStyle = "#e2e8f0";
+	ctx.fillText(fitText(ctx, `Joueur : ${userName || "Membre"}`, iw, 15, 12, "bold"), ix, by + 68);
 
-	ctx.fillStyle = accentCol;
-	ctx.font = "bold 13px Sans";
-	ctx.fillText(fitText(ctx, `Série : x${streak} • Prime : ${chancePercent}% • Cycle : 24h`, maxW, 13, 10, "bold"), tx, 136);
-
-	ctx.fillStyle = "#93c5fd";
-	ctx.font = "12px Sans";
-	ctx.fillText(fitText(ctx, "Récompense ajoutée à ton compte • MR ULTIMATUM", maxW, 12, 10), tx, 162);
+	ctx.fillStyle = borderCol;
+	ctx.fillText(
+		fitText(
+			ctx,
+			`Série : x${streak} (+${dailyBoostPercent}%/j)   |   Prime : ${chancePercent}%   |   Heure : ${timeStr}`,
+			iw,
+			13.5,
+			11,
+			"bold"
+		),
+		ix,
+		by + 96
+	);
 
 	ctx.restore();
 }
 
-async function generateGiftRewardGif(payload) {
-	const w = 520;
-	const h = 190;
+async function generateGiftRewardImage(payload) {
+	const w = 680;
+	const h = 260;
 	let img = null;
 	try {
 		img = await loadImage(await getAvatarBuffer(payload.userID));
 	} catch (_) {}
 
-	return encodeGifFromFrames(w, h, "daily_gift", 3, (ctx, phase) => {
+	return renderCanvasToFile(w, h, "daily_gift", 0.25, (ctx, phase) => {
 		renderGiftRewardFrame(ctx, w, h, img, payload, phase);
 	});
 }
 
-// 2. GIF cadeau déjà récupéré avec effets animés
-function renderGiftAlreadyFrame(ctx, w, h, img, { userName, nextTimeStr }, phase) {
+function renderGiftAlreadyFrame(ctx, w, h, img, { userName, nextTimeStr }, phase = 0.25) {
 	const pulse = 0.65 + 0.35 * Math.sin(phase * Math.PI * 2);
 	const accent = "#fb7185";
-	const glow = `rgba(251, 113, 133, ${(0.30 * pulse).toFixed(2)})`;
+	const softAccent = "#fda4af";
+	const glow = `rgba(251, 113, 133, ${(0.34 * pulse).toFixed(2)})`;
 
 	const bg = ctx.createLinearGradient(0, 0, w, h);
-	bg.addColorStop(0, "#080a14");
-	bg.addColorStop(0.55, "#1d0d1c");
-	bg.addColorStop(1, "#060811");
+	bg.addColorStop(0, "#090712");
+	bg.addColorStop(0.55, "#240d1f");
+	bg.addColorStop(1, "#070610");
 	ctx.fillStyle = bg;
 	ctx.fillRect(0, 0, w, h);
 
-	const avSize = 112;
-	const avX = 36;
-	const avY = (h - avSize) / 2;
-	const cx = avX + avSize / 2;
-	const cy = avY + avSize / 2;
+	drawCyberGrid(ctx, w, h, "rgba(251, 113, 133, 0.06)", 32);
 
-	for (let i = 0; i < 12; i++) {
-		const px = ((i * 41 + phase * 65) % (w - 20)) + 10;
-		const py = h - (((i * 29 + phase * h * 1.15) % (h - 14)) + 7);
+	const avRadius = 66;
+	const cx = 104;
+	const cy = h / 2;
+
+	const radial = ctx.createRadialGradient(cx, cy, 12, cx, cy, 140);
+	radial.addColorStop(0, glow);
+	radial.addColorStop(1, "rgba(0, 0, 0, 0)");
+	ctx.fillStyle = radial;
+	ctx.fillRect(0, 0, 260, h);
+
+	for (let i = 0; i < 14; i++) {
+		const px = ((i * 49 + phase * 70) % (w - 24)) + 12;
+		const py = h - (((i * 33 + phase * h * 1.1) % (h - 20)) + 10);
 		const a = 0.22 + 0.65 * Math.abs(Math.sin(phase * Math.PI * 2 + i));
-		ctx.fillStyle = i % 2 === 0 ? `rgba(251, 113, 133, ${a.toFixed(2)})` : `rgba(253, 164, 175, ${a.toFixed(2)})`;
+		ctx.fillStyle =
+			i % 2 === 0
+				? `rgba(251, 113, 133, ${a.toFixed(2)})`
+				: `rgba(253, 164, 175, ${a.toFixed(2)})`;
 		ctx.beginPath();
 		ctx.arc(px, py, 1.5, 0, Math.PI * 2);
 		ctx.fill();
@@ -245,85 +349,121 @@ function renderGiftAlreadyFrame(ctx, w, h, img, { userName, nextTimeStr }, phase
 
 	ctx.save();
 	ctx.shadowColor = accent;
-	ctx.shadowBlur = 8 + pulse * 4;
+	ctx.shadowBlur = 14 + pulse * 6;
+	drawRoundedRect(ctx, 10, 10, w - 20, h - 20, 22);
 	ctx.strokeStyle = accent;
 	ctx.lineWidth = 3;
-	ctx.strokeRect(10, 10, w - 20, h - 20);
+	ctx.stroke();
 	ctx.restore();
 
-	drawAvatarCircle(ctx, img, cx, cy, avSize / 2, accent, glow);
+	drawAvatarCircle(ctx, img, cx, cy, avRadius, accent, glow);
 
-	const tx = 168;
-	const panelW = w - tx - 18;
-	const panelH = h - 28;
-	ctx.fillStyle = "rgba(6, 10, 18, 0.80)";
-	ctx.fillRect(tx - 6, 14, panelW + 6, panelH);
+	ctx.save();
+	drawRoundedRect(ctx, cx - 54, cy + avRadius - 8, 108, 24, 12);
+	ctx.fillStyle = "#1f0b18";
+	ctx.fill();
+	ctx.strokeStyle = accent;
+	ctx.lineWidth = 1.5;
+	ctx.stroke();
+	ctx.textAlign = "center";
+	ctx.fillStyle = softAccent;
+	ctx.font = "bold 11px Sans";
+	ctx.fillText("COOLDOWN 24H", cx, cy + avRadius + 8);
+	ctx.restore();
 
-	const maxW = w - tx - 24;
+	const px = 204;
+	const py = 24;
+	const pw = w - px - 24;
+	const ph = h - 48;
+
+	ctx.save();
+	drawRoundedRect(ctx, px, py, pw, ph, 18);
+	ctx.fillStyle = "rgba(12, 8, 20, 0.84)";
+	ctx.fill();
+	ctx.strokeStyle = "rgba(251, 113, 133, 0.28)";
+	ctx.lineWidth = 1.5;
+	ctx.stroke();
+	ctx.restore();
+
+	const tx = px + 20;
+	const maxW = pw - 40;
 	ctx.textAlign = "left";
 
 	ctx.save();
 	ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
-	ctx.shadowBlur = 4;
+	ctx.shadowBlur = 5;
 
 	ctx.fillStyle = accent;
-	ctx.font = "bold 17px Sans";
-	ctx.fillText("GIFT DÉJÀ RÉCUPÉRÉ", tx, 40);
+	ctx.fillText(fitText(ctx, "GIFT QUOTIDIEN DÉJÀ RÉCUPÉRÉ", maxW, 18, 13, "bold"), tx, py + 34);
 
 	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitText(ctx, `Joueur : ${userName || "Membre"}`, maxW, 17, 13, "bold"), tx, 74);
+	ctx.fillText(fitText(ctx, `Joueur : ${userName || "Membre"}`, maxW, 24, 17, "bold"), tx, py + 72);
 
-	ctx.fillStyle = "#fda4af";
-	ctx.fillText(fitText(ctx, `Prochain gift : ${nextTimeStr}`, maxW, 14, 11, "bold"), tx, 108);
+	ctx.fillStyle = softAccent;
+	ctx.fillText(fitText(ctx, `Prochain gift disponible : ${nextTimeStr}`, maxW, 17, 13, "bold"), tx, py + 112);
 
 	ctx.fillStyle = "#cbd5e1";
-	ctx.font = "12px Sans";
-	ctx.fillText(fitText(ctx, "Cycle automatique : toutes les 24 heures", maxW, 12, 10), tx, 138);
+	ctx.fillText(fitText(ctx, "Cycle automatique : toutes les 24 heures (Kinshasa)", maxW, 14, 11), tx, py + 148);
+
+	ctx.strokeStyle = "rgba(251, 113, 133, 0.22)";
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.moveTo(tx, py + 166);
+	ctx.lineTo(tx + maxW, py + 166);
+	ctx.stroke();
 
 	ctx.fillStyle = "#94a3b8";
-	ctx.font = "12px Sans";
-	ctx.fillText(fitText(ctx, "Reviens à l'heure indiquée pour ton prochain gift.", maxW, 12, 10), tx, 160);
+	ctx.fillText(fitText(ctx, "Reviens à l'heure indiquée pour débloquer ta prochaine récompense.", maxW, 13, 11), tx, py + 190);
 
 	ctx.restore();
 }
 
-async function generateGiftAlreadyGif(payload) {
-	const w = 520;
-	const h = 190;
+async function generateGiftAlreadyImage(payload) {
+	const w = 680;
+	const h = 260;
 	let img = null;
 	try {
 		img = await loadImage(await getAvatarBuffer(payload.userID));
 	} catch (_) {}
 
-	return encodeGifFromFrames(w, h, "daily_already", 3, (ctx, phase) => {
+	return renderCanvasToFile(w, h, "daily_already", 0.25, (ctx, phase) => {
 		renderGiftAlreadyFrame(ctx, w, h, img, payload, phase);
 	});
 }
 
-// 3. GIF réinitialisation du daily avec effets animés et message
-function renderGiftResetFrame(ctx, w, h, img, { userName }, phase) {
+function renderGiftResetFrame(ctx, w, h, img, { userName }, phase = 0.25) {
 	const pulse = 0.65 + 0.35 * Math.sin(phase * Math.PI * 2);
 	const accent = "#22d3ee";
-	const glow = `rgba(34, 211, 238, ${(0.30 * pulse).toFixed(2)})`;
+	const softAccent = "#67e8f9";
+	const glow = `rgba(34, 211, 238, ${(0.34 * pulse).toFixed(2)})`;
 
 	const bg = ctx.createLinearGradient(0, 0, w, h);
-	bg.addColorStop(0, "#050b16");
-	bg.addColorStop(0.55, "#092638");
-	bg.addColorStop(1, "#050811");
+	bg.addColorStop(0, "#040b16");
+	bg.addColorStop(0.55, "#08293d");
+	bg.addColorStop(1, "#040812");
 	ctx.fillStyle = bg;
 	ctx.fillRect(0, 0, w, h);
 
-	const avSize = 112;
-	const avX = 36;
-	const avY = (h - avSize) / 2;
-	const cx = avX + avSize / 2;
-	const cy = avY + avSize / 2;
+	drawCyberGrid(ctx, w, h, "rgba(34, 211, 238, 0.06)", 32);
 
-	for (let i = 0; i < 12; i++) {
-		const px = ((i * 43 + phase * 70) % (w - 20)) + 10;
-		const py = h - (((i * 29 + phase * h * 1.15) % (h - 14)) + 7);
+	const avRadius = 66;
+	const cx = 104;
+	const cy = h / 2;
+
+	const radial = ctx.createRadialGradient(cx, cy, 12, cx, cy, 145);
+	radial.addColorStop(0, glow);
+	radial.addColorStop(1, "rgba(0, 0, 0, 0)");
+	ctx.fillStyle = radial;
+	ctx.fillRect(0, 0, 260, h);
+
+	for (let i = 0; i < 14; i++) {
+		const px = ((i * 51 + phase * 75) % (w - 24)) + 12;
+		const py = h - (((i * 31 + phase * h * 1.1) % (h - 20)) + 10);
 		const a = 0.22 + 0.65 * Math.abs(Math.sin(phase * Math.PI * 2 + i));
-		ctx.fillStyle = i % 2 === 0 ? `rgba(34, 211, 238, ${a.toFixed(2)})` : `rgba(103, 232, 249, ${a.toFixed(2)})`;
+		ctx.fillStyle =
+			i % 2 === 0
+				? `rgba(34, 211, 238, ${a.toFixed(2)})`
+				: `rgba(103, 232, 249, ${a.toFixed(2)})`;
 		ctx.beginPath();
 		ctx.arc(px, py, 1.5, 0, Math.PI * 2);
 		ctx.fill();
@@ -331,66 +471,92 @@ function renderGiftResetFrame(ctx, w, h, img, { userName }, phase) {
 
 	ctx.save();
 	ctx.shadowColor = accent;
-	ctx.shadowBlur = 8 + pulse * 4;
+	ctx.shadowBlur = 14 + pulse * 6;
+	drawRoundedRect(ctx, 10, 10, w - 20, h - 20, 22);
 	ctx.strokeStyle = accent;
 	ctx.lineWidth = 3;
-	ctx.strokeRect(10, 10, w - 20, h - 20);
+	ctx.stroke();
 	ctx.restore();
 
-	drawAvatarCircle(ctx, img, cx, cy, avSize / 2, accent, glow);
+	drawAvatarCircle(ctx, img, cx, cy, avRadius, accent, glow);
 
-	const tx = 168;
-	const panelW = w - tx - 18;
-	const panelH = h - 28;
-	ctx.fillStyle = "rgba(5, 10, 22, 0.80)";
-	ctx.fillRect(tx - 6, 14, panelW + 6, panelH);
+	ctx.save();
+	drawRoundedRect(ctx, cx - 50, cy + avRadius - 8, 100, 24, 12);
+	ctx.fillStyle = "#06202e";
+	ctx.fill();
+	ctx.strokeStyle = accent;
+	ctx.lineWidth = 1.5;
+	ctx.stroke();
+	ctx.textAlign = "center";
+	ctx.fillStyle = softAccent;
+	ctx.font = "bold 11px Sans";
+	ctx.fillText("COMPTEUR OK", cx, cy + avRadius + 8);
+	ctx.restore();
 
-	const maxW = w - tx - 24;
+	const px = 204;
+	const py = 24;
+	const pw = w - px - 24;
+	const ph = h - 48;
+
+	ctx.save();
+	drawRoundedRect(ctx, px, py, pw, ph, 18);
+	ctx.fillStyle = "rgba(5, 14, 26, 0.84)";
+	ctx.fill();
+	ctx.strokeStyle = "rgba(34, 211, 238, 0.28)";
+	ctx.lineWidth = 1.5;
+	ctx.stroke();
+	ctx.restore();
+
+	const tx = px + 20;
+	const maxW = pw - 40;
 	ctx.textAlign = "left";
 
 	ctx.save();
 	ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
-	ctx.shadowBlur = 4;
+	ctx.shadowBlur = 5;
 
 	ctx.fillStyle = accent;
-	ctx.font = "bold 17px Sans";
-	ctx.fillText("GIFT RÉINITIALISÉ", tx, 40);
+	ctx.fillText(fitText(ctx, "DAILY RÉINITIALISÉ AVEC SUCCÈS", maxW, 18, 13, "bold"), tx, py + 34);
 
 	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitText(ctx, `Joueur : ${userName || "Membre"}`, maxW, 17, 13, "bold"), tx, 74);
+	ctx.fillText(fitText(ctx, `Joueur : ${userName || "Membre"}`, maxW, 24, 17, "bold"), tx, py + 72);
+
+	ctx.fillStyle = softAccent;
+	ctx.fillText(fitText(ctx, "Compteur & série remis à zéro — Gift prêt !", maxW, 16, 12, "bold"), tx, py + 112);
 
 	ctx.fillStyle = "#e2e8f0";
-	ctx.fillText(fitText(ctx, "Compteur daily remis à zéro avec succès !", maxW, 13, 11), tx, 108);
+	ctx.fillText(fitText(ctx, "Tape la commande daily pour récupérer ton cadeau maintenant.", maxW, 14, 11), tx, py + 148);
 
-	ctx.fillStyle = "#67e8f9";
-	ctx.font = "bold 13px Sans";
-	ctx.fillText(fitText(ctx, "Tu peux récupérer ton gift maintenant.", maxW, 13, 11, "bold"), tx, 138);
+	ctx.strokeStyle = "rgba(34, 211, 238, 0.22)";
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.moveTo(tx, py + 166);
+	ctx.lineTo(tx + maxW, py + 166);
+	ctx.stroke();
 
 	ctx.fillStyle = "#93c5fd";
-	ctx.font = "12px Sans";
-	ctx.fillText(fitText(ctx, "Prochain cycle automatique : toutes les 24h", maxW, 12, 10), tx, 160);
+	ctx.fillText(fitText(ctx, "Prochain cycle automatique : toutes les 24h", maxW, 13, 11), tx, py + 190);
 
 	ctx.restore();
 }
 
-async function generateGiftResetGif(payload) {
-	const w = 520;
-	const h = 190;
+async function generateGiftResetImage(payload) {
+	const w = 680;
+	const h = 260;
 	let img = null;
 	try {
 		img = await loadImage(await getAvatarBuffer(payload.userID));
 	} catch (_) {}
 
-	return encodeGifFromFrames(w, h, "daily_reset", 3, (ctx, phase) => {
+	return renderCanvasToFile(w, h, "daily_reset", 0.25, (ctx, phase) => {
 		renderGiftResetFrame(ctx, w, h, img, payload, phase);
 	});
-}
-
-module.exports = {
+			}
+			module.exports = {
 	config: {
 		name: "daily",
 		aliases: ["quotidien", "bonus"],
-		version: "3.8",
+		version: "4.1",
 		author: "Pedro",
 		countDown: 2,
 		role: 0,
@@ -493,7 +659,8 @@ module.exports = {
 			const maxBonusChance = 0.75;
 			const expBase = 500;
 
-			// Cycle de 24 heures
+			const dailyRewardStep = 0.25;
+
 			const cooldown = 24 * 60 * 60 * 1000;
 			const streakWindow = 48 * 60 * 60 * 1000;
 
@@ -509,7 +676,6 @@ module.exports = {
 			const { senderID } = event;
 			const subCmd = (args[0] || "").toLowerCase();
 
-			// Reset : texte + GIF animé rapide
 			if (["reset", "clear", "restart"].includes(subCmd)) {
 				const userData = await usersData.get(senderID);
 				const userDataInfo = { ...(userData?.data || {}) };
@@ -529,20 +695,20 @@ module.exports = {
 					"╰━━━━━━━━━━━━━━━━━━━━╯";
 
 				const playerName = await resolvePlayerName(senderID, userData?.name);
-				let gifPath = null;
+				let imgPath = null;
 				try {
-					gifPath = await generateGiftResetGif({ userID: senderID, userName: playerName });
+					imgPath = await generateGiftResetImage({ userID: senderID, userName: playerName });
 				} catch (e) {
-					console.error("DAILY RESET GIF ERROR:", e.message);
+					console.error("DAILY RESET IMAGE ERROR:", e.message);
 				}
 
-				if (gifPath) {
+				if (imgPath) {
 					const sent = await message.reply({
 						body: resetText,
-						attachment: fs.createReadStream(gifPath)
+						attachment: fs.createReadStream(imgPath)
 					});
 					setTimeout(() => {
-						if (fs.existsSync(gifPath)) fs.unlink(gifPath, () => {});
+						if (fs.existsSync(imgPath)) fs.unlink(imgPath, () => {});
 					}, 8000);
 					return sent;
 				}
@@ -550,16 +716,16 @@ module.exports = {
 				return message.reply(resetText);
 			}
 
-			// Info : cadre calibré pour Facebook / Messenger
 			if (subCmd === "info") {
 				const msg =
 					"╭━━〔 🎁 DAILY INFO 〕━━╮\n" +
 					"┃\n" +
 					"┃ 💰 Min : " + moneyFormat(coinBase) + " $\n" +
 					"┃ 💎 Prime : " + moneyFormat(maxBonusCoin) + " $\n" +
+					"┃ 📈 Série : +25% / jour\n" +
 					"┃ ⭐ EXP : +" + moneyFormat(expBase) + "\n" +
 					"┃ 🎯 Chance : 25% -> 75%\n" +
-					"┃ 🔥 Série : +5% / tour\n" +
+					"┃ 🔥 Prime Série : +5% / tour\n" +
 					"┃ ⏰ Cycle : 24 heures\n" +
 					"┃ 🌍 Zone : Kinshasa\n" +
 					"┃\n" +
@@ -569,10 +735,10 @@ module.exports = {
 			}
 
 			const userData = await usersData.get(senderID);
-			const now = moment.tz("Africa/Kinshasa").valueOf();
+			const nowMoment = moment.tz("Africa/Kinshasa");
+			const now = nowMoment.valueOf();
 			const lastGet = userData?.data?.lastTimeGetReward;
 
-			// Déjà récupéré : texte + GIF animé rapide
 			if (typeof lastGet === "number" && now - lastGet < cooldown) {
 				const targetTs = lastGet + cooldown;
 				const nextTimeStr = moment
@@ -581,24 +747,24 @@ module.exports = {
 				const alreadyText = safeGetLang("alreadyReceived", nextTimeStr);
 				const playerName = await resolvePlayerName(senderID, userData?.name);
 
-				let gifPath = null;
+				let imgPath = null;
 				try {
-					gifPath = await generateGiftAlreadyGif({
+					imgPath = await generateGiftAlreadyImage({
 						userID: senderID,
 						userName: playerName,
 						nextTimeStr
 					});
 				} catch (e) {
-					console.error("DAILY ALREADY GIF ERROR:", e.message);
+					console.error("DAILY ALREADY IMAGE ERROR:", e.message);
 				}
 
-				if (gifPath) {
+				if (imgPath) {
 					const sent = await message.reply({
 						body: alreadyText,
-						attachment: fs.createReadStream(gifPath)
+						attachment: fs.createReadStream(imgPath)
 					});
 					setTimeout(() => {
-						if (fs.existsSync(gifPath)) fs.unlink(gifPath, () => {});
+						if (fs.existsSync(imgPath)) fs.unlink(imgPath, () => {});
 					}, 8000);
 					return sent;
 				}
@@ -606,25 +772,27 @@ module.exports = {
 				return message.reply(alreadyText);
 			}
 
-			// Récupération du gift : texte + GIF bleu animé rapide
 			let nextStreak = 1;
 			if (typeof lastGet === "number" && now - lastGet <= streakWindow) {
 				nextStreak = Number(userData?.data?.dailyStreak || 0) + 1;
 			}
 
 			const currentChance = getEffectiveBonusChance(nextStreak);
+			const dailyMultiplier = 1 + Math.max(0, nextStreak - 1) * dailyRewardStep;
+			const dailyBoostPercent = Math.round(Math.max(0, nextStreak - 1) * dailyRewardStep * 100);
 
-			let getCoin = coinBase;
+			let rawRewardCoin = coinBase;
 			let isBonus = false;
 
 			if (Math.random() < currentChance) {
 				isBonus = true;
 				const rawCoin = coinBase + Math.random() * (maxBonusCoin - coinBase);
-				getCoin = Math.round(rawCoin / 10000) * 10000;
-				getCoin = Math.max(coinBase, Math.min(getCoin, maxBonusCoin));
+				rawRewardCoin = Math.round(rawCoin / 10000) * 10000;
+				rawRewardCoin = Math.max(coinBase, Math.min(rawRewardCoin, maxBonusCoin));
 			}
 
-			const getExp = expBase;
+			const getCoin = Math.round((rawRewardCoin * dailyMultiplier) / 1000) * 1000;
+			const getExp = Math.round(expBase * dailyMultiplier);
 
 			const userDataInfo = { ...(userData?.data || {}) };
 			userDataInfo.lastTimeGetReward = now;
@@ -633,7 +801,6 @@ module.exports = {
 			const currentMoney = Number(userData?.money || 0);
 			const currentExp = Number(userData?.exp || 0);
 
-			// Mise à jour base de données et résolution du nom en parallèle
 			const dbTasks = [
 				usersData.set(senderID, { data: userDataInfo }),
 				typeof usersData.addMoney === "function"
@@ -656,28 +823,37 @@ module.exports = {
 				? safeGetLang("receivedBonus", coinText, expText, nextStreak, chancePercent)
 				: safeGetLang("received", coinText, expText, nextStreak, chancePercent);
 
-			let gifPath = null;
+			const daysFr = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+			const dayLabel = daysFr[nowMoment.day()];
+			const activeDayIndex = nowMoment.isoWeekday() - 1;
+			const timeStr = nowMoment.format("HH:mm");
+
+			let imgPath = null;
 			try {
-				gifPath = await generateGiftRewardGif({
+				imgPath = await generateGiftRewardImage({
 					userID: senderID,
 					userName: playerName,
 					coinText,
 					expText,
 					streak: nextStreak,
+					dailyBoostPercent,
 					chancePercent,
-					isBonus
+					isBonus,
+					dayLabel,
+					activeDayIndex,
+					timeStr
 				});
 			} catch (e) {
-				console.error("DAILY GIFT GIF ERROR:", e.message);
+				console.error("DAILY GIFT IMAGE ERROR:", e.message);
 			}
 
-			if (gifPath) {
+			if (imgPath) {
 				const sent = await message.reply({
 					body: replyText,
-					attachment: fs.createReadStream(gifPath)
+					attachment: fs.createReadStream(imgPath)
 				});
 				setTimeout(() => {
-					if (fs.existsSync(gifPath)) fs.unlink(gifPath, () => {});
+					if (fs.existsSync(imgPath)) fs.unlink(imgPath, () => {});
 				}, 8000);
 				return sent;
 			}
@@ -691,4 +867,4 @@ module.exports = {
 		}
 	}
 };
-		 
+							 
