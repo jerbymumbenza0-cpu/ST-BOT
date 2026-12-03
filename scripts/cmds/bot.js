@@ -1,0 +1,286 @@
+const MIN_AMOUNT = 1;
+const MAX_AMOUNT = 1_000_000_000;
+
+function formatMoney(amount) {
+  if (isNaN(amount) || amount === null || amount === undefined) return "0$";
+  amount = Number(amount);
+  if (!isFinite(amount)) return amount > 0 ? "∞$" : "-∞$";
+  const scales = [
+    { value: 1e18, suffix: "Qi" }, { value: 1e15, suffix: "Qa" },
+    { value: 1e12, suffix: "T" },  { value: 1e9, suffix: "B" },
+    { value: 1e6, suffix: "M" },  { value: 1e3, suffix: "K" }
+  ];
+  const scale = scales.find((s) => Math.abs(amount) >= s.value);
+  if (scale) {
+    const scaled = (amount / scale.value).toFixed(2);
+    const clean = scaled.endsWith(".00") ? scaled.slice(0, -3) : scaled;
+    return `${amount < 0 ? "-" : ""}${clean}${scale.suffix}$`;
+  }
+  return `${Math.floor(amount).toLocaleString("en-US")}$`;
+}
+
+function parseAmount(input) {
+  if (input === undefined || input === null) return NaN;
+  const cleaned = String(input).trim().toLowerCase().replace(/[$€£,\s]/g, "");
+  const match = cleaned.match(/^(\d+(?:\.\d+)?)([kmbtq]?)$/);
+  if (!match) return NaN;
+  let value = parseFloat(match[1]);
+  const multipliers = { k: 1e3, m: 1e6, b: 1e9, t: 1e12, q: 1e15 };
+  if (match[2] && multipliers[match[2]]) value *= multipliers[match[2]];
+  return Number.isFinite(value) ? Math.floor(value) : NaN;
+}
+
+function formatUptime(seconds) {
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  return [d && `${d}j`, h && `${h}h`, m && `${m}m`, `${s}s`].filter(Boolean).join(" ");
+}
+
+function extractTargetID(event, argsList = []) {
+  if (event?.messageReply?.senderID) return String(event.messageReply.senderID).trim();
+  if (event?.mentions && typeof event.mentions === "object") {
+    const keys = Object.keys(event.mentions);
+    if (keys.length > 0) return String(keys[0]).trim();
+  }
+  for (const arg of argsList) {
+    if (arg && /^\d{5,}$/.test(String(arg).trim())) return String(arg).trim();
+  }
+  return null;
+}
+
+function isBotAdmin(senderID) {
+  const uid = String(senderID || "").trim();
+  if (!uid) return false;
+  const lists = [
+    global.GoatBot?.config?.adminBot,
+    global.config?.adminBot,
+    global.AryanChauhan?.config?.adminBot
+  ];
+  return lists.some((list) => Array.isArray(list) && list.map(String).includes(uid));
+}
+
+function getAdminArray() {
+  return (
+    (Array.isArray(global.GoatBot?.config?.adminBot) && global.GoatBot.config.adminBot) ||
+    (Array.isArray(global.config?.adminBot) && global.config.adminBot) ||
+    (Array.isArray(global.AryanChauhan?.config?.adminBot) && global.AryanChauhan.config.adminBot) ||
+    null
+  );
+}
+
+function buildMainMenu(p, cmd) {
+  return (
+    `╔══════════════════════════════╗\n` +
+    `   『 🛡️ BOT ADMIN MENU 』\n` +
+    `╚══════════════════════════════╝\n` +
+    `▸ Accès : Admins du bot uniquement\n` +
+    `▸ Montants : ${formatMoney(MIN_AMOUNT)} à ${formatMoney(MAX_AMOUNT)} (k, m, b)\n` +
+    `▸ Aide option : \`${p}${cmd} menu <option>\`\n\n` +
+    `┌─『 📊 SYSTÈME & ADMINS 』\n` +
+    `│ ▸ ${p}${cmd} menu [option]\n` +
+    `│ ▸ ${p}${cmd} status | ${p}${cmd} list\n` +
+    `│ ▸ ${p}${cmd} add <@mention|reply|UID>\n` +
+    `│ ▸ ${p}${cmd} remove <@mention|reply|UID>\n` +
+    `└──────────────────────────────\n\n` +
+    `┌─『 🔨 MODÉRATION 』\n` +
+    `│ ▸ ${p}${cmd} ban <@mention|reply|UID> [raison]\n` +
+    `│ ▸ ${p}${cmd} unban <UID|@mention|reply>\n` +
+    `│ ▸ ${p}${cmd} bangroup [TID] [raison]\n` +
+    `│ ▸ ${p}${cmd} ungroup [TID]\n` +
+    `└──────────────────────────────\n\n` +
+    `┌─『 💰 ÉCONOMIE (ARGENT) 』\n` +
+    `│ ▸ ${p}${cmd} addmoney <montant> [@mention|reply|UID]\n` +
+    `│ ▸ ${p}${cmd} setmoney <montant> [@mention|reply|UID]\n` +
+    `│ ▸ ${p}${cmd} removemoney <montant> <UID|@mention|reply>\n` +
+    `│ ▸ ${p}${cmd} resetmoney <UID|@mention|reply>\n` +
+    `└──────────────────────────────`
+  );
+}
+
+function buildSubcommandMenu(p, cmd, topic) {
+  const key = String(topic || "").toLowerCase();
+  const guides = {
+    status: { title: "📊 STATUS", desc: "État du bot (uptime, RAM, users, groupes).", syntax: `${p}${cmd} status`, examples: [`${p}${cmd} status`] },
+    list: { title: "👑 LIST", desc: "Liste des UID admins actifs.", syntax: `${p}${cmd} list`, examples: [`${p}${cmd} list`] },
+    add: { title: "➕ ADD ADMIN", desc: "Ajoute un admin au bot.", syntax: `${p}${cmd} add <@mention|reply|UID>`, examples: [`${p}${cmd} add 100084729104`, `${p}${cmd} add @Pseudo`] },
+    remove: { title: "➖ REMOVE ADMIN", desc: "Retire un admin du bot.", syntax: `${p}${cmd} remove <@mention|reply|UID>`, examples: [`${p}${cmd} remove 100084729104`] },
+    ban: { title: "🔨 BAN USER", desc: "Bannit un utilisateur avec raison.", syntax: `${p}${cmd} ban <@mention|reply|UID> [raison]`, examples: [`${p}${cmd} ban 100084729104 Spam`, `${p}${cmd} ban @Pseudo Triche`] },
+    unban: { title: "🔓 UNBAN USER", desc: "Débannit un utilisateur.", syntax: `${p}${cmd} unban <UID|@mention|reply>`, examples: [`${p}${cmd} unban 100084729104`] },
+    bangroup: { title: "🚫 BAN GROUP", desc: "Bannit un groupe (TID ou groupe actuel).", syntax: `${p}${cmd} bangroup [TID] [raison]`, examples: [`${p}${cmd} bangroup Règles`, `${p}${cmd} bangroup 987654321012345 Spam`] },
+    ungroup: { title: "✅ UNGROUP", desc: "Débannit un groupe (TID ou groupe actuel).", syntax: `${p}${cmd} ungroup [TID]`, examples: [`${p}${cmd} ungroup`, `${p}${cmd} ungroup 987654321012345`] },
+    addmoney: { title: "💵 ADD MONEY", desc: "Ajoute de l'argent (1$ à 1B).", syntax: `${p}${cmd} addmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} addmoney 10m 100084729104`] },
+    setmoney: { title: "💳 SET MONEY", desc: "Définit un solde exact (1$ à 1B).", syntax: `${p}${cmd} setmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} setmoney 5m 100084729104`] },
+    removemoney: { title: "✂️ REMOVE MONEY", desc: "Retire un montant à un UID (min 0$).", syntax: `${p}${cmd} removemoney <montant> <UID|@mention|reply>`, examples: [`${p}${cmd} removemoney 2m 100084729104`] },
+    resetmoney: { title: "🧹 RESET MONEY (0$)", desc: "Remet le solde d'une personne à 0$.", syntax: `${p}${cmd} resetmoney <UID|@mention|reply>`, examples: [`${p}${cmd} resetmoney 100084729104`] }
+  };
+  const info = guides[key];
+  if (!info) {
+    return `╔══════════════════════════════╗\n   『 ❓ OPTION INCONNUE 』\n╚══════════════════════════════╝\n▸ Option : \`${topic}\`\n▸ Exemple : \`${p}${cmd} menu ban\``;
+  }
+  return (
+    `╔══════════════════════════════╗\n` +
+    `   『 ${info.title} 』\n` +
+    `╚══════════════════════════════╝\n` +
+    `▸ Rôle : ${info.desc}\n` +
+    `▸ Syntaxe : \`${info.syntax}\`\n\n` +
+    `┌─『 📌 EXEMPLES 』\n` +
+    info.examples.map((ex) => `│ ▸ ${ex}`).join("\n") +
+    `\n└──────────────────────────────`
+  );
+}
+module.exports = {
+  config: {
+    name: "bot",
+    aliases: ["botmenu", "bctrl"],
+    version: "3.1.0",
+    author: "Assistant",
+    countDown: 2,
+    role: 2,
+    shortDescription: { en: "Bot admin control menu", fr: "Menu de contrôle admin du bot" },
+    longDescription: { en: "Admin-only bot control menu.", fr: "Menu admin réservé aux administrateurs du bot." },
+    category: "admin",
+    guide: {
+      fr:
+        `╔══════════════════════════════╗\n` +
+        `   『 📖 GUIDE — BOT 』\n` +
+        `╚══════════════════════════════╝\n` +
+        `▸ {pn} — Menu général\n` +
+        `▸ {pn} menu <option> — Aide d'une option\n` +
+        `▸ {pn} ban <UID|@mention|reply> [raison]\n` +
+        `▸ {pn} removemoney <montant> <UID>\n` +
+        `▸ {pn} resetmoney <UID>`
+    }
+  },
+
+  onStart: async function ({ message, event, args, usersData, threadsData, commandName, prefix }) {
+    const { senderID, threadID } = event || {};
+    if (!isBotAdmin(senderID)) {
+      return message.reply("⛔ Accès refusé : réservé aux administrateurs du bot.");
+    }
+
+    const activePrefix = typeof prefix === "string" ? prefix : (event?.body?.[0] || "");
+    const cmdName = commandName || "bot";
+    const sub = (args[0] || "menu").toLowerCase();
+
+    if (sub === "menu" || sub === "help") {
+      return message.reply(args[1] ? buildSubcommandMenu(activePrefix, cmdName, args[1]) : buildMainMenu(activePrefix, cmdName));
+    }
+
+    if (sub === "status" || sub === "info") {
+      const memMB = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+      const uptime = formatUptime(process.uptime());
+      let totalUsers = 0, totalThreads = 0;
+      try { const u = await usersData?.getAll?.(); if (u) totalUsers = Object.keys(u).length; } catch (_) {}
+      try { const t = await threadsData?.getAll?.(); if (t) totalThreads = Object.keys(t).length; } catch (_) {}
+      const adminList = getAdminArray() || [];
+      return message.reply(
+        `╔══════════════════════════════╗\n   『 📊 STATUT DU BOT 』\n╚══════════════════════════════╝\n` +
+        `▸ Uptime : ${uptime}\n▸ RAM : ${memMB} MB\n▸ Admins : ${adminList.length}\n▸ Users : ${totalUsers}\n▸ Groupes : ${totalThreads}`
+      );
+    }
+
+    if (sub === "list") {
+      const adminList = getAdminArray() || [];
+      if (!adminList.length) return message.reply("📋 Aucun admin configuré.");
+      return message.reply(
+        `╔══════════════════════════════╗\n   『 👑 LISTE DES ADMINS 』\n╚══════════════════════════════╝\n` +
+        adminList.map((id, i) => `▸ ${i + 1}. ${id}`).join("\n")
+      );
+    }
+
+    if (sub === "add" || sub === "remove") {
+      const targetID = extractTargetID(event, args.slice(1));
+      if (!targetID) return message.reply(`❌ Précisez une cible : \`${activePrefix}${cmdName} ${sub} <@mention|reply|UID>\``);
+      const adminList = getAdminArray();
+      if (!adminList) return message.reply("⚠️ Liste d'admins introuvable.");
+      const idx = adminList.map(String).indexOf(String(targetID));
+      if (sub === "add") {
+        if (idx !== -1) return message.reply(`ℹ️ \`${targetID}\` est déjà admin.`);
+        adminList.push(String(targetID));
+        return message.reply(`✅ \`${targetID}\` ajouté aux admins.`);
+      }
+      if (idx === -1) return message.reply(`ℹ️ \`${targetID}\` n'est pas admin.`);
+      adminList.splice(idx, 1);
+      return message.reply(`🗑️ \`${targetID}\` retiré des admins.`);
+    }
+
+    if (sub === "ban" || sub === "unban") {
+      if (!usersData?.get || !usersData?.set) return message.reply("⚠️ Base `usersData` indisponible.");
+      const targetID = extractTargetID(event, args.slice(1));
+      if (!targetID) return message.reply(`❌ Cible introuvable. Aide : \`${activePrefix}${cmdName} menu ${sub}\``);
+
+      const user = (await usersData.get(targetID)) || { money: 0, data: {} };
+      const nextData = { ...(user.data || {}) };
+
+      if (sub === "ban") {
+        const hasMentionOrReply = Boolean(event?.messageReply?.senderID || (event?.mentions && Object.keys(event.mentions).length > 0));
+        const firstArgIsUid = args[1] && /^\d{5,}$/.test(String(args[1]).trim());
+        const reasonStart = hasMentionOrReply ? 1 : (firstArgIsUid ? 2 : 1);
+        const reason = args.slice(reasonStart).join(" ").trim() || "Violation des règles du bot";
+        nextData.banned = { status: true, reason, by: String(senderID), at: Date.now() };
+        await usersData.set(targetID, { ...user, data: nextData });
+        return message.reply(`🔨 Utilisateur \`${targetID}\` banni.\n▸ Raison : ${reason}`);
+      }
+
+      nextData.banned = { status: false, reason: null, by: null, at: null };
+      await usersData.set(targetID, { ...user, data: nextData });
+      return message.reply(`🔓 Utilisateur \`${targetID}\` débanni.`);
+    }
+
+    if (sub === "bangroup" || sub === "ungroup") {
+      if (!threadsData?.get || !threadsData?.set) return message.reply("⚠️ Base `threadsData` indisponible.");
+      const hasExplicitTid = Boolean(args[1] && /^\d{5,}$/.test(String(args[1]).trim()));
+      const targetTid = hasExplicitTid ? String(args[1]).trim() : String(threadID || "").trim();
+      if (!targetTid) return message.reply("❌ TID introuvable.");
+
+      const info = (await threadsData.get(targetTid)) || { data: {} };
+      const nextData = { ...(info.data || {}) };
+      if (sub === "bangroup") {
+        const reason = args.slice(hasExplicitTid ? 2 : 1).join(" ").trim() || "Groupe banni par un admin";
+        nextData.banned = { status: true, reason, by: String(senderID), at: Date.now() };
+        await threadsData.set(targetTid, { ...info, data: nextData });
+        return message.reply(`🚫 Groupe \`${targetTid}\` banni.\n▸ Raison : ${reason}`);
+      }
+      nextData.banned = { status: false, reason: null, by: null, at: null };
+      await threadsData.set(targetTid, { ...info, data: nextData });
+      return message.reply(`✅ Groupe \`${targetTid}\` débanni.`);
+    }
+
+    if (sub === "resetmoney") {
+      if (!usersData?.get || !usersData?.set) return message.reply("⚠️ Base `usersData` indisponible.");
+      const targetID = extractTargetID(event, args.slice(1));
+      if (!targetID) return message.reply(`❌ Précisez l'UID ou mention. Aide : \`${activePrefix}${cmdName} menu resetmoney\``);
+
+      const targetUser = (await usersData.get(targetID)) || { money: 0, data: {} };
+      const prevMoney = typeof targetUser.money === "number" ? targetUser.money : 0;
+      await usersData.set(targetID, { ...targetUser, money: 0 });
+      return message.reply(`🧹 Solde de \`${targetID}\` remis à 0$ (ancien : ${formatMoney(prevMoney)}).`);
+    }
+
+    if (sub === "addmoney" || sub === "setmoney" || sub === "removemoney") {
+      if (!usersData?.get || !usersData?.set) return message.reply("⚠️ Base `usersData` indisponible.");
+      const amount = parseAmount(args[1]);
+      if (isNaN(amount) || amount < MIN_AMOUNT || amount > MAX_AMOUNT) {
+        return message.reply(`❌ Montant invalide (${formatMoney(MIN_AMOUNT)} à ${formatMoney(MAX_AMOUNT)}).`);
+      }
+      const targetID = extractTargetID(event, args.slice(2)) || (sub === "removemoney" ? null : String(senderID || "").trim());
+      if (!targetID) return message.reply(`❌ Précisez l'UID de la cible. Aide : \`${activePrefix}${cmdName} menu ${sub}\``);
+
+      const targetUser = (await usersData.get(targetID)) || { money: 0, data: {} };
+      const currentMoney = typeof targetUser.money === "number" ? targetUser.money : 0;
+      let updatedMoney = currentMoney;
+      let label = "";
+
+      if (sub === "addmoney") { updatedMoney = currentMoney + amount; label = `+${formatMoney(amount)}`; }
+      else if (sub === "setmoney") { updatedMoney = amount; label = `=${formatMoney(amount)}`; }
+      else { updatedMoney = Math.max(0, currentMoney - amount); label = `-${formatMoney(amount)}`; }
+
+      await usersData.set(targetID, { ...targetUser, money: updatedMoney });
+      return message.reply(`💰 \`${targetID}\` (${label}) → Nouveau solde : ${formatMoney(updatedMoney)}`);
+    }
+
+    return message.reply(`❌ Option inconnue : \`${sub}\`. Tapez \`${activePrefix}${cmdName} menu\`.`);
+  }
+};
