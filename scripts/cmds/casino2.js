@@ -1,208 +1,293 @@
 const { createCanvas } = require("canvas");
-const GIFEncoder = require("gif-encoder-2");
 const fs = require("fs");
 const path = require("path");
 
-function yieldToEventLoop() {
-  return new Promise((resolve) => setImmediate(resolve));
+function drawRoundedRect(ctx, x, y, w, h, radius) {
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
 }
 
-function renderGifBuffer({ userName, userMoney, betAmount, isWin, isJackpot, winAmount, finalReels, symbols }) {
-  return new Promise((resolve, reject) => {
-    // Résolution optimisée (600x450) pour éviter de bloquer le bot
-    const width = 600;
-    const height = 450;
-    const encoder = new GIFEncoder(width, height);
-    const chunks = [];
+function drawStarBadge(ctx, cx, cy, spikes, outerR, innerR, color) {
+  let rot = (Math.PI / 2) * 3;
+  const step = Math.PI / spikes;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - outerR);
+  for (let i = 0; i < spikes; i++) {
+    ctx.lineTo(cx + Math.cos(rot) * outerR, cy + Math.sin(rot) * outerR);
+    rot += step;
+    ctx.lineTo(cx + Math.cos(rot) * innerR, cy + Math.sin(rot) * innerR);
+    rot += step;
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
 
-    const readStream = encoder.createReadStream();
-    readStream.on("data", (chunk) => chunks.push(chunk));
-    readStream.on("end", () => resolve(Buffer.concat(chunks)));
-    readStream.on("error", reject);
+function renderSlotCanvasBuffer({ userName, userMoney, betAmount, isWin, isJackpot, winAmount, finalReels }) {
+  const width = 720;
+  const height = 500;
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext("2d");
 
-    encoder.start();
-    encoder.setRepeat(0);
-    encoder.setDelay(80);
-    encoder.setQuality(15);
+  // 1. Fond radial sombre + grille cyber-casino discrète
+  const bgGrad = ctx.createRadialGradient(width / 2, height * 0.42, 40, width / 2, height / 2, 480);
+  bgGrad.addColorStop(0, "#240944");
+  bgGrad.addColorStop(0.55, "#120526");
+  bgGrad.addColorStop(1, "#070212");
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, width, height);
 
-    const canvas = createCanvas(width, height);
-    const ctx = canvas.getContext("2d");
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.035)";
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx < width; gx += 36) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, height);
+    ctx.stroke();
+  }
+  for (let gy = 0; gy < height; gy += 36) {
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(width, gy);
+    ctx.stroke();
+  }
+  ctx.restore();
 
-    class Particle {
-      constructor(x, y, color, isCoin) {
-        this.x = x;
-        this.y = y;
-        this.vx = (Math.random() - 0.5) * 9;
-        this.vy = Math.random() * -10 - 3;
-        this.life = 1;
-        this.color = color;
-        this.size = Math.random() * 5 + 2;
-        this.isCoin = isCoin;
-      }
+  // 2. Bannière supérieure stylée
+  const headerGrad = ctx.createLinearGradient(60, 16, width - 60, 68);
+  headerGrad.addColorStop(0, "#ff2a6d");
+  headerGrad.addColorStop(0.5, "#f9c80e");
+  headerGrad.addColorStop(1, "#05d9e8");
 
-      update() {
-        this.x += this.vx;
-        this.y += this.vy;
-        this.vy += 0.4;
-        this.life -= 0.05;
-      }
+  ctx.save();
+  drawRoundedRect(ctx, 90, 16, width - 180, 50, 25);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+  ctx.fill();
+  ctx.strokeStyle = headerGrad;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
 
-      draw(context) {
-        if (this.life <= 0) return;
-        context.save();
-        context.globalAlpha = Math.max(0, this.life);
-        context.fillStyle = this.isCoin ? "#ffd700" : this.color;
-        context.beginPath();
-        context.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-        context.fill();
-        context.restore();
-      }
+  ctx.font = "bold 26px Sans";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText("🎰  CASINO ROYALE  •  VIP EDITION  🎰", width / 2, 41);
+  ctx.restore();
+
+  // 3. Boîtier principal de la machine
+  ctx.save();
+  ctx.shadowColor = isJackpot
+    ? "rgba(255, 215, 0, 0.35)"
+    : isWin
+    ? "rgba(0, 255, 136, 0.25)"
+    : "rgba(138, 109, 177, 0.25)";
+  ctx.shadowBlur = 28;
+  drawRoundedRect(ctx, 28, 82, width - 56, 368, 22);
+  ctx.fillStyle = "rgba(24, 13, 42, 0.92)";
+  ctx.fill();
+  ctx.restore();
+
+  const cabinetBorder = ctx.createLinearGradient(28, 82, width - 56, 450);
+  cabinetBorder.addColorStop(0, "#ffd700");
+  cabinetBorder.addColorStop(0.5, "#9d4edd");
+  cabinetBorder.addColorStop(1, "#00f5d4");
+  ctx.strokeStyle = cabinetBorder;
+  ctx.lineWidth = 3;
+  drawRoundedRect(ctx, 28, 82, width - 56, 368, 22);
+  ctx.stroke();
+
+  // Petites ampoules décoratives sur le haut du boîtier
+  const bulbColors = ["#ff4d6d", "#ffd166", "#06d6a0", "#4cc9f0"];
+  for (let b = 0; b < 11; b++) {
+    const bx = 76 + b * 56.8;
+    const by = 98;
+    ctx.beginPath();
+    ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = bulbColors[b % bulbColors.length];
+    ctx.fill();
+  }
+
+  // 4. Cartes infos Joueur / Mise / Solde
+  ctx.textBaseline = "alphabetic";
+  drawRoundedRect(ctx, 48, 114, 215, 42, 10);
+  ctx.fillStyle = "rgba(0, 245, 212, 0.08)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(0, 245, 212, 0.35)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "bold 10px Sans";
+  ctx.textAlign = "left";
+  ctx.fillText("JOUEUR", 60, 129);
+  ctx.fillStyle = "#00f5d4";
+  ctx.font = "bold 15px Sans";
+  ctx.fillText(String(userName || "Player").slice(0, 15).toUpperCase(), 60, 147);
+
+  drawRoundedRect(ctx, 275, 114, 170, 42, 10);
+  ctx.fillStyle = "rgba(255, 215, 0, 0.08)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 215, 0, 0.35)";
+  ctx.stroke();
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "bold 10px Sans";
+  ctx.textAlign = "center";
+  ctx.fillText("MISE", 360, 129);
+  ctx.fillStyle = "#ffd700";
+  ctx.font = "bold 15px Sans";
+  ctx.fillText(`${betAmount.toLocaleString()} $`, 360, 147);
+
+  drawRoundedRect(ctx, 457, 114, 215, 42, 10);
+  ctx.fillStyle = "rgba(157, 78, 221, 0.12)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(157, 78, 221, 0.45)";
+  ctx.stroke();
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "bold 10px Sans";
+  ctx.textAlign = "right";
+  ctx.fillText("SOLDE ACTUEL", 660, 129);
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 15px Sans";
+  ctx.fillText(`${userMoney.toLocaleString()} $`, 660, 147);
+
+  // 5. Les 3 Rouleaux avec effet vitrine & lueur
+  const reelW = 186;
+  const reelH = 178;
+  const spacing = 22;
+  const totalReelsW = reelW * 3 + spacing * 2;
+  const startX = (width - totalReelsW) / 2;
+  const reelY = 172;
+
+  for (let i = 0; i < 3; i++) {
+    const reelX = startX + i * (reelW + spacing);
+    const sym = finalReels[i];
+
+    const reelBg = ctx.createLinearGradient(reelX, reelY, reelX, reelY + reelH);
+    reelBg.addColorStop(0, "#120c24");
+    reelBg.addColorStop(0.5, "#1f153b");
+    reelBg.addColorStop(1, "#100a20");
+
+    ctx.save();
+    if (isWin) {
+      ctx.shadowColor = sym.color;
+      ctx.shadowBlur = 18;
     }
+    drawRoundedRect(ctx, reelX, reelY, reelW, reelH, 16);
+    ctx.fillStyle = reelBg;
+    ctx.fill();
+    ctx.strokeStyle = isWin ? sym.color : "rgba(148, 163, 184, 0.35)";
+    ctx.lineWidth = isWin ? 3.5 : 2;
+    ctx.stroke();
+    ctx.restore();
 
-    let particles = [];
-    const totalFrames = 32;
-    const stopFrames = [14, 20, 26];
+    // Bandeau du symbole en haut du rouleau
+    drawRoundedRect(ctx, reelX + 12, reelY + 12, reelW - 24, 26, 8);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.fill();
 
-    (async () => {
-      try {
-        for (let frame = 0; frame < totalFrames; frame++) {
-          ctx.fillStyle = "#120424";
-          ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = sym.color;
+    ctx.font = "bold 12px Sans";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${sym.name.toUpperCase()}  •  x${sym.value}`, reelX + reelW / 2, reelY + 25);
 
-          // Cadre principal
-          ctx.fillStyle = "#241438";
-          ctx.fillRect(25, 70, width - 50, 310);
-          ctx.strokeStyle = "#8a6db1";
-          ctx.lineWidth = 4;
-          ctx.strokeRect(25, 70, width - 50, 310);
+    // Emoji central
+    ctx.font = "78px Sans";
+    ctx.fillText(sym.emoji, reelX + reelW / 2, reelY + reelH / 2 + 14);
 
-          // Titre
-          ctx.fillStyle = "#ff3366";
-          ctx.font = "bold 26px Arial";
-          ctx.textAlign = "center";
-          ctx.fillText("🎰 CASINO ROYALE 🎰", width / 2, 42);
+    // Reflet vitré diagonal subtil
+    ctx.save();
+    drawRoundedRect(ctx, reelX, reelY, reelW, reelH, 16);
+    ctx.clip();
+    const glassGrad = ctx.createLinearGradient(reelX, reelY, reelX + reelW, reelY + reelH);
+    glassGrad.addColorStop(0, "rgba(255, 255, 255, 0.12)");
+    glassGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.0)");
+    glassGrad.addColorStop(1, "rgba(0, 0, 0, 0.18)");
+    ctx.fillStyle = glassGrad;
+    ctx.fillRect(reelX, reelY, reelW, reelH);
+    ctx.restore();
+  }
 
-          // Infos joueur et mise
-          ctx.fillStyle = "#00ffcc";
-          ctx.font = "bold 16px Arial";
-          ctx.textAlign = "left";
-          ctx.fillText(`PLAYER: ${String(userName).slice(0, 14).toUpperCase()}`, 45, 98);
+  // Ligne de paiement horizontale subtile
+  ctx.save();
+  ctx.strokeStyle = isWin ? "rgba(255, 215, 0, 0.55)" : "rgba(255, 255, 255, 0.12)";
+  ctx.setLineDash([7, 6]);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(36, reelY + reelH / 2 + 12);
+  ctx.lineTo(width - 36, reelY + reelH / 2 + 12);
+  ctx.stroke();
+  ctx.restore();
 
-          ctx.fillStyle = "#ffd700";
-          ctx.textAlign = "right";
-          ctx.fillText(`BET: ${betAmount.toLocaleString()}`, width - 45, 98);
+  // 6. Panneau résultat en bas
+  const newBalance = Math.max(0, userMoney + winAmount);
+  const bannerColor = isJackpot
+    ? "rgba(255, 215, 0, 0.16)"
+    : isWin
+    ? "rgba(0, 255, 136, 0.14)"
+    : "rgba(255, 71, 87, 0.14)";
+  const bannerStroke = isJackpot ? "#ffd700" : isWin ? "#00ff88" : "#ff4757";
 
-          ctx.fillStyle = "#ffffff";
-          ctx.font = "14px Arial";
-          ctx.textAlign = "center";
-          ctx.fillText(`BALANCE: ${userMoney.toLocaleString()} COINS`, width / 2, 122);
+  drawRoundedRect(ctx, 48, 366, width - 96, 68, 14);
+  ctx.fillStyle = bannerColor;
+  ctx.fill();
+  ctx.strokeStyle = bannerStroke;
+  ctx.lineWidth = 2;
+  ctx.stroke();
 
-          // 3 Rouleaux
-          const reelW = 145;
-          const reelH = 185;
-          const spacing = 22;
-          const totalReelsW = reelW * 3 + spacing * 2;
-          const startX = (width - totalReelsW) / 2;
-          const reelY = 145;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  if (isWin) {
+    ctx.fillStyle = isJackpot ? "#ffd700" : "#00ff88";
+    ctx.font = "bold 23px Sans";
+    ctx.fillText(
+      isJackpot
+        ? `💰  JACKPOT ROYAL ! +${winAmount.toLocaleString()} $`
+        : `🎉  VICTOIRE ! +${winAmount.toLocaleString()} $`,
+      width / 2,
+      395
+    );
+    drawStarBadge(ctx, 76, 400, 5, 11, 5, "#ffd700");
+    drawStarBadge(ctx, width - 76, 400, 5, 11, 5, "#ffd700");
+  } else {
+    ctx.fillStyle = "#ff5c77";
+    ctx.font = "bold 21px Sans";
+    ctx.fillText(`😔  AUCUN ALIGNEMENT  (-${betAmount.toLocaleString()} $)`, width / 2, 395);
+  }
 
-          for (let i = 0; i < 3; i++) {
-            const reelX = startX + i * (reelW + spacing);
-            const stopped = frame >= stopFrames[i];
-            const sym = stopped ? finalReels[i] : symbols[(frame + i * 2) % symbols.length];
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "bold 14px Sans";
+  ctx.fillText(`NOUVEAU SOLDE : ${newBalance.toLocaleString()} $`, width / 2, 421);
 
-            ctx.fillStyle = "#191936";
-            ctx.fillRect(reelX, reelY, reelW, reelH);
-            ctx.strokeStyle = stopped ? sym.color : "#4488ff";
-            ctx.lineWidth = 3;
-            ctx.strokeRect(reelX, reelY, reelW, reelH);
+  // 7. Pied de page
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "12px Sans";
+  ctx.fillText("Casino Royale  •  Rendu Canvas Haute Définition", width / 2, height - 16);
 
-            ctx.font = stopped ? "72px Arial" : "60px Arial";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.globalAlpha = stopped ? 1 : 0.65;
-            ctx.fillText(sym.emoji, reelX + reelW / 2, reelY + reelH / 2 + 4);
-            ctx.globalAlpha = 1;
-          }
-
-          ctx.textBaseline = "alphabetic";
-
-          // Résultat sur les dernières frames
-          if (frame >= 27) {
-            if (isWin && frame === 27) {
-              for (let p = 0; p < 35; p++) {
-                particles.push(
-                  new Particle(
-                    width / 2 + (Math.random() - 0.5) * 260,
-                    340,
-                    finalReels[0].color,
-                    Math.random() < 0.4
-                  )
-                );
-              }
-            }
-
-            ctx.fillStyle = "rgba(0, 0, 0, 0.88)";
-            ctx.fillRect(30, 338, width - 60, 72);
-
-            const newBalance = Math.max(0, userMoney + winAmount);
-            if (isWin) {
-              ctx.fillStyle = isJackpot ? "#ffd700" : "#00ff88";
-              ctx.font = "bold 22px Arial";
-              ctx.textAlign = "center";
-              ctx.fillText(
-                isJackpot ? `💰 JACKPOT +${winAmount.toLocaleString()}!` : `🎉 WIN +${winAmount.toLocaleString()}!`,
-                width / 2,
-                365
-              );
-            } else {
-              ctx.fillStyle = "#ff4757";
-              ctx.font = "bold 20px Arial";
-              ctx.textAlign = "center";
-              ctx.fillText(`😔 NO MATCH (-${betAmount.toLocaleString()})`, width / 2, 365);
-            }
-
-            ctx.fillStyle = "#ffffff";
-            ctx.font = "14px Arial";
-            ctx.fillText(`NEW BALANCE: ${newBalance.toLocaleString()}`, width / 2, 392);
-
-            if (isWin) {
-              particles = particles.filter((pt) => pt.life > 0);
-              for (const pt of particles) {
-                pt.update();
-                pt.draw(ctx);
-              }
-            }
-          }
-
-          // Footer
-          ctx.fillStyle = "#aaaaaa";
-          ctx.font = "12px Arial";
-          ctx.textAlign = "center";
-          ctx.fillText("🎰 Casino Royale 🎰", width / 2, height - 12);
-
-          encoder.addFrame(ctx);
-
-          // Libère l'event loop toutes les 4 frames
-          if (frame % 4 === 0) {
-            await yieldToEventLoop();
-          }
-        }
-
-        encoder.finish();
-      } catch (err) {
-        reject(err);
-      }
-    })();
-  });
+  return canvas.toBuffer("image/png");
 }
 
 module.exports = {
   config: {
     name: "casino2",
     aliases: [],
-    version: "2.5.0",
+    version: "3.1.0",
     author: "ST | Sheikh Tamim",
-    description: "3-reel casino slot machine GIF (optimized)",
+    description: "3-reel casino slot machine image (Canvas)",
     usage: "casino2 [bet]",
     category: "game",
     role: 0,
@@ -238,10 +323,10 @@ async function runCasino({ api, event, message, args, usersData }) {
   let loadingMsg = null;
 
   try {
-    loadingMsg = await message.reply("🎰 Spinning the reels...");
+    loadingMsg = await message.reply("🎰 Tirage en cours...");
   } catch (_) {}
 
-  const tempFilePath = path.join(__dirname, `casinoslot_${senderID}_${Date.now()}.gif`);
+  const tempFilePath = path.join(__dirname, `casinoslot_${senderID}_${Date.now()}.png`);
 
   try {
     const symbols = [
@@ -277,18 +362,17 @@ async function runCasino({ api, event, message, args, usersData }) {
       winAmount = -betAmount;
     }
 
-    const gifBuffer = await renderGifBuffer({
+    const pngBuffer = renderSlotCanvasBuffer({
       userName,
       userMoney,
       betAmount,
       isWin,
       isJackpot,
       winAmount,
-      finalReels,
-      symbols
+      finalReels
     });
 
-    await fs.promises.writeFile(tempFilePath, gifBuffer);
+    await fs.promises.writeFile(tempFilePath, pngBuffer);
 
     const newBalance = Math.max(0, userMoney + winAmount);
     if (usersData?.set) {
@@ -314,9 +398,9 @@ async function runCasino({ api, event, message, args, usersData }) {
         api.unsendMessage(loadingMsg.messageID);
       } catch (_) {}
     }
-    await message.reply("❌ Impossible de générer la machine à sous pour le moment.");
+    await message.reply("❌ Impossible de générer l'image de la machine à sous pour le moment.");
   } finally {
     fs.promises.unlink(tempFilePath).catch(() => {});
   }
-      }
-                
+}
+  
