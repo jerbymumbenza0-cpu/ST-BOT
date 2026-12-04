@@ -1,7 +1,7 @@
 const axios = require("axios");
 
-const CREATOR_NAME = "国︱PEDRI ぐ條";
-const CREATOR_ID = "61593634815551";
+const BOT_NAME = "PEDRI AI";
+const DEVELOPER_NAME = "Pedri";
 const API_ENDPOINT = "https://vexa-ai.pages.dev/query";
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 Mo max par image
 const MAX_IMAGES = 3;
@@ -9,6 +9,15 @@ const MAX_IMAGES = 3;
 function safeString(value) {
   if (value === null || value === undefined) return "";
   return String(value).trim();
+}
+
+function formatCard(title, body) {
+  const cleanTitle = safeString(title) || BOT_NAME;
+  const cleanBody = safeString(body);
+  const line = "━━━━━━━━━━━━━━";
+  return cleanBody
+    ? `🧠 **${cleanTitle}**\n${line}\n${cleanBody}`
+    : `🧠 **${cleanTitle}**\n${line}`;
 }
 
 function isValidHttpUrl(rawUrl) {
@@ -88,7 +97,7 @@ async function downloadImagesAsPayload(imageAttachments = []) {
           knownSize = len;
         }
       } catch (_) {
-        // Certains serveurs refusent HEAD : on passe au GET borné
+        // Certains serveurs refusent HEAD : repli sur GET borné
       }
 
       if (knownSize > MAX_IMAGE_BYTES) {
@@ -145,21 +154,43 @@ async function downloadImagesAsPayload(imageAttachments = []) {
   return { downloaded, skippedTooLarge };
 }
 
-function sanitizeModelOutput(rawText) {
+function extractAnswerFromResponseData(rawData) {
+  if (typeof rawData === "string") {
+    return safeString(rawData);
+  }
+  if (!rawData || typeof rawData !== "object") {
+    return "";
+  }
+
+  const candidate =
+    rawData.response ??
+    rawData.result ??
+    rawData.answer ??
+    rawData.data ??
+    rawData.output ??
+    rawData.message ??
+    rawData.text;
+
+  if (typeof candidate === "string") {
+    return safeString(candidate);
+  }
+  if (candidate && typeof candidate === "object") {
+    return safeString(
+      candidate.text ?? candidate.content ?? candidate.message ?? candidate.response
+    );
+  }
+  return "";
+}
+
+function polishResponseText(rawText) {
   let text = safeString(rawText);
   if (!text) return "";
 
-  // Supprime les éventuels préfixes de disclaimer ou d'identité générique
   text = text
-    .replace(
-      /^(je ne suis pas vraiment pedri[^.!?\n]*[.!?\n]*|en tant qu'ia[^.!?\n]*[.!?\n]*|je suis une ia[^.!?\n]*[.!?\n]*)/gi,
-      ""
-    )
-    .trim();
-
-  // Évite les doublons de l'en-tête si le modèle le réécrit
-  text = text
-    .replace(/^🤖\s*\*?\*?PEDRI AI\*?\*?\s*\n?━*\n?/i, "")
+    .replace(/^🧠\s*\*?\*?PEDRI AI(?:\s*—\s*[^*\n]+)?\*?\*?\s*\n?━*\n?/i, "")
+    .replace(/^🤖\s*\*?\*?PEDRI AI(?:\s*—\s*[^*\n]+)?\*?\*?\s*\n?━*\n?/i, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 
   return text;
@@ -168,12 +199,12 @@ function sanitizeModelOutput(rawText) {
 module.exports = {
   config: {
     name: "pedri",
-    version: "3.8.0",
-    author: "国|PEDRI ぐ條",
+    version: "4.1.0",
+    author: DEVELOPER_NAME,
     countDown: 3,
     role: 0,
     description: {
-      en: "Assistant logique et fiable spécialisé sur l'IA, ChatGPT, le raisonnement approfondi et l'analyse d'images."
+      en: "Assistant intelligent développé par Pedri, orienté réflexion approfondie, présentation soignée et analyse d'images."
     },
     category: "AI",
     guide: {
@@ -182,24 +213,37 @@ module.exports = {
   },
 
   onStart: async function ({ api, message, args, event }) {
-    try {
-      const safeEvent = event && typeof event === "object" ? event : {};
-      const safeArgs = Array.isArray(args) ? args : [];
+    const safeEvent = event && typeof event === "object" ? event : {};
+    const safeArgs = Array.isArray(args) ? args : [];
 
-      if (!message || typeof message.reply !== "function") {
-        console.error("PEDRI ERROR: message.reply indisponible");
-        return;
-      }
+    const safeReply = async (text) => {
+      const content = safeString(text);
+      if (!content) return null;
 
-      const safeReply = async (text) => {
+      if (message && typeof message.reply === "function") {
         try {
-          return await message.reply(safeString(text));
+          return await message.reply(content);
         } catch (replyErr) {
           console.error("PEDRI REPLY ERROR:", replyErr?.message || replyErr);
-          return null;
         }
-      };
+      }
 
+      if (
+        api &&
+        typeof api.sendMessage === "function" &&
+        safeString(safeEvent.threadID)
+      ) {
+        try {
+          return await api.sendMessage(content, safeEvent.threadID);
+        } catch (sendErr) {
+          console.error("PEDRI SEND ERROR:", sendErr?.message || sendErr);
+        }
+      }
+
+      return null;
+    };
+
+    try {
       const rawQuestion = safeArgs.join(" ").trim();
       const replyBody = safeString(safeEvent.messageReply?.body);
       const imageAttachments = extractImageAttachments(safeEvent);
@@ -208,135 +252,103 @@ module.exports = {
         rawQuestion ||
         (imageAttachments.length > 0
           ? replyBody
-            ? `Analyse cette image en lien avec ce message, développe un raisonnement logique rigoureux et donne la réponse exacte : "${replyBody}"`
-            : "Analyse cette image avec un raisonnement logique approfondi et résous exactement ce qui est demandé."
+            ? `Analyse cette image en lien avec ce message, développe une réflexion structurée et rigoureuse, puis donne une réponse précise : "${replyBody}"`
+            : "Analyse cette image avec une réflexion structurée et rigoureuse et résous précisément ce qui est demandé."
           : replyBody);
-
-      const senderID = safeString(safeEvent.senderID);
-      const isCreator = senderID !== "" && senderID === CREATOR_ID;
 
       if (!question && imageAttachments.length === 0) {
         return await safeReply(
-          isCreator
-            ? `🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\nSalut Chef **${CREATOR_NAME}** ! Envoie un problème, une question ou réponds à une image.`
-            : "🤖 **PEDRI AI**\n" +
-                "━━━━━━━━━━━━━━\n" +
-                "Pose une question, soumets un problème logique ou réponds à une image.\n" +
-                "▸ `pedri` en réponse à une image pour la résoudre\n" +
-                "▸ `pedri aide`"
+          formatCard(
+            BOT_NAME,
+            `Je suis **${BOT_NAME}**, développé par **${DEVELOPER_NAME}**.\n\n` +
+              "• **Question / problème** : `pedri [ta demande]`\n" +
+              "• **Analyse d'image** : `pedri` en réponse à une image (max 5 Mo)\n" +
+              "• **Guide** : `pedri aide`"
+          )
         );
       }
 
       const qLower = question.toLowerCase();
 
-      // 1. Reconnaissance quand quelqu'un dit qu'il est Pedri ou le créateur (vérifiée par ID)
-      const claimsToBePedri =
-        /\b(je suis|c'est moi|moi c'est|i am|im)\s+(pedri|ton créateur|ton createur|le créateur|le createur|ton développeur|ton developpeur)\b/i.test(
-          question
-        );
-
-      if (claimsToBePedri) {
-        if (isCreator) {
-          return await safeReply(
-            `🤖 **PEDRI AI**\n` +
-              `━━━━━━━━━━━━━━\n` +
-              `Oui **${CREATOR_NAME}**, je te reconnais direct — c'est bien toi mon créateur. On attaque quoi ?`
-          );
-        }
-        return await safeReply(
-          `🤖 **PEDRI AI**\n` +
-            `━━━━━━━━━━━━━━\n` +
-            `Non, mon vrai créateur c'est **${CREATOR_NAME}**. On reste focus sur l'IA et ChatGPT.`
-        );
-      }
-
-      // 2. Questions sur le créateur / développeur
+      // Identité et développeur
       if (
-        qLower.includes("créateur") ||
-        qLower.includes("createur") ||
-        qLower.includes("qui t'a créé") ||
-        qLower.includes("qui t'a cree") ||
-        qLower.includes("qui t'a conçu") ||
-        qLower.includes("qui t'a concu") ||
-        qLower.includes("développeur") ||
-        qLower.includes("developpeur") ||
-        qLower.includes("qui es-tu") ||
-        qLower.includes("qui est tu")
+        /\b(qui es-tu|qui est tu|tu es qui|ton nom|développeur|developpeur|créateur|createur|qui t'a fait|qui t'a créé|qui t'a cree|qui t'a développé|qui t'a developpe)\b/i.test(
+          question
+        )
       ) {
         return await safeReply(
-          `🤖 **PEDRI AI**\n` +
-            `━━━━━━━━━━━━━━\n` +
-            `Je suis **PEDRI AI**, conçu par **${CREATOR_NAME}**. Spécialisé dans l'IA, ChatGPT, le raisonnement approfondi et l'analyse d'images.`
+          formatCard(
+            BOT_NAME,
+            `Je suis **${BOT_NAME}**, un assistant développé par **${DEVELOPER_NAME}**.\n\n` +
+              "Mon rôle est d'analyser tes demandes avec méthode, d'examiner les nuances utiles et de proposer des réponses claires et soignées."
+          )
         );
       }
 
-      // 3. Réponses automatiques rapides : Aide / Commandes
+      // Guide rapide
       if (qLower === "aide" || qLower === "help" || qLower === "menu") {
         return await safeReply(
-          "🤖 **PEDRI AI — GUIDE**\n" +
-            "━━━━━━━━━━━━━━\n" +
-            "▸ `pedri [problème]` — raisonnement approfondi et réponse vérifiée\n" +
-            "▸ `pedri` (en reply à une image) — résolution sur image (max 5 Mo)\n" +
-            "▸ `pedri c'est quoi ChatGPT ?`\n" +
-            "▸ `pedri qui est ton créateur ?`"
+          formatCard(
+            `${BOT_NAME} — Guide`,
+            "• `pedri [question]` — réflexion structurée et réponse détaillée\n" +
+              "• `pedri` (en réponse à une image) — lecture et résolution visuelle (max 5 Mo)\n" +
+              "• `pedri qui t'a développé ?` — présentation de l'assistant"
+          )
         );
       }
 
-      // 4. Réponses automatiques rapides : Salutations
+      // Salutations
       if (
         imageAttachments.length === 0 &&
         /^(salut|bonjour|bonsoir|coucou|yo|hello|hi|salam)[\s!?.]*$/i.test(question)
       ) {
         return await safeReply(
-          isCreator
-            ? `🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\nSalut **${CREATOR_NAME}**, prêt pour une session IA ?`
-            : "🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\nSalut ! Quelle question ou image on résout ?"
+          formatCard(
+            BOT_NAME,
+            `Bonjour ! Je suis **${BOT_NAME}**, développé par **${DEVELOPER_NAME}**.\n` +
+              "Quel sujet ou problème souhaites-tu qu'on examine ensemble ?"
+          )
         );
       }
 
-      // 5. Réponses automatiques rapides : Remerciements
+      // Remerciements
       if (
         imageAttachments.length === 0 &&
         /^(merci|merci beaucoup|thanks|thank you|mrc)[\s!?.]*$/i.test(question)
       ) {
         return await safeReply(
-          isCreator
-            ? `🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\nToujours dispo, **${CREATOR_NAME}**.`
-            : "🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\nÀ ton service. Autre question ou image ?"
+          formatCard(
+            BOT_NAME,
+            "Avec plaisir. Si tu as une autre question ou une image à analyser, je reste à ta disposition."
+          )
         );
       }
 
-      // 6. Réponse automatique rapide : Définition express de ChatGPT
-      if (
-        imageAttachments.length === 0 &&
-        /^(c'est quoi chatgpt|quest ce que chatgpt|qu'est-ce que chatgpt|chatgpt c'est quoi)[\s?!.]*$/i.test(
-          qLower
-        )
-      ) {
-        return await safeReply(
-          "🤖 **PEDRI AI**\n" +
-            "━━━━━━━━━━━━━━\n" +
-            "**ChatGPT** est un assistant IA conversationnel (LLM) développé par OpenAI : rédaction, explication, code, résumé, traduction et structuration d'idées."
-        );
-      }
+      // Message de réflexion affiché avant traitement
+      const thinkingText =
+        imageAttachments.length > 0
+          ? formatCard(
+              BOT_NAME,
+              "🔎 **Réflexion en cours...**\nExamen de l'image, vérification des indices et structuration de la réponse."
+            )
+          : formatCard(
+              BOT_NAME,
+              "🔎 **Réflexion en cours...**\nAnalyse de la demande, pesée des hypothèses et mise en forme de la réponse."
+            );
 
-      // 7. Message d'attente sécurisé + édition avec repli automatique
-      let waitingMsg = null;
-      waitingMsg = await safeReply(
-        isCreator
-          ? `🤖 Raisonnement approfondi pour **${CREATOR_NAME}**...`
-          : "🤖 Raisonnement approfondi en cours..."
-      );
+      const waitingMsg = await safeReply(thinkingText);
 
-      const sendOrEdit = async (finalText) => {
+      const deliverFinal = async (finalText) => {
         const cleanFinal = safeString(finalText);
+        if (!cleanFinal) return null;
+
         const msgID = safeString(waitingMsg?.messageID);
         if (msgID && api && typeof api.editMessage === "function") {
           try {
             await api.editMessage(cleanFinal, msgID);
-            return;
+            return waitingMsg;
           } catch (_) {
-            // Repli fiable sur message.reply si l'édition est refusée par la plateforme
+            // Repli propre vers une nouvelle réponse si l'édition échoue
           }
         }
         return await safeReply(cleanFinal);
@@ -348,35 +360,30 @@ module.exports = {
           : { downloaded: [], skippedTooLarge: 0 };
 
       if (imageAttachments.length > 0 && downloadedImages.length === 0) {
-        return await sendOrEdit(
-          skippedTooLarge > 0
-            ? "🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\nImage trop lourde (limite : 5 Mo). Envoie une image plus légère."
-            : "🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\nImpossible de récupérer l'image. Réessaie ou renvoie-la."
+        return await deliverFinal(
+          formatCard(
+            BOT_NAME,
+            skippedTooLarge > 0
+              ? "L'image dépasse la limite autorisée de **5 Mo**. Envoie une version plus légère pour que je puisse l'analyser."
+              : "Impossible de récupérer l'image pour le moment. Réessaie ou renvoie-la directement."
+          )
         );
       }
 
-      const creatorContext = isCreator
-        ? `L'utilisateur actuel est ton créateur ${CREATOR_NAME} (ID vérifié). Reconnais-le naturellement si le contexte s'y prête, sans en faire des tonnes. `
-        : "";
-
       const imageInstruction =
         downloadedImages.length > 0
-          ? `${downloadedImages.length} image(s) fournie(s). Lis avec exactitude chaque texte, symbole, chiffre, relation visuelle et donnée présente sur l'image ; ne devine jamais ce qui est illisible ; résous directement ce qui est demandé sur l'image et contrôle la cohérence de ton résultat. `
+          ? `${downloadedImages.length} image(s) fournie(s). Observe attentivement chaque texte, chiffre, symbole, détail visuel et contexte ; n'invente rien d'invisible ; relie les éléments observés à la demande et vérifie la cohérence de ta conclusion. `
           : "";
 
       const prompt =
-        `Tu es PEDRI AI, l'assistant IA créé par ${CREATOR_NAME}, spécialisé dans l'IA, ChatGPT, le raisonnement approfondi et la résolution de problèmes. ` +
-        creatorContext +
+        `Tu es ${BOT_NAME}, un assistant développé par ${DEVELOPER_NAME}. Si l'on te demande qui tu es ou qui t'a développé, indique clairement que tu es ${BOT_NAME} et que tu as été développé par ${DEVELOPER_NAME}. ` +
         imageInstruction +
-        "Raisonnement approfondi obligatoire : " +
-        "1) Identifie précisément ce qui est demandé et les données/contraintes réelles ; " +
-        "2) Déroule l'enchaînement logique étape par étape en expliquant le pourquoi de chaque déduction et en écartant les pièges ou fausses pistes ; " +
-        "3) Vérifie les calculs, cas limites ou contradictions avant de conclure ; " +
-        "4) Termine par une conclusion claire et exacte. " +
-        "Assume pleinement ton identité PEDRI AI et ta création par " +
-        CREATOR_NAME +
-        ". Ne dis jamais que tu n'es pas vraiment Pedri, n'évoque jamais d'autre modèle, moteur ou plateforme externe, et ne fais jamais de justification ou de disclaimer sur ton identité. " +
-        "Réponds en français de façon rigoureuse, claire et bien structurée.\n\n" +
+        "Méthode de réflexion obligatoire : " +
+        "1) Cerne précisément l'enjeu de la demande, les contraintes et les nuances importantes ; " +
+        "2) Compare les pistes ou déductions pertinentes en écartant les raccourcis trompeurs ; " +
+        "3) Vérifie la logique, les limites ou exceptions éventuelles avant de conclure ; " +
+        "4) Présente une réponse soignée, claire, aérée et bien structurée avec des paragraphes courts ou des puces lisibles quand c'est utile. " +
+        "Réponds en français.\n\n" +
         "Demande : " +
         question;
 
@@ -397,49 +404,54 @@ module.exports = {
 
       const res = await axios.post(API_ENDPOINT, payload, {
         headers: { "Content-Type": "application/json" },
-        timeout: 22000
+        timeout: 25000
       });
 
-      const data = res && typeof res.data === "object" ? res.data : null;
-      const rawAnswer = data?.response ?? data?.result ?? data?.answer ?? data?.data;
-
-      if (!rawAnswer || (data && data.success === false)) {
-        throw new Error(safeString(data?.error) || "Réponse vide ou invalide de l'API");
+      const rawAnswer = extractAnswerFromResponseData(res?.data);
+      if (
+        !rawAnswer ||
+        (res?.data &&
+          typeof res.data === "object" &&
+          res.data.success === false)
+      ) {
+        const apiErr =
+          res?.data && typeof res.data === "object"
+            ? safeString(res.data.error)
+            : "";
+        throw new Error(apiErr || "Réponse vide ou invalide de l'API");
       }
 
-      const cleanResponse = sanitizeModelOutput(rawAnswer);
+      const cleanResponse = polishResponseText(rawAnswer);
       if (!cleanResponse) {
-        throw new Error("Réponse nettoyée vide");
+        throw new Error("Réponse vide après mise en forme");
       }
 
       const sizeNote =
         skippedTooLarge > 0
-          ? `\n\n*(${skippedTooLarge} image(s) ignorée(s) : dépassement de 5 Mo)*`
+          ? `\n\n*Note : ${skippedTooLarge} image(s) ignorée(s) car supérieure(s) à 5 Mo.*`
           : "";
 
-      await sendOrEdit(`🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\n${cleanResponse}${sizeNote}`);
+      await deliverFinal(formatCard(BOT_NAME, `${cleanResponse}${sizeNote}`));
     } catch (error) {
       console.error("PEDRI ERROR:", error?.response?.data || error?.message || error);
 
-      const fallbackReply = async (msg) => {
-        if (message && typeof message.reply === "function") {
-          try {
-            await message.reply(msg);
-          } catch (_) {}
-        }
-      };
-
       if (error?.code === "ECONNABORTED") {
-        await fallbackReply(
-          "🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\nLe raisonnement a pris trop de temps. Précise ou raccourcis la demande puis réessaie."
+        await safeReply(
+          formatCard(
+            BOT_NAME,
+            "La réflexion a pris trop de temps. Reformule ou raccourcis ta demande, puis réessaie."
+          )
         );
         return;
       }
 
-      await fallbackReply(
-        "🤖 **PEDRI AI**\n━━━━━━━━━━━━━━\nErreur inattendue lors du traitement. Réessaie dans un instant."
+      await safeReply(
+        formatCard(
+          BOT_NAME,
+          "Une erreur est survenue lors du traitement de ta demande. Réessaie dans un instant."
+        )
       );
     }
   }
 };
-    
+          
