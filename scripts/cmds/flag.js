@@ -1900,7 +1900,7 @@ module.exports = {
     name: "flaggame",
     aliases: ["flag"],
     version: "7.0.0",
-    author: "MahMUD",
+    author: "国︱PEDRI ぐ條",
     countDown: 5,
     role: 0,
     shortDescription: { en: "Guess country flags with difficulty menu", fr: "Devinez des drapeaux avec menu de niveaux" },
