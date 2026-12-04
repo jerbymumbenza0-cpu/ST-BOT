@@ -1,7 +1,6 @@
 const { createCanvas, loadImage } = require("canvas");
 const fs = require("fs-extra");
 const path = require("path");
-const GIFEncoder = require("gif-encoder-2");
 const twemoji = require("twemoji");
 const fetch = require("node-fetch");
 
@@ -99,7 +98,7 @@ async function preloadEmojis() {
   }
 }
 
-function drawEmoji(ctx, x, y, emoji, size = 70) {
+function drawEmoji(ctx, x, y, emoji, size = 76) {
   const img = emojiCache[emoji];
   if (!img) {
     const colors = {
@@ -109,11 +108,26 @@ function drawEmoji(ctx, x, y, emoji, size = 70) {
 
     ctx.font = `bold ${Math.floor(size * 0.9)}px Arial`;
     ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     ctx.fillStyle = colors[emoji] || "#FFFFFF";
-    ctx.fillText(emoji, x, y + Math.floor(size * 0.3));
+    ctx.fillText(emoji, x, y);
     return;
   }
   ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
+}
+
+function drawRoundedRect(ctx, x, y, w, h, radius) {
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
 }
 
 // --- Money Formatting & Parsing ---
@@ -213,16 +227,153 @@ function calculateWinnings(result, bet, streak = 0, baseBonus = 5000, jackpotBon
   return { amount: 0, bonus: 0, streakBonus: 0, mult: 0, winType: "LOSS" };
 }
 
+function winTypePreview(result) {
+  const joined = result.join("");
+  if (payouts[joined]) return true;
+  if (payouts[result[0] + result[1]] || payouts[result[1] + result[2]]) return true;
+  return false;
+}
+
+function renderSlotCanvas({ result, betAmount, winnings, bonus, mult, winType, nextStreak, newBalance }) {
+  const canvasWidth = 680;
+  const canvasHeight = 460;
+  const canvas = createCanvas(canvasWidth, canvasHeight);
+  const ctx = canvas.getContext("2d");
+
+  // Fond dégradé stylé
+  const gradient = ctx.createRadialGradient(canvasWidth / 2, 190, 40, canvasWidth / 2, canvasHeight / 2, 460);
+  gradient.addColorStop(0, "#271b4c");
+  gradient.addColorStop(0.6, "#161936");
+  gradient.addColorStop(1, "#0b1021");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+  // Titre
+  ctx.fillStyle = "#ffcc00";
+  ctx.shadowColor = "rgba(255, 204, 0, 0.65)";
+  ctx.shadowBlur = 14;
+  ctx.font = "bold 38px Sans";
+  ctx.textAlign = "center";
+  ctx.fillText("SLOT MACHINE ROYALE", canvasWidth / 2, 54);
+  ctx.shadowBlur = 0;
+
+  // Sous-barre infos
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "bold 15px Sans";
+  ctx.fillText(
+    `Mise : ${formatMoney(betAmount)}   •   Série : ${nextStreak}   •   Solde : ${formatMoney(newBalance)}`,
+    canvasWidth / 2,
+    86
+  );
+
+  // Boîtier des rouleaux
+  const boxX = 65;
+  const boxY = 108;
+  const boxW = canvasWidth - 130;
+  const boxH = 186;
+
+  ctx.fillStyle = "rgba(20, 24, 54, 0.92)";
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 18);
+  ctx.fill();
+  ctx.strokeStyle = "#ffcc00";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  const reelWidth = 128;
+  const reelHeight = 136;
+  const reelPositionsX = [175, 340, 505];
+  const reelWindowY = boxY + boxH / 2;
+
+  const isWinningReel = (idx) => {
+    if (winType === "JACKPOT") return true;
+    if (winType === "DOUBLE") {
+      return (result[0] === result[1] && (idx === 0 || idx === 1)) ||
+             (result[1] === result[2] && (idx === 1 || idx === 2));
+    }
+    return false;
+  };
+
+  for (let r = 0; r < 3; r++) {
+    const winReel = isWinningReel(r);
+    const rx = reelPositionsX[r] - reelWidth / 2;
+    const ry = reelWindowY - reelHeight / 2;
+
+    ctx.save();
+    if (winReel) {
+      ctx.shadowColor = "#00ff88";
+      ctx.shadowBlur = 18;
+    }
+    ctx.fillStyle = "#0f1429";
+    drawRoundedRect(ctx, rx, ry, reelWidth, reelHeight, 14);
+    ctx.fill();
+    ctx.strokeStyle = winReel ? "#00ff88" : "#475569";
+    ctx.lineWidth = winReel ? 3.5 : 2;
+    ctx.stroke();
+    ctx.restore();
+
+    drawEmoji(ctx, reelPositionsX[r], reelWindowY, result[r], 84);
+  }
+
+  // Ligne de paiement horizontale
+  ctx.save();
+  ctx.strokeStyle = winnings > 0 ? "rgba(0, 255, 136, 0.45)" : "rgba(255, 255, 255, 0.14)";
+  ctx.setLineDash([6, 6]);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(boxX + 12, reelWindowY);
+  ctx.lineTo(boxX + boxW - 12, reelWindowY);
+  ctx.stroke();
+  ctx.restore();
+
+  // Panneau résultat en bas
+  const panelX = 65;
+  const panelY = 314;
+  const panelW = canvasWidth - 130;
+  const panelH = 116;
+
+  drawRoundedRect(ctx, panelX, panelY, panelW, panelH, 16);
+  ctx.fillStyle = winnings > 0 ? "rgba(16, 185, 129, 0.14)" : "rgba(239, 68, 68, 0.14)";
+  ctx.fill();
+  ctx.strokeStyle = winnings > 0 ? "#4ade80" : "#f87171";
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  if (winnings > 0) {
+    ctx.fillStyle = "#4ade80";
+    ctx.font = "bold 26px Sans";
+    ctx.fillText(`${winType} !  ${result.join(" ")}  (${mult}x)`, canvasWidth / 2, panelY + 38);
+
+    ctx.fillStyle = "#ffcc00";
+    ctx.font = "bold 19px Sans";
+    ctx.fillText(`Gain : +${formatMoney(winnings)}  (Bonus : +${formatMoney(bonus)})`, canvasWidth / 2, panelY + 70);
+  } else {
+    ctx.fillStyle = "#f87171";
+    ctx.font = "bold 26px Sans";
+    ctx.fillText("AUCUN GAIN", canvasWidth / 2, panelY + 38);
+
+    ctx.fillStyle = "#fca5a5";
+    ctx.font = "bold 19px Sans";
+    ctx.fillText(`Perte : -${formatMoney(betAmount)}`, canvasWidth / 2, panelY + 70);
+  }
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 17px Sans";
+  ctx.fillText(`Nouveau solde : ${formatMoney(newBalance)}`, canvasWidth / 2, panelY + 100);
+
+  return canvas.toBuffer("image/png");
+}
+
 // --- Module Export ---
 module.exports = {
   config: {
     name: "slots",
     aliases: ["slots"],
-    version: "3.0.0",
+    version: "4.0.0",
     author: "TawsiN | Updated by ST",
     role: 0,
     shortDescription: { en: "Play the slot machine (1$ - 1B)" },
-    longDescription: { en: "Slot machine game with animated GIF, streak bonuses, and colored Twemoji rendering." },
+    longDescription: { en: "Slot machine game with Canvas PNG, streak bonuses, and colored Twemoji rendering." },
     category: "economy",
     guide: { en: "{pn} [bet_amount|all|half] (Default: 10,000$ | Min: 1$ | Max: 1B)" },
     envConfig: {
@@ -237,7 +388,6 @@ module.exports = {
 
   ST: async function ({ api, event, message, usersData, args, envCommands, commandName }) {
     const cfg = envCommands?.[commandName] || this.config.envConfig;
-    const defaultBet = cfg.defaultBet ?? DEFAULT_BET;
     const minBet = cfg.minBet ?? DEFAULT_MIN_BET;
     const maxBet = cfg.maxBet ?? DEFAULT_MAX_BET;
     const baseBonus = cfg.baseBonus ?? 5000;
@@ -278,14 +428,14 @@ module.exports = {
       );
     }
 
-    const processingMessage = await message.reply("🎰 Création de la machine à sous, veuillez patienter...");
+    const processingMessage = await message.reply("🎰 Génération du tirage en cours...");
     const cacheDir = path.join(__dirname, "cache");
-    const gifPath = path.join(cacheDir, `slot_${senderID}_${Date.now()}.gif`);
+    const pngPath = path.join(cacheDir, `slot_${senderID}_${Date.now()}.png`);
 
-    const cleanupGif = async () => {
+    const cleanupPng = async () => {
       try {
-        if (await fs.pathExists(gifPath)) {
-          await fs.unlink(gifPath);
+        if (await fs.pathExists(pngPath)) {
+          await fs.unlink(pngPath);
         }
       } catch (_) {}
     };
@@ -348,126 +498,18 @@ module.exports = {
 
       await fs.ensureDir(cacheDir);
 
-      const canvasWidth = 640;
-      const canvasHeight = 420;
-      const encoder = new GIFEncoder(canvasWidth, canvasHeight);
-      const gifStream = fs.createWriteStream(gifPath);
-      encoder.createReadStream().pipe(gifStream);
-
-      encoder.start();
-      encoder.setRepeat(0);
-      encoder.setDelay(95);
-      encoder.setQuality(14);
-
-      const canvas = createCanvas(canvasWidth, canvasHeight);
-      const ctx = canvas.getContext("2d");
-
-      const reelWidth = 108;
-      const reelHeight = 108;
-      const reelPositionsX = [165, 320, 475];
-      const reelWindowY = 200;
-      const frameCount = 32;
-      const spinDurationBase = 10;
-
-      const isWinningReel = (idx) => {
-        if (winType === "JACKPOT") return true;
-        if (winType === "DOUBLE") {
-          return (result[0] === result[1] && (idx === 0 || idx === 1)) ||
-                 (result[1] === result[2] && (idx === 1 || idx === 2));
-        }
-        return false;
-      };
-
-      for (let i = 0; i < frameCount; i++) {
-        const gradient = ctx.createLinearGradient(0, 0, canvasWidth, canvasHeight);
-        gradient.addColorStop(0, "#191530");
-        gradient.addColorStop(1, "#0f1e36");
-        ctx.fillStyle = gradient;
-        ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-
-        ctx.fillStyle = "#202040";
-        ctx.fillRect(85, 115, 470, 170);
-        ctx.strokeStyle = "#ffcc00";
-        ctx.lineWidth = 5;
-        ctx.strokeRect(85, 115, 470, 170);
-
-        ctx.fillStyle = "#ffcc00";
-        ctx.shadowColor = "rgba(255, 204, 0, 0.7)";
-        ctx.shadowBlur = 12;
-        ctx.font = "bold 42px Arial";
-        ctx.textAlign = "center";
-        ctx.fillText("SLOT MACHINE ROYALE", canvasWidth / 2, 62);
-        ctx.shadowBlur = 0;
-
-        ctx.fillStyle = "#cbd5e1";
-        ctx.font = "bold 16px Arial";
-        ctx.fillText(`Mise: ${formatMoney(betAmount)}  |  Série: ${nextStreak}  |  Solde: ${formatMoney(newBalance)}`, canvasWidth / 2, 96);
-        ctx.textAlign = "left";
-
-        for (let r = 0; r < 3; r++) {
-          const stopped = i >= spinDurationBase + r * 6;
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(reelPositionsX[r] - reelWidth / 2, reelWindowY - reelHeight / 2, reelWidth, reelHeight);
-          ctx.clip();
-
-          if (!stopped) {
-            const spinOffset = (i * 22 + r * 12) % 120;
-            for (let s = -1; s < 2; s++) {
-              const randomSymbol = symbols[Math.floor(Math.random() * symbols.length)];
-              drawEmoji(ctx, reelPositionsX[r], reelWindowY + spinOffset + s * 100 - 50, randomSymbol, 74);
-            }
-          } else {
-            if (isWinningReel(r)) {
-              ctx.shadowColor = "#00ff88";
-              ctx.shadowBlur = 18;
-            }
-            drawEmoji(ctx, reelPositionsX[r], reelWindowY, result[r], 76);
-            ctx.shadowBlur = 0;
-          }
-          ctx.restore();
-
-          ctx.strokeStyle = stopped && isWinningReel(r) ? "#00ff88" : "#4b5563";
-          ctx.lineWidth = stopped && isWinningReel(r) ? 4 : 2;
-          ctx.strokeRect(reelPositionsX[r] - reelWidth / 2, reelWindowY - reelHeight / 2, reelWidth, reelHeight);
-        }
-
-        if (i >= frameCount - 2) {
-          ctx.textAlign = "center";
-          if (winnings > 0) {
-            ctx.fillStyle = "#4ade80";
-            ctx.font = "bold 26px Arial";
-            ctx.fillText(`${winType}! ${result.join(" ")} (${mult}x)`, canvasWidth / 2, 325);
-
-            ctx.fillStyle = "#ffcc00";
-            ctx.font = "bold 20px Arial";
-            ctx.fillText(`Gain: +${formatMoney(winnings)} (Bonus: +${formatMoney(bonus)})`, canvasWidth / 2, 360);
-          } else {
-            ctx.fillStyle = "#f87171";
-            ctx.font = "bold 26px Arial";
-            ctx.fillText("AUCUN GAIN", canvasWidth / 2, 325);
-
-            ctx.fillStyle = "#fca5a5";
-            ctx.font = "bold 20px Arial";
-            ctx.fillText(`Perte: -${formatMoney(betAmount)}`, canvasWidth / 2, 360);
-          }
-
-          ctx.fillStyle = "#ffffff";
-          ctx.font = "bold 18px Arial";
-          ctx.fillText(`Nouveau solde: ${formatMoney(newBalance)}`, canvasWidth / 2, 396);
-        }
-
-        encoder.addFrame(ctx);
-      }
-
-      for (let hold = 0; hold < 12; hold++) encoder.addFrame(ctx);
-
-      encoder.finish();
-
-      await new Promise((resolve, reject) => {
-        gifStream.on("finish", resolve);
-        gifStream.on("error", reject);
+      const pngBuffer = renderSlotCanvas({
+        result,
+        betAmount,
+        winnings,
+        bonus,
+        mult,
+        winType,
+        nextStreak,
+        newBalance
       });
+
+      await fs.writeFile(pngPath, pngBuffer);
 
       const netSign = netDelta > 0 ? "+" : "";
       let resultMessage = "🎰 **RÉSULTAT DES SLOTS** 🎰\n";
@@ -487,7 +529,7 @@ module.exports = {
         resultMessage += `📈 **Bilan net :** ${netSign}${formatMoney(netDelta)}\n`;
       } else {
         resultMessage += `\n💔 **Aucune combinaison gagnante.**\n`;
-        resultMessage += `📉 **Bilan net :** ${formatMoney(netDelta)}\n`;
+        resultMessage += `📉 **Bilan net :** ${netSign}${formatMoney(netDelta)}\n`;
       }
 
       resultMessage += `━━━━━━━━━━━━━━━━━━━━\n`;
@@ -496,23 +538,17 @@ module.exports = {
 
       await message.reply({
         body: resultMessage,
-        attachment: fs.createReadStream(gifPath),
+        attachment: fs.createReadStream(pngPath),
       });
 
-      await cleanupGif();
+      await cleanupPng();
       unsendLoading();
     } catch (error) {
       console.error("Slot machine error:", error);
-      await cleanupGif();
+      await cleanupPng();
       unsendLoading();
       return message.reply("❌ Désolé, une erreur est survenue avec la machine à sous.");
     }
   },
 };
-
-function winTypePreview(result) {
-  const joined = result.join("");
-  if (payouts[joined]) return true;
-  if (payouts[result[0] + result[1]] || payouts[result[1] + result[2]]) return true;
-  return false;
-            }
+                       
