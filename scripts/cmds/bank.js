@@ -64,7 +64,7 @@ async function updateUserMoney(usersData, senderID, newMoney) {
 const bankHandlers = {
   showHelp: async function (message, usersData, senderID) {
     const userData = await getSafeUser(usersData, senderID);
-    const helpText = `${title}\n━━━━━━━━━━━━━\nBonjour ${userData.name} ! Choisissez votre service :\n\n💰 BANQUE DE BASE\n• pedrobank balance - Voir le solde du compte\n• pedrobank deposit <montant> - Déposer de l'argent\n• pedrobank withdraw <montant> - Retirer de l'argent\n• pedrobank interest - Collecter les intérêts quotidiens\n• pedrobank history - Voir l'historique des transactions\n• pedrobank leaderboard - Voir les meilleurs utilisateurs\n\n💳 CARTE DE DÉBIT\n• pedrobank card create - Créer une carte de débit\n• pedrobank card deposit <montant> - Déposer sur la carte\n• pedrobank card withdraw <montant> - Retirer de la carte\n\n📈 INVESTISSEMENTS\n• pedrobank stocks list - Voir les actions disponibles\n• pedrobank stocks buy <symbole> <parts> - Acheter des actions\n• pedrobank stocks sell <symbole> <parts> - Vendre des actions\n\n₿ CRYPTOMONNAIE\n• pedrobank crypto list - Voir les cryptos disponibles\n• pedrobank crypto buy <nom> <montant> - Acheter des cryptos\n• pedrobank crypto sell <nom> <montant> - Vendre des cryptos\n\n🎰 LOTERIE\n• pedrobank lottery info - Voir les infos de la loterie\n• pedrobank lottery buy <numéro> - Acheter un ticket (1-100)\n\n━━━━━━━━━━━━━\nCommencez avec \`pedrobank balance\` pour voir votre compte !`;
+    const helpText = `${title}\n━━━━━━━━━━━━━\nBonjour ${userData.name} ! Choisissez votre service :\n\n💰 BANQUE DE BASE\n• bank balance - Voir le solde du compte\n• bank deposit <montant> - Déposer de l'argent\n• bank withdraw <montant> - Retirer de l'argent\n• bank interest - Collecter les intérêts quotidiens\n• bank history - Voir l'historique des transactions\n• bank leaderboard - Voir les meilleurs utilisateurs\n\n💳 CARTE DE DÉBIT\n• bank card create - Créer une carte de débit\n• bank card deposit <montant> - Déposer sur la carte\n• bank card withdraw <montant> - Retirer de la carte\n\n📈 INVESTISSEMENTS\n• bank stocks list - Voir les actions disponibles\n• bank stocks buy <symbole> <parts> - Acheter des actions\n• bank stocks sell <symbole> <parts> - Vendre des actions\n\n₿ CRYPTOMONNAIE\n• bank crypto list - Voir les cryptos disponibles\n• bank crypto buy <nom> <montant> - Acheter des cryptos\n• bank crypto sell <nom> <montant> - Vendre des cryptos\n\n🎰 LOTERIE\n• bank lottery info - Voir les infos de la loterie\n• bank lottery buy <numéro> - Acheter un ticket (1-100)\n\n━━━━━━━━━━━━━\nCommencez avec \`bank balance\` pour voir votre compte !`;
     return message.reply(helpText);
   },
 
@@ -185,7 +185,7 @@ const bankHandlers = {
       return message.reply(`${title}\n\n❌ Erreur lors de la récupération du classement.`);
     }
   },
-          handleCard: async function (message, args, usersData, senderID) {
+        handleCard: async function (message, args, usersData, senderID) {
     const action = args[1]?.toLowerCase();
     const amount = parseInt(args[2], 10);
     if (action === "create") {
@@ -245,7 +245,7 @@ const bankHandlers = {
         return message.reply(`${title}\n\n❌ Erreur lors du retrait de la carte.`);
       }
     }
-    return message.reply(`${title}\n\n❌ Utilisation: \`pedrobank card <create/deposit/withdraw> [montant]\``);
+    return message.reply(`${title}\n\n❌ Utilisation: \`bank card <create/deposit/withdraw> [montant]\``);
   },
 
   handleStocks: async function (message, args, usersData, senderID) {
@@ -260,7 +260,7 @@ const bankHandlers = {
             const vol = Number(stock.volatility || 0);
             stockList += `${stock.trend || "📊"} ${stock.symbol}: $${formatMoney(stock.price)}\n   💰 Multiplicateur de gain: ${mult}x\n   📊 Volatilité: ${(vol * 100).toFixed(1)}%\n   🎯 Potentiel: ${mult > 2 ? "ÉLEVÉ" : mult > 1.5 ? "MOYEN" : "STABLE"}\n\n`;
           });
-          stockList += `💡 CONSEILS:\n• Multiplicateurs élevés = Plus de potentiel de profit\n• Prix bas = Point d'entrée facile\n• Vérifiez les tendances avant d'acheter\n\nUtilisation:\n• pedrobank stocks buy <symbole> <parts>\n• pedrobank stocks sell <symbole> <parts>`;
+          stockList += `💡 CONSEILS:\n• Multiplicateurs élevés = Plus de potentiel de profit\n• Prix bas = Point d'entrée facile\n• Vérifiez les tendances avant d'acheter\n\nUtilisation:\n• bank stocks buy <symbole> <parts>\n• bank stocks sell <symbole> <parts>`;
           return message.reply(stockList.trim());
         }
         return message.reply(`${title}\n\n❌ ${data?.message || "Actions indisponibles."}`);
@@ -272,7 +272,7 @@ const bankHandlers = {
     const symbol = args[2]?.toUpperCase();
     const shares = parseInt(args[3], 10);
     if (action === "buy") {
-      if (!symbol || !Number.isFinite(shares) || shares <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`pedrobank stocks buy <symbole> <parts>\``);
+      if (!symbol || !Number.isFinite(shares) || shares <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`bank stocks buy <symbole> <parts>\``);
       try {
         const data = await httpRequest(cleanUrl(API_BASE, "/stocks/buy"), {
           method: "POST",
@@ -287,7 +287,7 @@ const bankHandlers = {
       }
     }
     if (action === "sell") {
-      if (!symbol || !Number.isFinite(shares) || shares <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`pedrobank stocks sell <symbole> <parts>\``);
+      if (!symbol || !Number.isFinite(shares) || shares <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`bank stocks sell <symbole> <parts>\``);
       try {
         const data = await httpRequest(cleanUrl(API_BASE, "/stocks/sell"), {
           method: "POST",
@@ -301,9 +301,9 @@ const bankHandlers = {
         return message.reply(`${title}\n\n❌ Erreur lors de la vente d'actions.`);
       }
     }
-    return message.reply(`${title}\n\n❌ Utilisation: \`pedrobank stocks <list/buy/sell>\``);
+    return message.reply(`${title}\n\n❌ Utilisation: \`bank stocks <list/buy/sell>\``);
   },
-        handleCrypto: async function (message, args, usersData, senderID) {
+            handleCrypto: async function (message, args, usersData, senderID) {
     const action = args[1]?.toLowerCase();
     if (action === "list") {
       try {
@@ -316,7 +316,7 @@ const bankHandlers = {
             const price = Number(crypto.price || 0);
             cryptoList += `${crypto.trend || "₿"} ${String(crypto.name || "").toUpperCase()} (${crypto.symbol}): $${price.toFixed(3)}\n   🚀 Multiplicateur de gain: ${mult}x\n   📊 Volatilité: ${(vol * 100).toFixed(1)}%\n   🎯 Niveau de risque: ${mult > 2.5 ? "EXTRÊME" : mult > 2 ? "ÉLEVÉ" : "MOYEN"}\n\n`;
           });
-          cryptoList += `💡 CONSEILS CRYPTO:\n• Multiplicateurs élevés = Risque/récompense élevé\n• DOGE a une volatilité extrême pour de gros gains\n• Commencez petit, réinvestissez les profits\n\nUtilisation:\n• pedrobank crypto buy <nom> <montant>\n• pedrobank crypto sell <nom> <montant>`;
+          cryptoList += `💡 CONSEILS CRYPTO:\n• Multiplicateurs élevés = Risque/récompense élevé\n• DOGE a une volatilité extrême pour de gros gains\n• Commencez petit, réinvestissez les profits\n\nUtilisation:\n• bank crypto buy <nom> <montant>\n• bank crypto sell <nom> <montant>`;
           return message.reply(cryptoList.trim());
         }
         return message.reply(`${title}\n\n❌ ${data?.message || "Cryptos indisponibles."}`);
@@ -328,7 +328,7 @@ const bankHandlers = {
     const cryptoName = args[2]?.toLowerCase();
     const amount = parseFloat(args[3]);
     if (action === "buy") {
-      if (!cryptoName || !Number.isFinite(amount) || amount <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`pedrobank crypto buy <nom> <montant>\``);
+      if (!cryptoName || !Number.isFinite(amount) || amount <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`bank crypto buy <nom> <montant>\``);
       try {
         const data = await httpRequest(cleanUrl(API_BASE, "/crypto/buy"), {
           method: "POST",
@@ -343,7 +343,7 @@ const bankHandlers = {
       }
     }
     if (action === "sell") {
-      if (!cryptoName || !Number.isFinite(amount) || amount <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`pedrobank crypto sell <nom> <montant>\``);
+      if (!cryptoName || !Number.isFinite(amount) || amount <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`bank crypto sell <nom> <montant>\``);
       try {
         const data = await httpRequest(cleanUrl(API_BASE, "/crypto/sell"), {
           method: "POST",
@@ -357,7 +357,7 @@ const bankHandlers = {
         return message.reply(`${title}\n\n❌ Erreur lors de la vente de cryptos.`);
       }
     }
-    return message.reply(`${title}\n\n❌ Utilisation: \`pedrobank crypto <list/buy/sell>\``);
+    return message.reply(`${title}\n\n❌ Utilisation: \`bank crypto <list/buy/sell>\``);
   },
         handleLottery: async function (message, args, usersData, senderID) {
     const action = args[1]?.toLowerCase();
@@ -365,7 +365,7 @@ const bankHandlers = {
       try {
         const data = await httpRequest(cleanUrl(API_BASE, `/lottery/info/${senderID}`));
         if (data && data.success) {
-          const txt = `${title}\n🎰 INFORMATIONS SUR LA LOTERIE\n━━━━━━━━━━\n\n💰 Cagnotte: $${formatMoney(data.prizePool)}\n🎫 Prix du ticket: $${formatMoney(data.ticketPrice)}\n🎟️ Vos tickets: ${data.userTickets ?? 0}\n⏰ Prochain tirage: ${data.nextDraw || "Bientôt"}\n\n🎯 Comment jouer:\n• Choisissez un nombre entre 1-100\n• Achetez des tickets avec \`pedrobank lottery buy <numéro>\`\n• Gagnez si votre numéro est tiré !\n\n💡 ASTUCE: Chaque ticket vous donne une chance de gagner la cagnotte !`;
+          const txt = `${title}\n🎰 INFORMATIONS SUR LA LOTERIE\n━━━━━━━━━━\n\n💰 Cagnotte: $${formatMoney(data.prizePool)}\n🎫 Prix du ticket: $${formatMoney(data.ticketPrice)}\n🎟️ Vos tickets: ${data.userTickets ?? 0}\n⏰ Prochain tirage: ${data.nextDraw || "Bientôt"}\n\n🎯 Comment jouer:\n• Choisissez un nombre entre 1-100\n• Achetez des tickets avec \`bank lottery buy <numéro>\`\n• Gagnez si votre numéro est tiré !\n\n💡 ASTUCE: Chaque ticket vous donne une chance de gagner la cagnotte !`;
           return message.reply(txt);
         }
         return message.reply(`${title}\n\n❌ ${data?.message || "Infos loterie indisponibles."}`);
@@ -376,7 +376,7 @@ const bankHandlers = {
     }
     if (action === "buy") {
       const number = parseInt(args[2], 10);
-      if (!Number.isFinite(number) || number < 1 || number > 100) return message.reply(`${title}\n\n❌ Utilisation: \`pedrobank lottery buy <numéro>\` (1-100)`);
+      if (!Number.isFinite(number) || number < 1 || number > 100) return message.reply(`${title}\n\n❌ Utilisation: \`bank lottery buy <numéro>\` (1-100)`);
       try {
         const currentUserData = await getSafeUser(usersData, senderID);
         const data = await httpRequest(cleanUrl(API_BASE, "/lottery/buy"), {
@@ -398,7 +398,7 @@ const bankHandlers = {
         return message.reply(`${title}\n\n❌ Erreur lors de l'achat du ticket de loterie.`);
       }
     }
-    return message.reply(`${title}\n\n❌ Utilisation: \`pedrobank lottery <info/buy>\``);
+    return message.reply(`${title}\n\n❌ Utilisation: \`bank lottery <info/buy>\``);
   },
 
   showHistory: async function (message, senderID) {
@@ -418,7 +418,7 @@ const bankHandlers = {
             }
             historyText += `━━━━━━━━━━\n`;
           });
-          historyText += `\n📊 RÉSUMÉ:\n• Total des transactions: ${data.totalTransactions ?? data.transactions.length}\n• Affichage: ${data.transactions.length} dernières transactions\n\n💡 ASTUCE: Utilisez \`pedrobank balance\` pour voir la valeur actuelle du portefeuille !`;
+          historyText += `\n📊 RÉSUMÉ:\n• Total des transactions: ${data.totalTransactions ?? data.transactions.length}\n• Affichage: ${data.transactions.length} dernières transactions\n\n💡 ASTUCE: Utilisez \`bank balance\` pour voir la valeur actuelle du portefeuille !`;
         }
         return message.reply(historyText.trim());
       }
@@ -432,8 +432,8 @@ const bankHandlers = {
 
 module.exports = {
   config: {
-    name: "pedrobank",
-    aliases: ["bank", "pbank"],
+    name: "bank",
+    aliases: ["pedrobank", "pbank"],
     version: "2.2",
     author: "Christus & Pedro",
     countDown: 2,
@@ -485,8 +485,8 @@ module.exports = {
       case "transactions":
         return bankHandlers.showHistory(message, senderID);
       default:
-        return message.reply(`${title}\n\n❌ Commande inconnue. Utilisez \`pedrobank help\` pour voir toutes les commandes.`);
+        return message.reply(`${title}\n\n❌ Commande inconnue. Utilisez \`bank help\` pour voir toutes les commandes.`);
     }
   }
 };
-      
+                                                                                       
