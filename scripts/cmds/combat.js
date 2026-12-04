@@ -171,6 +171,8 @@ const BODY_STYLES = ["armor", "jacket", "robe", "heavy", "hood", "royal"];
 const HEAD_GEARS = ["visor", "spikes", "halo", "horns", "mask", "crown"];
 const WEAPONS = ["blade", "claws", "orb", "hammer", "scythe", "katana"];
 
+const activeRooms = new Map();
+
 function pickRandom(list) {
 	return list[Math.floor(Math.random() * list.length)];
 }
@@ -230,8 +232,7 @@ function buildFighters() {
 }
 
 const FIGHTERS = buildFighters();
-
-function normalizeCmd(text) {
+		function normalizeCmd(text) {
 	return String(text || "")
 		.normalize("NFD")
 		.replace(/[\u0300-\u036f]/g, "")
@@ -285,6 +286,22 @@ async function fetchAvatarSafe(uid, usersData) {
 		return null;
 	}
 }
+
+async function resolveUserNameSafe(api, usersData, uid, fallback = "Combattant") {
+	if (!uid) return fallback;
+	try {
+		if (typeof usersData?.getName === "function") {
+			const n = await usersData.getName(String(uid)).catch(() => null);
+			if (n) return n;
+		}
+		if (typeof api?.getUserInfo === "function") {
+			const info = await api.getUserInfo(String(uid));
+			if (info?.[String(uid)]?.name) return info[String(uid)].name;
+		}
+	} catch (_) {}
+	return fallback;
+}
+
 function drawRoundedRect(ctx, x, y, w, h, r) {
 	ctx.beginPath();
 	ctx.moveTo(x + r, y);
@@ -468,9 +485,8 @@ function drawFighterCharacter(ctx, fighter, x, y, facing = 1, avatarImg = null) 
 	ctx.restore();
 
 	ctx.restore();
-}
-
-function drawActionEffect(ctx, w, effect) {
+	}
+		function drawActionEffect(ctx, w, effect) {
 	if (!effect) return;
 	const fromX = effect.attackerSide === "p1" ? 295 : w - 295;
 	const toX = effect.attackerSide === "p1" ? w - 235 : 235;
@@ -662,7 +678,7 @@ async function renderRosterBannerImage() {
 	ctx.font = "bold 24px Sans";
 	ctx.fillStyle = "#38bdf8";
 	ctx.textAlign = "center";
-	ctx.fillText("BANNIÈRE DES 50 COMBATTANTS (INCLUANT 5 JOKERS)", w / 2, 38);
+	ctx.fillText("FICHE DES 50 COMBATTANTS (INCLUANT 5 JOKERS)", w / 2, 38);
 
 	const cols = 10;
 	const cellW = 92;
@@ -777,7 +793,7 @@ async function renderFighterDetailCard(fighter) {
 	await fs.promises.writeFile(filePath, canvas.toBuffer("image/png"));
 	return filePath;
 }
-function executeAction(attacker, defender, choice, attackerSide) {
+	function executeAction(attacker, defender, choice, attackerSide) {
 	attacker.defending = false;
 	let log = "";
 	let rawDamage = 0;
@@ -914,7 +930,7 @@ async function handleCombatTop({ api, event, usersData }) {
 
 		if (ranked.length === 0) {
 			return api.sendMessage(
-				"🏆 **COMBAT TOP**\nAucun classement enregistré pour l'instant. Lance `combat` !",
+				"🏆 **COMBAT TOP**\nAucun classement enregistré pour l'instant. Lance `!combat` !",
 				event.threadID,
 				event.messageID
 			);
@@ -940,6 +956,7 @@ async function handleCombatTop({ api, event, usersData }) {
 		);
 	}
 }
+
 async function handleCombatMenu({ api, event, pageArg }) {
 	const perPage = 10;
 	const totalPages = Math.ceil(FIGHTERS.length / perPage);
@@ -952,9 +969,20 @@ async function handleCombatMenu({ api, event, pageArg }) {
 		return `${tag} **#${f.id} ${f.name}** — HP ${f.maxHp} | ATK ${f.atk} | Spé: *${f.specialName}* | X: *${f.ultName}*`;
 	});
 
+	const howToPlay =
+		`🎮 **COMMENT JOUER**\n` +
+		`• Envoie **A** : Attaque basique (frappe normale + charge la jauge)\n` +
+		`• Envoie **B** : Attaque spéciale (gros dégâts, consomme de la capacité)\n` +
+		`• Envoie **C** : Charger la jauge (+capacité et +énergie)\n` +
+		`• Envoie **D** : Technique X / Ultime (dégâts massifs à 100 de capacité)\n` +
+		`• Envoie **E** : Défense / Protection (réduit les dégâts reçus)\n` +
+		`• **Salle PvP** : tape \`start\`, puis \`p1\`, puis l'ami tape \`p2\`, choisissez vos persos, et tape \`fin\` pour arrêter\n` +
+		`• **Contre le robot** : tape \`!combat bot\`, puis choisis ton personnage`;
+
 	return api.sendMessage(
 		`📜 **MENU DES COMBATTANTS (Page ${page}/${totalPages})**\n\n` +
 			`${lines.join("\n")}\n\n` +
+			`${howToPlay}\n\n` +
 			`💡 Détails d'un combattant : \`combat info <nom ou n°>\` (ex: \`combat info Pedro\`)\n` +
 			`📄 Autre page : \`combat menu ${page < totalPages ? page + 1 : 1}\``,
 		event.threadID,
@@ -1001,26 +1029,101 @@ async function handleFighterInfo({ api, event, query }) {
 			event.messageID
 		);
 	}
-}
+	}
+				function formatCharacterSelectionSheet(targetLabel, targetName) {
+	const jokers = FIGHTERS.filter((f) => f.isJoker)
+		.map((f) => `🃏 **#${f.id} ${f.name}** (HP ${f.maxHp} | ATK ${f.atk} | Spé: *${f.specialName}*)`)
+		.join("\n");
 
-function formatLobbyText() {
-	const jokersList = FIGHTERS.filter((f) => f.isJoker)
-		.map((f) => `#${f.id} **${f.name}** (${f.title})`)
-		.join(" • ");
+	const previewList = FIGHTERS.slice(0, 20)
+		.map((f) => `• **#${f.id} ${f.name}** (${f.maxHp} HP / ${f.atk} ATK)`)
+		.join("\n");
 
 	return (
-		`⚔️ **ARÈNE DE COMBAT — CONFIGURATION**\n\n` +
-		`Choisis ton mode en répondant à ce message :\n` +
-		`• **bot** [combattant1] [combattant2] — Jouer contre le bot (ex: \`bot Pedro 12\`)\n` +
-		`• **pvp** @joueur [combattant1] [combattant2] — Jouer contre un autre joueur\n` +
-		`• Ou écris directement **P1** et **P2** (ex: \`P1: Pedro | P2: 5\`)\n\n` +
-		`🃏 **5 Jokers** : ${jokersList}\n` +
-		`📋 Menu & infos : \`combat menu\` • \`combat info Pedro\` • \`combat top\`\n` +
-		`🛑 Tape **fin** pour arrêter | 🔄 Tape **start** pour relancer.`
+		`🎭 **FICHE DE SÉLECTION — ${targetLabel} (${targetName})**\n\n` +
+		`🃏 **5 JOKERS**\n${jokers}\n\n` +
+		`⚔️ **COMBATTANTS (#1 à #20 sur 50)**\n${previewList}\n` +
+		`*(Tu peux choisir n'importe quel combattant de **1 à 50** ou son **nom**)*\n\n` +
+		`👉 Réponds avec le **numéro (1-50)** ou le **nom** du personnage !`
 	);
 }
 
-async function sendBattleTurn({ api, threadID, replyToMessageID, session }) {
+async function sendCharacterSelection({ api, threadID, replyToMessageID, room }) {
+	const isP1Turn = room.stage === "pick_p1";
+	const slotKey = isP1Turn ? "p1" : "p2";
+	const name = room[slotKey].name || (isP1Turn ? "Joueur 1" : "Joueur 2");
+	const label = isP1Turn ? "P1" : "P2";
+
+	let bannerPath = null;
+	try {
+		bannerPath = await renderRosterBannerImage();
+		await api.sendMessage(
+			{
+				body: formatCharacterSelectionSheet(label, name),
+				attachment: fs.createReadStream(bannerPath)
+			},
+			threadID,
+			(err, info) => {
+				setTimeout(() => {
+					if (bannerPath && fs.existsSync(bannerPath)) {
+						fs.unlink(bannerPath, () => {});
+					}
+				}, 8000);
+				if (!err && info) {
+					room.lastPromptMessageID = info.messageID;
+				}
+			},
+			replyToMessageID
+		);
+	} catch (err) {
+		if (bannerPath && fs.existsSync(bannerPath)) fs.unlink(bannerPath, () => {});
+		console.error("SELECTION SHEET ERROR:", err);
+		await api.sendMessage(
+			formatCharacterSelectionSheet(label, name),
+			threadID,
+			(err, info) => {
+				if (!err && info) room.lastPromptMessageID = info.messageID;
+			},
+			replyToMessageID
+		);
+	}
+}
+
+async function launchBattleFromRoom({ api, event, usersData, room }) {
+	const [av1, av2] = await Promise.all([
+		fetchAvatarSafe(room.p1.userID, usersData),
+		room.mode === "pvp" ? fetchAvatarSafe(room.p2.userID, usersData) : Promise.resolve(null)
+	]);
+
+	const session = {
+		threadID: String(event.threadID),
+		mode: room.mode,
+		ownerID: String(room.p1.userID),
+		p1: createCombatantState(room.p1.fighter, room.p1.userID, `P1 • ${room.p1.name}`, av1),
+		p2: createCombatantState(
+			room.p2.fighter,
+			room.mode === "pvp" ? room.p2.userID : null,
+			room.mode === "pvp" ? `P2 • ${room.p2.name}` : "BOT",
+			av2
+		),
+		turn: 1,
+		currentTurnPlayer: "p1",
+		lastLog: `Début du combat : ${room.p1.fighter.name} (P1) vs ${room.p2.fighter.name} (${room.mode === "pvp" ? "P2" : "BOT"}) !`
+	};
+
+	room.stage = "battle";
+	room.session = session;
+
+	await sendBattleTurn({
+		api,
+		threadID: event.threadID,
+		replyToMessageID: event.messageID,
+		room
+	});
+}
+
+async function sendBattleTurn({ api, threadID, replyToMessageID, room }) {
+	const session = room.session;
 	const imgPath = await renderBattleCanvas({
 		p1: session.p1,
 		p2: session.p2,
@@ -1050,326 +1153,444 @@ async function sendBattleTurn({ api, threadID, replyToMessageID, session }) {
 			}, 8000);
 
 			if (err || !info) return;
+			room.lastPromptMessageID = info.messageID;
 
 			global.GoatBot.onReply.set(info.messageID, {
 				commandName: module.exports.config.name,
-				type: "battle",
+				type: "room_action",
 				messageID: info.messageID,
-				session
+				threadID: String(threadID)
 			});
 		},
 		replyToMessageID
 	);
 }
 
-async function startSessionFromInput({ api, event, text, usersData, replyToMessageID }) {
-	const raw = String(text || "").trim();
-	const lower = normalizeCmd(raw);
+async function openNarutoStyleRoom({ api, event, usersData, initialMode = "pvp", presetBotFighter = null }) {
+	const threadID = String(event.threadID);
+	const senderID = String(event.senderID);
+	const senderName = await resolveUserNameSafe(api, usersData, senderID, "Joueur 1");
 
-	const mentions = Object.keys(event.mentions || {});
-	let mode = "bot";
-	let p2UserID = null;
-
-	if (lower.startsWith("pvp") || mentions.length > 0) {
-		mode = "pvp";
-		p2UserID = mentions[0] || null;
-	} else if (lower.startsWith("bot")) {
-		mode = "bot";
-	}
-
-	const p1Match = raw.match(/p1\s*[:=]\s*([^|\n]+)/i);
-	const p2Match = raw.match(/p2\s*[:=]\s*([^|\n]+)/i);
-
-	let fighter1 = null;
-	let fighter2 = null;
-
-	if (p1Match) fighter1 = findFighterByQuery(p1Match[1]);
-	if (p2Match) fighter2 = findFighterByQuery(p2Match[1]);
-
-	if (!fighter1 || !fighter2) {
-		const tokens = raw
-			.replace(/^(bot|pvp)\b/i, "")
-			.replace(/@[^\s]+/g, "")
-			.trim()
-			.split(/\s+/)
-			.filter(Boolean);
-
-		if (!fighter1 && tokens[0]) fighter1 = findFighterByQuery(tokens[0]);
-		if (!fighter2 && tokens[1]) fighter2 = findFighterByQuery(tokens[1]);
-	}
-
-	if (!fighter1) {
-		fighter1 = FIGHTERS.find((f) => f.name === "Pedro") || FIGHTERS[0];
-	}
-	if (!fighter2) {
-		const pool = FIGHTERS.filter((f) => f.id !== fighter1.id);
-		fighter2 = pool[Math.floor(Math.random() * pool.length)];
-	}
-
-	if (mode === "pvp" && (!p2UserID || p2UserID === String(event.senderID))) {
-		return api.sendMessage(
-			"👥 Pour le mode **pvp**, mentionne un second joueur (ex: `pvp @Ami Pedro 10`) ou choisis **bot**.",
-			event.threadID,
-			event.messageID
-		);
-	}
-
-	const [av1, av2] = await Promise.all([
-		fetchAvatarSafe(event.senderID, usersData),
-		mode === "pvp" ? fetchAvatarSafe(p2UserID, usersData) : Promise.resolve(null)
-	]);
-
-	const session = {
-		mode,
-		ownerID: String(event.senderID),
-		p1: createCombatantState(fighter1, event.senderID, "P1", av1),
-		p2: createCombatantState(
-			fighter2,
-			mode === "pvp" ? p2UserID : null,
-			mode === "pvp" ? "P2" : "BOT",
-			av2
-		),
-		turn: 1,
-		currentTurnPlayer: "p1",
-		lastLog: `Début du combat : ${fighter1.name} (P1) vs ${fighter2.name} (${mode === "pvp" ? "P2" : "BOT"}) !`
+	const room = {
+		threadID,
+		mode: initialMode,
+		stage: initialMode === "bot" ? "pick_p1" : "waiting_start",
+		p1: {
+			userID: initialMode === "bot" ? senderID : null,
+			name: initialMode === "bot" ? senderName : null,
+			fighter: null
+		},
+		p2: {
+			userID: null,
+			name: initialMode === "bot" ? "BOT" : null,
+			fighter: presetBotFighter || null
+		},
+		session: null,
+		lastPromptMessageID: null
 	};
 
-	await sendBattleTurn({
-		api,
-		threadID: event.threadID,
-		replyToMessageID: replyToMessageID || event.messageID,
-		session
-	});
+	activeRooms.set(threadID, room);
+
+	if (initialMode === "bot") {
+		await api.sendMessage(
+			`🤖 **MODE BOT ACTIVÉ !**\n` +
+				`Combattant : **${senderName}** vs **BOT**\n` +
+				`🛑 Tape **fin** pour annuler à tout moment.`,
+			threadID,
+			(err, info) => {
+				if (!err && info) {
+					room.lastPromptMessageID = info.messageID;
+					global.GoatBot.onReply.set(info.messageID, {
+						commandName: module.exports.config.name,
+						type: "room_action",
+						messageID: info.messageID,
+						threadID
+					});
+				}
+			},
+			event.messageID
+		);
+		return sendCharacterSelection({
+			api,
+			threadID,
+			replyToMessageID: event.messageID,
+			room
+		});
+	}
+
+	return api.sendMessage(
+		`🌀 **ARÈNE DE COMBAT (MODE NARUTO / PVP)**\n` +
+			`━━━━━━━━━━━━━━\n` +
+			`1️⃣ Tape **start** pour ouvrir la salle\n` +
+			`2️⃣ Tape **p1** pour prendre la place Joueur 1\n` +
+			`3️⃣ Un ami tape **p2** pour prendre la place Joueur 2\n` +
+			`4️⃣ Chacun choisit ensuite son personnage sur la fiche !\n\n` +
+			`💡 Astuce : tape **!combat bot** pour jouer seul contre le bot, ou **fin** pour arrêter.`,
+		threadID,
+		(err, info) => {
+			if (!err && info) {
+				room.lastPromptMessageID = info.messageID;
+				global.GoatBot.onReply.set(info.messageID, {
+					commandName: module.exports.config.name,
+					type: "room_action",
+					messageID: info.messageID,
+					threadID
+				});
+			}
+		},
+		event.messageID
+	);
+			}
+			async function processRoomMessage({ api, event, usersData, rawText }) {
+	const threadID = String(event.threadID);
+	const senderID = String(event.senderID);
+	const room = activeRooms.get(threadID);
+	if (!room) return false;
+
+	const cmd = normalizeCmd(rawText);
+	if (!cmd) return false;
+
+	if (cmd === "fin" || cmd === "stop" || cmd === "end" || cmd === "quit") {
+		if (room.lastPromptMessageID) {
+			global.GoatBot.onReply.delete(room.lastPromptMessageID);
+		}
+		activeRooms.delete(threadID);
+		await api.sendMessage(
+			"🛑 **Partie terminée (FIN).** Tape `!combat` ou `!combat bot` pour relancer !",
+			threadID,
+			event.messageID
+		);
+		return true;
+	}
+
+	if (room.stage === "waiting_start" && cmd === "start") {
+		room.stage = "waiting_p1";
+		await api.sendMessage(
+			"🟢 **Salle ouverte !** Tape **p1** pour t'inscrire en tant que **Joueur 1** (ou **fin** pour arrêter).",
+			threadID,
+			(err, info) => {
+				if (!err && info) {
+					room.lastPromptMessageID = info.messageID;
+					global.GoatBot.onReply.set(info.messageID, {
+						commandName: module.exports.config.name,
+						type: "room_action",
+						messageID: info.messageID,
+						threadID
+					});
+				}
+			},
+			event.messageID
+		);
+		return true;
+	}
+
+	if (room.stage === "waiting_p1" && cmd === "p1") {
+		const p1Name = await resolveUserNameSafe(api, usersData, senderID, "Joueur 1");
+		room.p1.userID = senderID;
+		room.p1.name = p1Name;
+		room.stage = "waiting_p2";
+		await api.sendMessage(
+			`🧙 **${p1Name}** est inscrit en **P1** !\n` +
+				`🧝 Maintenant, un autre joueur doit taper **p2** pour s'inscrire en **Joueur 2** !`,
+			threadID,
+			(err, info) => {
+				if (!err && info) {
+					room.lastPromptMessageID = info.messageID;
+					global.GoatBot.onReply.set(info.messageID, {
+						commandName: module.exports.config.name,
+						type: "room_action",
+						messageID: info.messageID,
+						threadID
+					});
+				}
+			},
+			event.messageID
+		);
+		return true;
+	}
+
+	if (room.stage === "waiting_p2" && cmd === "p2") {
+		if (senderID === room.p1.userID) {
+			await api.sendMessage(
+				"❌ Tu es déjà **P1** ! Un autre joueur doit taper **p2**.",
+				threadID,
+				event.messageID
+			);
+			return true;
+		}
+
+		const p2Name = await resolveUserNameSafe(api, usersData, senderID, "Joueur 2");
+		room.p2.userID = senderID;
+		room.p2.name = p2Name;
+		room.stage = "pick_p1";
+
+		await api.sendMessage(
+			`🧝 **${p2Name}** est inscrit en **P2** !\n` +
+				`⚔️ **${room.p1.name} (P1) VS ${room.p2.name} (P2)** — Place au choix des personnages !`,
+			threadID,
+			event.messageID
+		);
+		await sendCharacterSelection({
+			api,
+			threadID,
+			replyToMessageID: event.messageID,
+			room
+		});
+		return true;
+	}
+
+	if (room.stage === "pick_p1" || room.stage === "pick_p2") {
+		const isP1 = room.stage === "pick_p1";
+		const expectedUid = isP1 ? room.p1.userID : room.p2.userID;
+
+		if (senderID !== expectedUid) {
+			return false;
+		}
+
+		const chosen = findFighterByQuery(rawText);
+		if (!chosen) {
+			await api.sendMessage(
+				"❌ Personnage introuvable. Réponds avec un **numéro (1 à 50)** ou le **nom** exact d'un combattant.",
+				threadID,
+				event.messageID
+			);
+			return true;
+		}
+
+		if (isP1) {
+			room.p1.fighter = chosen;
+			if (room.mode === "bot") {
+				if (!room.p2.fighter) {
+					const pool = FIGHTERS.filter((f) => f.id !== chosen.id);
+					room.p2.fighter = pickRandom(pool);
+				}
+				await api.sendMessage(
+					`✅ **P1 (${room.p1.name})** a choisi **#${chosen.id} ${chosen.name}** !\n` +
+						`🤖 Le **BOT** choisit **#${room.p2.fighter.id} ${room.p2.fighter.name}** !`,
+					threadID,
+					event.messageID
+				);
+				await launchBattleFromRoom({ api, event, usersData, room });
+			} else {
+				room.stage = "pick_p2";
+				await api.sendMessage(
+					`✅ **P1 (${room.p1.name})** a choisi **#${chosen.id} ${chosen.name}** !`,
+					threadID,
+					event.messageID
+				);
+				await sendCharacterSelection({
+					api,
+					threadID,
+					replyToMessageID: event.messageID,
+					room
+				});
+			}
+			return true;
+		}
+
+		room.p2.fighter = chosen;
+		await api.sendMessage(
+			`✅ **P2 (${room.p2.name})** a choisi **#${chosen.id} ${chosen.name}** !`,
+			threadID,
+			event.messageID
+		);
+		await launchBattleFromRoom({ api, event, usersData, room });
+		return true;
+	}
+
+	if (room.stage === "battle" && room.session) {
+		const session = room.session;
+		const activeSide = session.currentTurnPlayer;
+		const active = activeSide === "p1" ? session.p1 : session.p2;
+		const opponent = activeSide === "p1" ? session.p2 : session.p1;
+		const opponentSide = activeSide === "p1" ? "p2" : "p1";
+
+		const expectedSender =
+			session.mode === "pvp" ? String(active.userID) : String(session.ownerID);
+
+		if (senderID !== expectedSender) {
+			return false;
+		}
+
+		const letter = cmd.charAt(0).toUpperCase();
+		if (!["A", "B", "C", "D", "E"].includes(letter)) {
+			await api.sendMessage(
+				"⚔️ Choisis une action valide : **A** (Base), **B** (Spéciale), **C** (Recharge), **D** (Technique X), **E** (Protection) — ou **fin**.",
+				threadID,
+				event.messageID
+			);
+			return true;
+		}
+
+		if (room.lastPromptMessageID) {
+			global.GoatBot.onReply.delete(room.lastPromptMessageID);
+		}
+
+		const pResult = executeAction(active, opponent, letter, activeSide);
+		session.lastLog = pResult.log;
+
+		await sendPreviewImage({
+			api,
+			threadID,
+			replyToMessageID: event.messageID,
+			p1: session.p1,
+			p2: session.p2,
+			turn: session.turn,
+			bannerText: pResult.log,
+			effect: pResult.effect
+		});
+
+		if (opponent.hp <= 0) {
+			const endImg = await renderBattleCanvas({
+				p1: session.p1,
+				p2: session.p2,
+				turn: session.turn,
+				bannerText: `KO ! Victoire de ${active.fighter.name} (${active.label}) !`,
+				effect: pResult.effect
+			});
+
+			const earnedCoins = session.mode === "bot" && activeSide === "p1" ? WIN_COINS : 0;
+			const earnedExp = session.mode === "bot" && activeSide === "p1" ? WIN_EXP : 0;
+
+			if (earnedCoins > 0) {
+				if (typeof usersData.addMoney === "function") {
+					await usersData.addMoney(session.ownerID, earnedCoins).catch(() => {});
+				}
+				if (typeof usersData.addExp === "function") {
+					await usersData.addExp(session.ownerID, earnedExp).catch(() => {});
+				}
+			}
+
+			await saveCombatStats(
+				usersData,
+				session.mode === "pvp" && active.userID ? active.userID : session.ownerID,
+				true,
+				earnedCoins
+			);
+
+			activeRooms.delete(threadID);
+
+			await api.sendMessage(
+				{
+					body:
+						`🏆 **VICTOIRE DE ${active.fighter.name.toUpperCase()} (${active.label}) !**\n` +
+						`📜 ${pResult.log}\n` +
+						(earnedCoins > 0
+							? `💰 +${earnedCoins.toLocaleString("fr-FR")} coins | ⭐ +${earnedExp} exp\n`
+							: "") +
+						`🔄 Tape **!combat** ou **!combat bot** pour rejouer !`,
+					attachment: fs.createReadStream(endImg)
+				},
+				threadID,
+				() => {
+					if (fs.existsSync(endImg)) fs.unlink(endImg, () => {});
+				},
+				event.messageID
+			);
+			return true;
+		}
+
+		if (session.mode === "bot") {
+			const botChoice = chooseBotAction(session.p2);
+			const bResult = executeAction(session.p2, session.p1, botChoice, opponentSide);
+			session.lastLog = `${pResult.log} | ${bResult.log}`;
+
+			await sendPreviewImage({
+				api,
+				threadID,
+				replyToMessageID: event.messageID,
+				p1: session.p1,
+				p2: session.p2,
+				turn: session.turn,
+				bannerText: bResult.log,
+				effect: bResult.effect
+			});
+
+			if (session.p1.hp <= 0) {
+				const loseImg = await renderBattleCanvas({
+					p1: session.p1,
+					p2: session.p2,
+					turn: session.turn,
+					bannerText: `KO ! ${session.p2.fighter.name} (BOT) remporte le combat !`,
+					effect: bResult.effect
+				});
+
+				await saveCombatStats(usersData, session.ownerID, false, 0);
+				activeRooms.delete(threadID);
+
+				await api.sendMessage(
+					{
+						body:
+							`💀 **DÉFAITE ! ${session.p2.fighter.name} (BOT) a remporté le combat.**\n` +
+							`📜 ${session.lastLog}\n` +
+							`🔄 Tape **!combat bot** pour rejouer !`,
+						attachment: fs.createReadStream(loseImg)
+					},
+					threadID,
+					() => {
+						if (fs.existsSync(loseImg)) fs.unlink(loseImg, () => {});
+					},
+					event.messageID
+				);
+				return true;
+			}
+
+			session.turn += 1;
+			session.currentTurnPlayer = "p1";
+		} else {
+			session.currentTurnPlayer = session.currentTurnPlayer === "p1" ? "p2" : "p1";
+			if (session.currentTurnPlayer === "p1") {
+				session.turn += 1;
+			}
+		}
+
+		await sendBattleTurn({
+			api,
+			threadID,
+			replyToMessageID: event.messageID,
+			room
+		});
+		return true;
+	}
+
+	return false;
 }
 
 module.exports = {
 	config: {
 		name: "combat",
 		aliases: ["fight", "arene", "vs"],
-		version: "1.2.0",
+		version: "1.4.0",
 		author: "Pedro",
-		countDown: 4,
+		countDown: 3,
 		role: 0,
 		category: "game",
 		guide: {
 			fr:
-				"{pn} : Lance la configuration (P1 / P2, bot ou pvp)\n" +
-				"{pn} menu [page] : Menu des 50 combattants\n" +
+				"{pn} : Ouvre la salle PvP (start -> p1 -> p2 -> choix persos -> fin)\n" +
+				"{pn} bot : Choisis ton perso et affronte le bot\n" +
+				"{pn} menu [page] : Menu des 50 combattants + comment jouer\n" +
 				"{pn} info <nom ou n°> : Fiche détaillée d'un combattant\n" +
 				"{pn} top : Classement des meilleurs joueurs"
 		}
 	},
 
-	onReply: async function ({ api, event, Reply, usersData }) {
+	onChat: async function ({ api, event, usersData }) {
+		if (!activeRooms.has(String(event.threadID))) return;
 		const body = String(event.body || "").trim();
-		const cmd = normalizeCmd(body);
+		if (!body) return;
+		await processRoomMessage({ api, event, usersData, rawText: body });
+	},
 
-		if (cmd === "fin" || cmd === "stop" || cmd === "end") {
-			global.GoatBot.onReply.delete(Reply.messageID);
-			try {
-				await api.unsendMessage(Reply.messageID);
-			} catch (_) {}
-			return api.sendMessage(
-				"🛑 **Partie arrêtée (FIN).** Tape `start` ou `combat` pour relancer !",
-				event.threadID,
-				event.messageID
-			);
-		}
-
-		if (cmd === "start" || cmd === "restart" || cmd === "rejouer") {
-			global.GoatBot.onReply.delete(Reply.messageID);
-			try {
-				await api.unsendMessage(Reply.messageID);
-			} catch (_) {}
-			return startSessionFromInput({
-				api,
-				event,
-				text: "bot",
-				usersData,
-				replyToMessageID: event.messageID
-			});
-		}
-
-		if (Reply.type === "lobby") {
-			if (String(event.senderID) !== String(Reply.author)) {
-				return api.sendMessage(
-					"⛔ Seul l'initiateur peut configurer cette partie.",
-					event.threadID,
-					event.messageID
-				);
-			}
-			global.GoatBot.onReply.delete(Reply.messageID);
-			try {
-				await api.unsendMessage(Reply.messageID);
-			} catch (_) {}
-
-			return startSessionFromInput({
-				api,
-				event,
-				text: body,
-				usersData,
-				replyToMessageID: event.messageID
-			});
-		}
-
-		if (Reply.type === "battle") {
-			const { session } = Reply;
-			const activeSide = session.currentTurnPlayer;
-			const active = activeSide === "p1" ? session.p1 : session.p2;
-			const opponent = activeSide === "p1" ? session.p2 : session.p1;
-			const opponentSide = activeSide === "p1" ? "p2" : "p1";
-
-			const expectedSender =
-				session.mode === "pvp" ? String(active.userID) : String(session.ownerID);
-
-			if (String(event.senderID) !== expectedSender) {
-				return api.sendMessage(
-					`⏳ Ce n'est pas ton tour ! C'est au tour de **${active.fighter.name}** (${active.label}).`,
-					event.threadID,
-					event.messageID
-				);
-			}
-
-			const letter = cmd.charAt(0).toUpperCase();
-			if (!["A", "B", "C", "D", "E"].includes(letter)) {
-				return api.sendMessage(
-					"⚔️ Choisis une action valide : **A** (Base), **B** (Spéciale), **C** (Recharge), **D** (Technique X), **E** (Protection) — ou **fin** / **start**.",
-					event.threadID,
-					event.messageID
-				);
-			}
-
-			global.GoatBot.onReply.delete(Reply.messageID);
-			try {
-				await api.unsendMessage(Reply.messageID);
-			} catch (_) {}
-
-			const pResult = executeAction(active, opponent, letter, activeSide);
-			session.lastLog = pResult.log;
-
-			await sendPreviewImage({
-				api,
-				threadID: event.threadID,
-				replyToMessageID: event.messageID,
-				p1: session.p1,
-				p2: session.p2,
-				turn: session.turn,
-				bannerText: pResult.log,
-				effect: pResult.effect
-			});
-
-			if (opponent.hp <= 0) {
-				const endImg = await renderBattleCanvas({
-					p1: session.p1,
-					p2: session.p2,
-					turn: session.turn,
-					bannerText: `KO ! Victoire de ${active.fighter.name} (${active.label}) !`,
-					effect: pResult.effect
-				});
-
-				const earnedCoins = session.mode === "bot" && active.label === "P1" ? WIN_COINS : 0;
-				const earnedExp = session.mode === "bot" && active.label === "P1" ? WIN_EXP : 0;
-
-				if (earnedCoins > 0) {
-					if (typeof usersData.addMoney === "function") {
-						await usersData.addMoney(session.ownerID, earnedCoins).catch(() => {});
-					}
-					if (typeof usersData.addExp === "function") {
-						await usersData.addExp(session.ownerID, earnedExp).catch(() => {});
-					}
-				}
-
-				await saveCombatStats(
-					usersData,
-					session.mode === "pvp" && active.userID ? active.userID : session.ownerID,
-					true,
-					earnedCoins
-				);
-
-				await api.sendMessage(
-					{
-						body:
-							`🏆 **VICTOIRE DE ${active.fighter.name.toUpperCase()} (${active.label}) !**\n` +
-							`📜 ${pResult.log}\n` +
-							(earnedCoins > 0
-								? `💰 +${earnedCoins.toLocaleString("fr-FR")} coins | ⭐ +${earnedExp} exp\n`
-								: "") +
-							`🔄 Tape **start** pour rejouer !`,
-						attachment: fs.createReadStream(endImg)
-					},
-					event.threadID,
-					() => {
-						if (fs.existsSync(endImg)) fs.unlink(endImg, () => {});
-					},
-					event.messageID
-				);
-				return;
-			}
-
-			if (session.mode === "bot") {
-				const botChoice = chooseBotAction(session.p2);
-				const bResult = executeAction(session.p2, session.p1, botChoice, opponentSide);
-				session.lastLog = `${pResult.log} | ${bResult.log}`;
-
-				await sendPreviewImage({
-					api,
-					threadID: event.threadID,
-					replyToMessageID: event.messageID,
-					p1: session.p1,
-					p2: session.p2,
-					turn: session.turn,
-					bannerText: bResult.log,
-					effect: bResult.effect
-				});
-
-				if (session.p1.hp <= 0) {
-					const loseImg = await renderBattleCanvas({
-						p1: session.p1,
-						p2: session.p2,
-						turn: session.turn,
-						bannerText: `KO ! ${session.p2.fighter.name} (BOT) remporte le combat !`,
-						effect: bResult.effect
-					});
-
-					await saveCombatStats(usersData, session.ownerID, false, 0);
-
-					await api.sendMessage(
-						{
-							body:
-								`💀 **DÉFAITE ! ${session.p2.fighter.name} (BOT) a remporté le combat.**\n` +
-								`📜 ${session.lastLog}\n` +
-								`🔄 Tape **start** pour rejouer !`,
-							attachment: fs.createReadStream(loseImg)
-						},
-						event.threadID,
-						() => {
-							if (fs.existsSync(loseImg)) fs.unlink(loseImg, () => {});
-						},
-						event.messageID
-					);
-					return;
-				}
-
-				session.turn += 1;
-				session.currentTurnPlayer = "p1";
-			} else {
-				session.currentTurnPlayer = session.currentTurnPlayer === "p1" ? "p2" : "p1";
-				if (session.currentTurnPlayer === "p1") {
-					session.turn += 1;
-				}
-			}
-
-			await sendBattleTurn({
-				api,
-				threadID: event.threadID,
-				replyToMessageID: event.messageID,
-				session
-			});
-		}
+	onReply: async function ({ api, event, usersData }) {
+		const body = String(event.body || "").trim();
+		if (!body) return;
+		await processRoomMessage({ api, event, usersData, rawText: body });
 	},
 
 	onStart: async function ({ api, event, args, usersData }) {
 		const firstArg = normalizeCmd(args[0] || "");
+		const threadID = String(event.threadID);
 
 		if (firstArg === "top" || firstArg === "lb" || firstArg === "leaderboard") {
 			return handleCombatTop({ api, event, usersData });
@@ -1391,8 +1612,8 @@ module.exports = {
 					await api.sendMessage(
 						{
 							body:
-								`📜 **BANNIÈRE DES 50 COMBATTANTS (DONT 5 JOKERS)**\n` +
-								`Tape \`combat menu\` pour parcourir les stats & techniques ou \`combat info Pedro\` pour voir un combattant en détail.`,
+								`📜 **FICHE DES 50 COMBATTANTS (DONT 5 JOKERS)**\n` +
+								`Tape \`combat menu\` pour parcourir les stats, techniques et règles du jeu, ou \`combat info Pedro\` pour voir un combattant en détail.`,
 							attachment: fs.createReadStream(bannerPath)
 						},
 						event.threadID,
@@ -1411,46 +1632,41 @@ module.exports = {
 		}
 
 		if (firstArg === "fin" || firstArg === "stop") {
+			if (activeRooms.has(threadID)) {
+				activeRooms.delete(threadID);
+			}
 			return api.sendMessage(
-				"🛑 **Partie arrêtée (FIN).** Tape `start` pour relancer.",
+				"🛑 **Partie arrêtée (FIN).** Tape `!combat` ou `!combat bot` pour relancer.",
 				event.threadID,
 				event.messageID
 			);
 		}
 
-		if (firstArg === "start" || firstArg === "restart") {
-			return startSessionFromInput({
+		if (activeRooms.has(threadID)) {
+			return api.sendMessage(
+				"⚠️ Une partie est déjà ouverte dans ce groupe ! Tape **fin** pour l'arrêter avant d'en lancer une nouvelle.",
+				event.threadID,
+				event.messageID
+			);
+		}
+
+		if (firstArg === "bot" || firstArg === "robot") {
+			const presetBot = args[1] ? findFighterByQuery(args.slice(1).join(" ")) : null;
+			return openNarutoStyleRoom({
 				api,
 				event,
-				text: args.slice(1).join(" ") || "bot",
 				usersData,
-				replyToMessageID: event.messageID
+				initialMode: "bot",
+				presetBotFighter: presetBot
 			});
 		}
 
-		if (args.length > 0) {
-			return startSessionFromInput({
-				api,
-				event,
-				text: args.join(" "),
-				usersData,
-				replyToMessageID: event.messageID
-			});
-		}
-
-		api.sendMessage(
-			formatLobbyText(),
-			event.threadID,
-			(err, info) => {
-				if (err || !info) return;
-				global.GoatBot.onReply.set(info.messageID, {
-					commandName: module.exports.config.name,
-					type: "lobby",
-					messageID: info.messageID,
-					author: event.senderID
-				});
-			},
-			event.messageID
-		);
+		return openNarutoStyleRoom({
+			api,
+			event,
+			usersData,
+			initialMode: "pvp"
+		});
 	}
 };
+			
