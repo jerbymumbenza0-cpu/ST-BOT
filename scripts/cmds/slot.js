@@ -2,6 +2,10 @@ const MIN_BET = 1;
 const MAX_BET = 1_000_000_000;
 const HOURLY_LIMIT = 10;
 const ONE_HOUR_MS = 60 * 60 * 1000;
+const MIN_SPIN_GAP_MS = 2_500;
+
+const activeSpins = new Set();
+const lastSpinAtByUser = new Map();
 
 function formatMoney(amount) {
   if (isNaN(amount) || amount === null || amount === undefined) return "0$";
@@ -69,6 +73,8 @@ const SYMBOL_TABLE = [
   { emoji: "7️⃣", name: "Lucky 7", pairMult: 7, tripleMult: 35, weight: 1.5 }
 ];
 
+const SPIN_ICONS = ["🍎", "🍌", "🍊", "🍇", "🍍", "⭐", "🔥", "💎", "7️⃣"];
+
 function pickSymbol(excludeEmoji = null) {
   const pool = excludeEmoji
     ? SYMBOL_TABLE.filter((s) => s.emoji !== excludeEmoji)
@@ -93,12 +99,43 @@ function shuffleArray(arr) {
   return copy;
 }
 
+function humanDelay(baseMs, jitterMs = 220) {
+  const offset = Math.floor(Math.random() * jitterMs);
+  return new Promise((resolve) => setTimeout(resolve, baseMs + offset));
+}
+
+async function safeEditMessage(api, text, messageID) {
+  if (!api?.editMessage || !messageID) return false;
+  try {
+    await api.editMessage(text, messageID);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function buildSpinFrame(statusText, lockedReels, stepIndex, playerName, bet) {
+  const slots = [0, 1, 2].map((idx) => {
+    if (lockedReels[idx]) return lockedReels[idx];
+    return SPIN_ICONS[(stepIndex * 3 + idx * 2) % SPIN_ICONS.length];
+  });
+
+  return (
+    `🎰 **SLOT MACHINE ROYALE**\n` +
+    `╔════════════════════╗\n` +
+    `   [ ${slots[0]} | ${slots[1]} | ${slots[2]} ]\n` +
+    `╚════════════════════╝\n` +
+    `✨ *${statusText}*\n` +
+    `👤 **Joueur :** ${playerName}  •  💰 **Mise :** ${formatMoney(bet)}`
+  );
+}
+
 module.exports = {
   config: {
     name: "slot",
-    version: "7.0",
+    version: "7.3",
     author: "Aryan Chauhan",
-    countDown: 2,
+    countDown: 3,
     role: 0,
     shortDescription: "🎰 Slot Machine (1$ - 1B)",
     longDescription: "Play an upgraded slot machine with weighted symbols, streak bonuses, and bets from 1$ to 1B",
@@ -108,8 +145,7 @@ module.exports = {
 
   onStart: async function ({ args, event, usersData, api, message }) {
     const { senderID, threadID } = event;
-    const user = (await usersData.get(senderID)) || { money: 0, data: {}, name: "Player" };
-    const currentBalance = user.money || 0;
+    const userKey = `${threadID}:${senderID}`;
 
     const sendAlert = async (text) => {
       if (api?.shareContact) {
@@ -118,11 +154,25 @@ module.exports = {
       return message ? message.reply(text) : api.sendMessage(text, threadID);
     };
 
+    if (activeSpins.has(userKey)) {
+      return sendAlert("⏳ **Un tirage est déjà en cours !** Patiente un instant.");
+    }
+
+    const now = Date.now();
+    const prevSpinAt = lastSpinAtByUser.get(userKey) || 0;
+    if (now - prevSpinAt < MIN_SPIN_GAP_MS) {
+      const waitSec = Math.ceil((MIN_SPIN_GAP_MS - (now - prevSpinAt)) / 1000);
+      return sendAlert(`🛡️ **Pause anti-spam :** réessaie dans **${waitSec}s**.`);
+    }
+
+    const user = (await usersData.get(senderID)) || { money: 0, data: {}, name: "Player" };
+    const currentBalance = user.money || 0;
+
     const bet = parseBetAmount(args[0], currentBalance);
     if (isNaN(bet)) {
       return sendAlert(
-        "❌ Montant invalide !\n" +
-        "📌 Exemples : `slot 100`, `slot 25k`, `slot 5m`, `slot 1b`, `slot half`, `slot all`"
+        "❌ **Montant invalide !**\n" +
+        "▸ Exemples : `slot 100`, `slot 25k`, `slot 5m`, `slot 1b`, `slot half`, `slot all`"
       );
     }
 
@@ -131,22 +181,21 @@ module.exports = {
       .includes(String(senderID));
 
     if (bet < MIN_BET) {
-      return sendAlert(`❌ Mise minimum : **${formatMoney(MIN_BET)}**.`);
+      return sendAlert(`❌ **Mise minimum :** **${formatMoney(MIN_BET)}**.`);
     }
 
     if (!isSlotAdmin && bet > MAX_BET) {
-      return sendAlert(`❌ Mise maximum : **${formatMoney(MAX_BET)}**.`);
+      return sendAlert(`❌ **Mise maximum :** **${formatMoney(MAX_BET)}**.`);
     }
 
     if (!isSlotAdmin && bet > currentBalance) {
       return sendAlert(
-        `💸 Solde insuffisant !\n` +
-        `💰 Votre solde : **${formatMoney(currentBalance)}**\n` +
-        `🎯 Mise : **${formatMoney(bet)}**`
+        `💸 **Solde insuffisant !**\n` +
+        `▸ Solde : **${formatMoney(currentBalance)}**\n` +
+        `▸ Mise : **${formatMoney(bet)}**`
       );
     }
 
-    const now = Date.now();
     const userData = { ...(user.data || {}) };
     const slotData = { ...(userData.slotData || { lastPlay: 0, count: 0, streak: 0, bestStreak: 0 }) };
 
@@ -158,122 +207,152 @@ module.exports = {
     if (!isSlotAdmin && slotData.count >= HOURLY_LIMIT) {
       const remainingMin = Math.max(1, Math.ceil((ONE_HOUR_MS - (now - slotData.lastPlay)) / 60000));
       return sendAlert(
-        `⏳ Limite horaire atteinte (${HOURLY_LIMIT} parties/h) !\n` +
-        `Réessayez dans **${remainingMin} minute(s)**.`
+        `⏳ **Limite horaire atteinte (${HOURLY_LIMIT} parties/h) !**\n` +
+        `▸ Réessayez dans **${remainingMin} minute(s)**.`
       );
     }
 
-    slotData.count = (slotData.count || 0) + 1;
-    if (!slotData.lastPlay) slotData.lastPlay = now;
+    activeSpins.add(userKey);
+    lastSpinAtByUser.set(userKey, now);
 
-    // Débit préalable de la mise pour les joueurs non-admin
-    const balanceAfterBet = isSlotAdmin ? currentBalance : currentBalance - bet;
-    userData.slotData = slotData;
-    await usersData.set(senderID, {
-      money: balanceAfterBet,
-      data: userData
-    });
+    try {
+      slotData.count = (slotData.count || 0) + 1;
+      if (!slotData.lastPlay) slotData.lastPlay = now;
 
-    let animMsg = null;
-    if (message?.reply && api?.editMessage) {
-      animMsg = await message.reply("🎰 *La machine à sous démarre...*\n`[ 🌀 | 🌀 | 🌀 ]`");
-      await new Promise((r) => setTimeout(r, 400));
-      const s1 = pickSymbol();
-      await api.editMessage(`🎰 *Rouleau 1 verrouillé...*\n` + "`[ " + s1.emoji + " | 🌀 | 🌀 ]`", animMsg.messageID);
-      await new Promise((r) => setTimeout(r, 400));
-      const s2 = pickSymbol();
-      await api.editMessage(`🎰 *Rouleau 2 verrouillé...*\n` + "`[ " + s1.emoji + " | " + s2.emoji + " | 🌀 ]`", animMsg.messageID);
-      await new Promise((r) => setTimeout(r, 400));
-    }
+      const isWin = Math.random() < 0.55;
+      let reels = [];
+      let matchedSymbol = null;
+      let matchCount = 0;
 
-    // Tirage : ~55% de chance d'avoir une combinaison gagnante (paire ou triple)
-    const isWin = Math.random() < 0.55;
-    let reels = [];
-    let matchedSymbol = null;
-    let matchCount = 0;
-
-    if (!isWin) {
-      const first = pickSymbol();
-      const second = pickSymbol(first.emoji);
-      const third = pickSymbol(second.emoji);
-      reels = [first, second, third];
-      matchCount = 1;
-    } else {
-      const isTriple = Math.random() < 0.14;
-      matchedSymbol = pickSymbol();
-
-      if (isTriple) {
-        reels = [matchedSymbol, matchedSymbol, matchedSymbol];
-        matchCount = 3;
+      if (!isWin) {
+        const first = pickSymbol();
+        const second = pickSymbol(first.emoji);
+        const third = pickSymbol(second.emoji);
+        reels = [first, second, third];
+        matchCount = 1;
       } else {
-        const kicker = pickSymbol(matchedSymbol.emoji);
-        reels = shuffleArray([matchedSymbol, matchedSymbol, kicker]);
-        matchCount = 2;
+        const isTriple = Math.random() < 0.14;
+        matchedSymbol = pickSymbol();
+
+        if (isTriple) {
+          reels = [matchedSymbol, matchedSymbol, matchedSymbol];
+          matchCount = 3;
+        } else {
+          const kicker = pickSymbol(matchedSymbol.emoji);
+          reels = shuffleArray([matchedSymbol, matchedSymbol, kicker]);
+          matchCount = 2;
+        }
       }
+
+      const balanceAfterBet = isSlotAdmin ? currentBalance : currentBalance - bet;
+      userData.slotData = slotData;
+      await usersData.set(senderID, {
+        money: balanceAfterBet,
+        data: userData
+      });
+
+      const playerName = user.name || "Player";
+      let animMsg = null;
+      let canEdit = Boolean(message?.reply && api?.editMessage);
+
+      if (canEdit) {
+        try {
+          animMsg = await message.reply(
+            buildSpinFrame("Les rouleaux tournent...", [null, null, null], 0, playerName, bet)
+          );
+        } catch (_) {
+          canEdit = false;
+        }
+      }
+
+      if (canEdit && animMsg?.messageID) {
+        await humanDelay(900);
+        canEdit = await safeEditMessage(
+          api,
+          buildSpinFrame("Premier rouleau calé...", [reels[0].emoji, null, null], 1, playerName, bet),
+          animMsg.messageID
+        );
+      }
+
+      if (canEdit && animMsg?.messageID) {
+        await humanDelay(950);
+        canEdit = await safeEditMessage(
+          api,
+          buildSpinFrame("Deuxième rouleau calé...", [reels[0].emoji, reels[1].emoji, null], 2, playerName, bet),
+          animMsg.messageID
+        );
+      }
+
+      if (canEdit && animMsg?.messageID) {
+        await humanDelay(850);
+      }
+
+      const baseMultiplier =
+        matchCount === 3 ? matchedSymbol.tripleMult : matchCount === 2 ? matchedSymbol.pairMult : 0;
+
+      const isWinningSpin = matchCount >= 2;
+      const newStreak = isWinningSpin ? (slotData.streak || 0) + 1 : 0;
+      const bestStreak = Math.max(slotData.bestStreak || 0, newStreak);
+
+      const streakMultBonus =
+        isWinningSpin && newStreak >= 3 ? Math.min((newStreak - 2) * 0.25, 1.0) : 0;
+
+      const finalMultiplier = baseMultiplier + streakMultBonus;
+      const grossPayout = isWinningSpin ? Math.floor(bet * finalMultiplier) : 0;
+      const netDelta = isSlotAdmin ? grossPayout : grossPayout - bet;
+      const newBalance = balanceAfterBet + grossPayout;
+
+      slotData.streak = newStreak;
+      slotData.bestStreak = bestStreak;
+      userData.slotData = slotData;
+
+      await usersData.set(senderID, {
+        money: newBalance,
+        data: userData
+      });
+
+      const reelLine = `[ ${reels[0].emoji} | ${reels[1].emoji} | ${reels[2].emoji} ]`;
+      const isJackpot = matchCount === 3;
+      const netSign = netDelta > 0 ? "+" : "";
+
+      let msg = `🎰 **SLOT MACHINE ROYALE**\n`;
+      msg += `╔════════════════════╗\n`;
+      msg += `   ${reelLine}\n`;
+      msg += `╚════════════════════╝\n`;
+      msg += `👤 **Joueur :** ${playerName}\n`;
+      msg += `💰 **Mise :** ${formatMoney(bet)}\n`;
+
+      if (isJackpot) {
+        msg += `\n🏆 **TRIPLE JACKPOT (${matchedSymbol.name}) !** (${finalMultiplier}x)\n`;
+        msg += `▸ **Gain brut :** +${formatMoney(grossPayout)}\n`;
+        msg += `▸ **Bilan net :** ${netSign}${formatMoney(netDelta)}\n`;
+      } else if (isWinningSpin) {
+        msg += `\n🎊 **PAIRE GAGNANTE (${matchedSymbol.name}) !** (${finalMultiplier}x)\n`;
+        msg += `▸ **Gain brut :** +${formatMoney(grossPayout)}\n`;
+        msg += `▸ **Bilan net :** ${netSign}${formatMoney(netDelta)}\n`;
+      } else {
+        msg += `\n💔 **Aucune combinaison — Retentez votre chance !**\n`;
+        msg += `▸ **Bilan net :** ${netSign}${formatMoney(netDelta)}\n`;
+      }
+
+      if (streakMultBonus > 0) {
+        msg += `🔥 **Bonus série (${newStreak}) :** +${streakMultBonus}x\n`;
+      }
+
+      msg += `────────────────────\n`;
+      msg += `🔥 **Série :** ${newStreak} *(Record : ${bestStreak})*\n`;
+      msg += `🎯 **Parties restantes (1h) :** ${Math.max(0, HOURLY_LIMIT - slotData.count)}/${HOURLY_LIMIT}\n`;
+      msg += `💳 **Solde :** ${formatMoney(newBalance)}`;
+
+      if (canEdit && animMsg?.messageID) {
+        const edited = await safeEditMessage(api, msg, animMsg.messageID);
+        if (edited) return;
+      }
+
+      return sendAlert(msg);
+    } finally {
+      activeSpins.delete(userKey);
     }
-
-    const baseMultiplier =
-      matchCount === 3 ? matchedSymbol.tripleMult : matchCount === 2 ? matchedSymbol.pairMult : 0;
-
-    const isWinningSpin = matchCount >= 2;
-    const newStreak = isWinningSpin ? (slotData.streak || 0) + 1 : 0;
-    const bestStreak = Math.max(slotData.bestStreak || 0, newStreak);
-
-    // Bonus de série à partir de 3 victoires consécutives (+0.25x par niveau, max +1.0x)
-    const streakMultBonus =
-      isWinningSpin && newStreak >= 3 ? Math.min((newStreak - 2) * 0.25, 1.0) : 0;
-
-    const finalMultiplier = baseMultiplier + streakMultBonus;
-    const grossPayout = isWinningSpin ? Math.floor(bet * finalMultiplier) : 0;
-    const netDelta = isSlotAdmin ? grossPayout : grossPayout - bet;
-    const newBalance = balanceAfterBet + grossPayout;
-
-    slotData.streak = newStreak;
-    slotData.bestStreak = bestStreak;
-    userData.slotData = slotData;
-
-    await usersData.set(senderID, {
-      money: newBalance,
-      data: userData
-    });
-
-    const reelLine = `[ ${reels[0].emoji} | ${reels[1].emoji} | ${reels[2].emoji} ]`;
-    const isJackpot = matchCount === 3;
-
-    let msg = `🎰 **SLOT MACHINE ROYALE**\n`;
-    msg += `━━━━━━━━━━━━━━━━━━━━\n`;
-    msg += `${reelLine}\n`;
-    msg += `━━━━━━━━━━━━━━━━━━━━\n`;
-    msg += `👤 **Joueur :** ${user.name || "Player"}\n`;
-    msg += `💰 **Mise :** ${formatMoney(bet)}\n`;
-
-    if (isJackpot) {
-      msg += `\n🏆 **TRIPLE JACKPOT (${matchedSymbol.name}) !** (${finalMultiplier}x)\n`;
-      msg += `💵 **Gain brut :** +${formatMoney(grossPayout)}\n`;
-      msg += `📈 **Bilan net :** +${formatMoney(netDelta)}\n`;
-    } else if (isWinningSpin) {
-      msg += `\n🎊 **PAIRE GAGNANTE (${matchedSymbol.name}) !** (${finalMultiplier}x)\n`;
-      msg += `💵 **Gain brut :** +${formatMoney(grossPayout)}\n`;
-      msg += `📈 **Bilan net :** +${formatMoney(netDelta)}\n`;
-    } else {
-      msg += `\n💔 **Aucune combinaison — Retentez votre chance !**\n`;
-      msg += `📉 **Bilan net :** ${formatMoney(netDelta)}\n`;
-    }
-
-    if (streakMultBonus > 0) {
-      msg += `🔥 **Bonus série (${newStreak}) :** +${streakMultBonus}x\n`;
-    }
-
-    msg += `🔥 **Série :** ${newStreak} (Record : ${bestStreak})\n`;
-    msg += `🎯 **Parties restantes (1h) :** ${Math.max(0, HOURLY_LIMIT - slotData.count)}/${HOURLY_LIMIT}\n`;
-    msg += `💳 **Solde :** ${formatMoney(newBalance)}`;
-
-    if (animMsg && api?.editMessage) {
-      await api.editMessage(msg, animMsg.messageID);
-      return;
-    }
-
-    return sendAlert(msg);
   }
 };
-   
+    
