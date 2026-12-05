@@ -3,201 +3,256 @@ const yts = require("yt-search");
 const fs = require("fs");
 const path = require("path");
 
+function safeStr(val) {
+  if (val === null || val === undefined) return "";
+  return String(val).trim();
+}
+
+function unsendSafe(message, messageID) {
+  if (!messageID || typeof message?.unsend !== "function") return;
+  try {
+    message.unsend(messageID);
+  } catch (_) {}
+}
+
+function removeFileSafe(filePath) {
+  try {
+    if (filePath && fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch (_) {}
+}
+
+function pickAudioFormat(formats = []) {
+  if (!Array.isArray(formats) || formats.length === 0) return null;
+
+  return (
+    formats.find((f) => safeStr(f?.ext).toUpperCase() === "MP3" && f?.url) ||
+    formats.find((f) => safeStr(f?.ext).toUpperCase() === "M4A" && f?.url) ||
+    formats.find(
+      (f) =>
+        (safeStr(f?.type).toLowerCase() === "audio" ||
+          Boolean(f?.hasAudio) ||
+          /audio|mp3|m4a|opus|webm/i.test(safeStr(f?.mimeType || f?.ext))) &&
+        f?.url
+    ) ||
+    null
+  );
+}
+
+async function downloadAudioToCache({ stapi, video }) {
+  if (!stapi || !stapi.baseURL) {
+    throw new Error("STBotApis indisponible ou baseURL manquant");
+  }
+
+  const step1 = await axios.post(
+    `${stapi.baseURL}/st/ytviddl`,
+    { url: video.url },
+    { timeout: 25000, headers: { "Content-Type": "application/json" } }
+  );
+
+  const formats = Array.isArray(step1?.data?.formats) ? step1.data.formats : [];
+  const selected = pickAudioFormat(formats);
+
+  let downloadUrl = safeStr(step1?.data?.downloadUrl || step1?.data?.url);
+
+  if (selected?.url) {
+    const step2 = await axios.post(
+      `${stapi.baseURL}/st/ytviddl`,
+      { url: video.url, formatUrl: selected.url },
+      { timeout: 25000, headers: { "Content-Type": "application/json" } }
+    );
+    downloadUrl = safeStr(step2?.data?.downloadUrl || step2?.data?.url) || downloadUrl;
+  }
+
+  if (!downloadUrl) {
+    throw new Error("Lien de téléchargement audio introuvable");
+  }
+
+  const audioRes = await axios.get(downloadUrl, {
+    responseType: "arraybuffer",
+    timeout: 45000,
+    headers: { "User-Agent": "Mozilla/5.0" }
+  });
+
+  const buffer = Buffer.from(audioRes.data);
+  if (!buffer.length) {
+    throw new Error("Fichier audio vide");
+  }
+
+  const ext = safeStr(selected?.ext).toLowerCase() === "m4a" ? "m4a" : "mp3";
+  const filePath = path.join(
+    __dirname,
+    "cache",
+    `audio_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`
+  );
+
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, buffer);
+  return filePath;
+}
+
+async function executeMusicCommand({ message, args, event, usersData }) {
+  const safeArgs = Array.isArray(args) ? [...args] : [];
+  if (!safeArgs.length) {
+    return message.reply("🎵 Entre le nom d'une chanson !\nExemple : `music Believer` ou `music -s Believer`");
+  }
+
+  let showList = false;
+  if (safeStr(safeArgs[0]).toLowerCase() === "-s") {
+    showList = true;
+    safeArgs.shift();
+  }
+
+  const query = safeStr(safeArgs.join(" "));
+  if (!query) {
+    return message.reply("❌ Entre le nom d'une chanson.");
+  }
+
+  if (!global?.utils?.STBotApis) {
+    return message.reply("❌ Le module `STBotApis` est introuvable dans `global.utils`.");
+  }
+
+  const processing = await message.reply(`🌐Recherche encours (${query})`);
+
+  try {
+    const search = await yts(query);
+    const videos = Array.isArray(search?.videos) ? search.videos : [];
+
+    if (!videos.length) {
+      unsendSafe(message, processing?.messageID);
+      return message.reply("❌ Aucun résultat trouvé.");
+    }
+
+    // Mode téléchargement direct du 1er résultat
+    if (!showList) {
+      const v = videos[0];
+      unsendSafe(message, processing?.messageID);
+      const dlMsg = await message.reply(`⬇️ Téléchargement en cours : ${v.title}`);
+
+      let filePath = "";
+      try {
+        filePath = await downloadAudioToCache({
+          stapi: new global.utils.STBotApis(),
+          video: v
+        });
+
+        unsendSafe(message, dlMsg?.messageID);
+
+        const stream = fs.createReadStream(filePath);
+        try {
+          await message.reply({
+            body:
+              `🎶 **${v.title}**\n` +
+              `👤 ${v.author?.name || "Inconnu"}\n` +
+              `⏱ ${v.timestamp || "N/A"}`,
+            attachment: stream
+          });
+        } finally {
+          if (typeof stream.destroy === "function") {
+            stream.destroy();
+          }
+        }
+      } finally {
+        removeFileSafe(filePath);
+      }
+      return;
+    }
+
+    // Mode liste numérotée (-s)
+    const top = videos.slice(0, 6);
+    let msg = `🔍 Résultats pour « ${query} »\n\n`;
+    top.forEach((v, i) => {
+      msg += `${i + 1}. ${v.title}\n⏱ ${v.timestamp || "N/A"}\n\n`;
+    });
+    msg += "👉 Réponds à ce message avec un numéro (1 à 6).";
+
+    unsendSafe(message, processing?.messageID);
+
+    return message.reply(msg, (err, info) => {
+      if (err || !info?.messageID) return;
+      global.GoatBot?.onReply?.set(info.messageID, {
+        commandName: module.exports.config.name,
+        author: event?.senderID,
+        videos: top
+      });
+    });
+  } catch (e) {
+    console.error("MUSIC ERROR:", e?.response?.data || e?.message || e);
+    unsendSafe(message, processing?.messageID);
+    return message.reply("❌ Erreur : " + (e?.message || "Impossible de traiter la requête"));
+  }
+}
+
 module.exports = {
   config: {
     name: "music",
-    aliases: [],
-    version: "2.4.78",
+    aliases: ["play", "song"],
+    version: "2.5.1",
     author: "ST | Sheikh Tamim",
     role: 0,
     category: "music"
   },
 
-  ST: async function ({ message, args, event, usersData }) {
-    const stapi = new global.utils.STBotApis();
-
-    if (!args[0]) return message.reply("🎵 Enter song name");
-
-    let showList = false;
-
-    if (args[0] === "-s") {
-      showList = true;
-      args.shift();
-    }
-
-    const query = args.join(" ");
-    if (!query) return message.reply("❌ Enter song name");
-
-    const processing = await message.reply(`⏳ Searching "${query}"...`);
-
-    try {
-      const search = await yts(query);
-      if (!search.videos.length) {
-        await message.unsend(processing.messageID);
-        return message.reply("❌ No results found");
-      }
-
-      // ================= SINGLE AUTO DOWNLOAD =================
-      if (!showList) {
-        const v = search.videos[0];
-
-        await message.unsend(processing.messageID);
-        const dlMsg = await message.reply(`⬇️ Processing: ${v.title}`);
-
-        // STEP 1: GET FORMATS
-        const step1 = await axios.post(`${stapi.baseURL}/st/ytviddl`, {
-          url: v.url
-        });
-
-        console.log("STEP 1:", step1.data);
-
-        const formats = step1.data?.formats || [];
-
-        // FIND MP3 OR FALLBACK AUDIO
-        let selected =
-          formats.find(f => f.ext === "MP3") ||
-          formats.find(f => f.type === "Audio");
-
-        if (!selected) {
-          await message.unsend(dlMsg.messageID);
-          return message.reply("❌ No audio format found");
-        }
-
-        // STEP 2: FINAL DOWNLOAD URL
-        const step2 = await axios.post(`${stapi.baseURL}/st/ytviddl`, {
-          url: v.url,
-          formatUrl: selected.url
-        });
-
-        console.log("STEP 2:", step2.data);
-
-        if (!step2.data?.downloadUrl) {
-          await message.unsend(dlMsg.messageID);
-          return message.reply("❌ Download failed");
-        }
-
-        // DOWNLOAD FILE
-        const audio = await axios.get(step2.data.downloadUrl, {
-          responseType: "arraybuffer"
-        });
-
-        const file = path.join(__dirname, "cache", `audio_${Date.now()}.mp3`);
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, Buffer.from(audio.data));
-
-        await message.unsend(dlMsg.messageID);
-
-        await message.reply({
-          body:
-            `🎶 ${v.title}\n` +
-            `👤 ${v.author.name}\n` +
-            `⏱ ${v.timestamp}`,
-          attachment: fs.createReadStream(file)
-        });
-
-        fs.unlinkSync(file);
-        return;
-      }
-
-      // ================= SHOW LIST =================
-      const top = search.videos.slice(0, 6);
-
-      let msg = `🔍 Results for "${query}"\n\n`;
-
-      top.forEach((v, i) => {
-        msg += `${i + 1}. ${v.title}\n⏱ ${v.timestamp}\n\n`;
-      });
-
-      msg += "👉 Reply with number";
-
-      await message.unsend(processing.messageID);
-
-      return message.reply(msg, (err, info) => {
-        global.GoatBot.onReply.set(info.messageID, {
-          commandName: module.exports.config.name,
-          author: event.senderID,
-          videos: top
-        });
-      });
-
-    } catch (e) {
-      console.error(e);
-      await message.unsend(processing.messageID);
-      return message.reply("❌ Error: " + e.message);
-    }
+  onStart: async function ({ message, args, event, usersData }) {
+    return executeMusicCommand({ message, args, event, usersData });
   },
 
-  // ================= REPLY HANDLER =================
+  ST: async function ({ message, args, event, usersData }) {
+    return executeMusicCommand({ message, args, event, usersData });
+  },
+
   onReply: async function ({ message, event, Reply, usersData }) {
-    if (event.senderID !== Reply.author)
-      return message.reply("⚠️ Not your request");
+    if (!Reply || String(event?.senderID) !== String(Reply.author)) {
+      return message.reply("⚠️ Ce n'est pas ta demande.");
+    }
 
-    const choice = parseInt(event.body);
-    if (isNaN(choice) || choice < 1 || choice > Reply.videos.length)
-      return message.reply("❌ Invalid choice");
+    const choice = parseInt(safeStr(event?.body), 10);
+    if (!Number.isInteger(choice) || choice < 1 || choice > Reply.videos.length) {
+      return message.reply(`❌ Choisis un numéro entre 1 et ${Reply.videos.length}.`);
+    }
 
-    const stapi = new global.utils.STBotApis();
+    if (!global?.utils?.STBotApis) {
+      return message.reply("❌ Le module `STBotApis` est introuvable dans `global.utils`.");
+    }
+
     const video = Reply.videos[choice - 1];
+    const userName =
+      usersData && typeof usersData.getName === "function"
+        ? await usersData.getName(event.senderID)
+        : "Utilisateur";
 
-    const userName = await usersData.getName(event.senderID);
-    const dlMsg = await message.reply(`⬇️ Processing: ${video.title}`);
+    const dlMsg = await message.reply(`⬇️ Téléchargement en cours : ${video.title}`);
+    let filePath = "";
 
     try {
-      // STEP 1
-      const step1 = await axios.post(`${stapi.baseURL}/st/ytviddl`, {
-        url: video.url
+      filePath = await downloadAudioToCache({
+        stapi: new global.utils.STBotApis(),
+        video
       });
 
-      console.log("STEP 1:", step1.data);
+      unsendSafe(message, dlMsg?.messageID);
 
-      const formats = step1.data?.formats || [];
-
-      let selected =
-        formats.find(f => f.ext === "MP3") ||
-        formats.find(f => f.type === "Audio");
-
-      if (!selected) {
-        await message.unsend(dlMsg.messageID);
-        return message.reply("❌ No audio format found");
+      const stream = fs.createReadStream(filePath);
+      try {
+        await message.reply({
+          body:
+            `🎶 **${video.title}**\n` +
+            `👤 Demandé par : ${userName}`,
+          attachment: stream
+        });
+      } finally {
+        if (typeof stream.destroy === "function") {
+          stream.destroy();
+        }
       }
-
-      // STEP 2
-      const step2 = await axios.post(`${stapi.baseURL}/st/ytviddl`, {
-        url: video.url,
-        formatUrl: selected.url
-      });
-
-      console.log("STEP 2:", step2.data);
-
-      if (!step2.data?.downloadUrl) {
-        await message.unsend(dlMsg.messageID);
-        return message.reply("❌ Download failed");
-      }
-
-      // DOWNLOAD
-      const audio = await axios.get(step2.data.downloadUrl, {
-        responseType: "arraybuffer"
-      });
-
-      const file = path.join(__dirname, "cache", `audio_${Date.now()}.mp3`);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, Buffer.from(audio.data));
-
-      await message.unsend(dlMsg.messageID);
-
-      await message.reply({
-        body:
-          `🎶 ${video.title}\n` +
-          `👤 Requested by: ${userName}`,
-        attachment: fs.createReadStream(file)
-      });
-
-      fs.unlinkSync(file);
-
     } catch (err) {
-      console.error(err);
-      await message.unsend(dlMsg.messageID);
-      return message.reply("❌ Download error");
+      console.error("MUSIC ONREPLY ERROR:", err?.response?.data || err?.message || err);
+      unsendSafe(message, dlMsg?.messageID);
+      return message.reply("❌ Erreur lors du téléchargement audio.");
+    } finally {
+      removeFileSafe(filePath);
     }
   }
 };
+    
