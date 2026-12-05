@@ -86,35 +86,47 @@ module.exports = {
   config: {
     name: "user",
     aliases: ["users"],
-    version: "2.0",
+    version: "2.2",
     author: "NTKhang",
     countDown: 5,
     role: 2,
     description: {
-      fr: "Gérer les utilisateurs dans le système du bot (recherche, ban, unban, statut)",
+      fr: "Gérer les utilisateurs dans le système du bot (liste, recherche, ban, unban, banlist, statut)",
       vi: "Quản lý người dùng trong hệ thống bot",
       en: "Manage users in bot system"
     },
     category: "owner",
     guide: {
       fr:
-        "   {pn} [find | -f | search | -s] <nom> : rechercher un utilisateur par nom" +
+        "   {pn} [list | all | -l] [page] : afficher la liste de tous les utilisateurs du bot" +
+        "\n   {pn} [find | -f | search | -s] <nom> : rechercher un utilisateur par nom" +
         "\n   {pn} [ban | -b] [<uid> | @tag | reply] <raison> : bannir un utilisateur du bot" +
         "\n   {pn} [unban | -u] [<uid> | @tag | reply] : débannir un utilisateur" +
+        "\n   {pn} [banlist | banned | -bl] : afficher la liste des utilisateurs bannis" +
         "\n   {pn} [info | check | -i] [<uid> | @tag | reply] : voir le statut d'un utilisateur",
       vi:
-        "   {pn} [find | -f | search | -s] <tên cần tìm>: tìm kiếm người dùng trong dữ liệu bot bằng tên" +
+        "   {pn} [list | all | -l] [trang]: xem danh sách toàn bộ người dùng bot" +
+        "\n   {pn} [find | -f | search | -s] <tên cần tìm>: tìm kiếm người dùng trong dữ liệu bot bằng tên" +
         "\n   {pn} [ban | -b] [<uid> | @tag | reply tin nhắn] <reason>: cấm người dùng sử dụng bot" +
-        "\n   {pn} [unban | -u] [<uid> | @tag | reply tin nhắn]: bỏ cấm người dùng sử dụng bot",
+        "\n   {pn} [unban | -u] [<uid> | @tag | reply tin nhắn]: bỏ cấm người dùng sử dụng bot" +
+        "\n   {pn} [banlist | banned | -bl]: xem danh sách người dùng bị cấm",
       en:
-        "   {pn} [find | -f | search | -s] <name to find>: search for users in bot data by name" +
+        "   {pn} [list | all | -l] [page]: show list of all bot users" +
+        "\n   {pn} [find | -f | search | -s] <name to find>: search for users in bot data by name" +
         "\n   {pn} [ban | -b] [<uid> | @tag | reply message] <reason>: ban user from using bot" +
-        "\n   {pn} [unban | -u] [<uid> | @tag | reply message]: unban user"
+        "\n   {pn} [unban | -u] [<uid> | @tag | reply message]: unban user" +
+        "\n   {pn} [banlist | banned | -bl]: show list of banned users"
     }
   },
 
   langs: {
     fr: {
+      noUsersInDb:
+        "ℹ️ Aucun utilisateur n'est enregistré dans la base de données du bot.",
+      allUsersList:
+        "👥 Liste des utilisateurs du bot (%1 au total — Page %2/%3) :\n%4",
+      pageFooter:
+        "\n\n📄 Tape `user list %1` pour voir la page suivante.",
       keywordRequired:
         "⚠️ Indique un nom ou un mot-clé à rechercher. Exemple : `user find Alex`",
       noUserFound:
@@ -122,7 +134,7 @@ module.exports = {
       userFound:
         "🔎 %1 utilisateur(s) trouvé(s) pour « %2 » :\n%3",
       moreResults:
-        "\n\n… et %1 autre(s) résultat(s). Affine ta recherche.",
+        "\n\n… et %1 autre(s) résultat(s).",
       uidRequired:
         "⚠️ Précise l'UID, mentionne (@tag) ou réponds au message de l'utilisateur ciblé.",
       reasonRequired:
@@ -143,6 +155,10 @@ module.exports = {
         "ℹ️ L'utilisateur [%1 | %2] n'est pas banni.",
       userUnbanned:
         "✅ L'utilisateur [%1 | %2] a été débanni et peut de nouveau utiliser le bot.",
+      noBannedUsers:
+        "✅ Aucun utilisateur n'est actuellement banni du bot.",
+      bannedUsersList:
+        "🚫 Liste des utilisateurs bannis (%1) :\n%2",
       userInfoBanned:
         "👤 Utilisateur : %1\n🆔 UID : %2\n🚫 Statut : Banni\n» Raison : %3\n» Date : %4",
       userInfoActive:
@@ -151,6 +167,12 @@ module.exports = {
         "❌ Une erreur est survenue lors du traitement de la demande."
     },
     vi: {
+      noUsersInDb:
+        "ℹ️ Chưa có người dùng nào trong dữ liệu của bot.",
+      allUsersList:
+        "👥 Danh sách người dùng bot (Tổng: %1 — Trang %2/%3):\n%4",
+      pageFooter:
+        "\n\n📄 Nhập `user list %1` để xem trang tiếp theo.",
       keywordRequired:
         "⚠️ Vui lòng nhập từ khóa tên người dùng cần tìm.",
       noUserFound:
@@ -179,6 +201,10 @@ module.exports = {
         "Hiện tại người dùng mang id [%1 | %2] không bị cấm sử dụng bot",
       userUnbanned:
         "Đã bỏ cấm người dùng mang id [%1 | %2], hiện tại người này có thể sử dụng bot",
+      noBannedUsers:
+        "✅ Hiện tại không có người dùng nào bị cấm sử dụng bot.",
+      bannedUsersList:
+        "🚫 Danh sách người dùng bị cấm (%1):\n%2",
       userInfoBanned:
         "👤 Tên: %1\n🆔 UID: %2\n🚫 Trạng thái: Đã bị cấm\n» Lý do: %3\n» Thời gian: %4",
       userInfoActive:
@@ -187,6 +213,12 @@ module.exports = {
         "❌ Đã xảy ra lỗi khi xử lý yêu cầu."
     },
     en: {
+      noUsersInDb:
+        "ℹ️ There are no users registered in bot data.",
+      allUsersList:
+        "👥 Bot users list (%1 total — Page %2/%3):\n%4",
+      pageFooter:
+        "\n\n📄 Type `user list %1` to view the next page.",
       keywordRequired:
         "⚠️ Please provide a name keyword to search.",
       noUserFound:
@@ -215,6 +247,10 @@ module.exports = {
         "User with id [%1 | %2] is not banned",
       userUnbanned:
         "User with id [%1 | %2] has been unbanned",
+      noBannedUsers:
+        "✅ There are currently no banned users.",
+      bannedUsersList:
+        "🚫 Banned users list (%1):\n%2",
       userInfoBanned:
         "👤 Name: %1\n🆔 UID: %2\n🚫 Status: Banned\n» Reason: %3\n» Date: %4",
       userInfoActive:
@@ -231,7 +267,44 @@ module.exports = {
 
     try {
       switch (type) {
-        // 1. RECHERCHER UN UTILISATEUR
+        // 1. LISTE DE TOUS LES UTILISATEURS DU BOT (AVEC PAGINATION)
+        case "list":
+        case "all":
+        case "-l": {
+          const allUser = (await usersData?.getAll?.()) || [];
+          if (allUser.length === 0) {
+            return message.reply(getLang("noUsersInDb"));
+          }
+
+          const PAGE_SIZE = 30;
+          const totalPages = Math.max(1, Math.ceil(allUser.length / PAGE_SIZE));
+          const requestedPage = parseInt(safeArgs[1], 10);
+          const page =
+            Number.isFinite(requestedPage) && requestedPage >= 1
+              ? Math.min(requestedPage, totalPages)
+              : 1;
+
+          const startIdx = (page - 1) * PAGE_SIZE;
+          const visible = allUser.slice(startIdx, startIdx + PAGE_SIZE);
+
+          let listStr = visible.reduce((acc, user, idx) => {
+            const num = startIdx + idx + 1;
+            const name = safeStr(user?.name) || "Inconnu";
+            const uid = safeStr(user?.userID);
+            const badge = user?.banned?.status ? " 🚫" : "";
+            return acc + `\n${num}. ${name}${badge}\n   ╰ ID : ${uid}`;
+          }, "");
+
+          if (page < totalPages) {
+            listStr += getLang("pageFooter", page + 1);
+          }
+
+          return message.reply(
+            getLang("allUsersList", allUser.length, page, totalPages, listStr)
+          );
+        }
+
+        // 2. RECHERCHER UN UTILISATEUR
         case "find":
         case "-f":
         case "search":
@@ -270,7 +343,7 @@ module.exports = {
           );
         }
 
-        // 2. BANNIR UN UTILISATEUR
+        // 3. BANNIR UN UTILISATEUR
         case "ban":
         case "-b": {
           const { uid, reason: rawReason } = extractTargetUidAndReason(
@@ -332,7 +405,7 @@ module.exports = {
           return message.reply(getLang("userBanned", uid, name, reason, time));
         }
 
-        // 3. DÉBANNIR UN UTILISATEUR
+        // 4. DÉBANNIR UN UTILISATEUR
         case "unban":
         case "-u": {
           const { uid } = extractTargetUidAndReason(safeEvent, safeArgs, false);
@@ -360,7 +433,42 @@ module.exports = {
           return message.reply(getLang("userUnbanned", uid, name));
         }
 
-        // 4. VÉRIFIER LE STATUT D'UN UTILISATEUR
+        // 5. LISTE DES UTILISATEURS BANNIS
+        case "banlist":
+        case "banned":
+        case "-bl": {
+          const allUser = (await usersData?.getAll?.()) || [];
+          const bannedUsers = allUser.filter(
+            (user) => Boolean(user?.banned?.status)
+          );
+
+          if (bannedUsers.length === 0) {
+            return message.reply(getLang("noBannedUsers"));
+          }
+
+          const MAX_ITEMS = 30;
+          const visible = bannedUsers.slice(0, MAX_ITEMS);
+          let listStr = visible.reduce((acc, user, idx) => {
+            const name = safeStr(user?.name) || "Inconnu";
+            const uid = safeStr(user?.userID);
+            const reason = safeStr(user?.banned?.reason) || "-";
+            const date = safeStr(user?.banned?.date) || "-";
+            return (
+              acc +
+              `\n${idx + 1}. ${name} (${uid})\n   » Raison : ${reason}\n   » Date : ${date}`
+            );
+          }, "");
+
+          if (bannedUsers.length > MAX_ITEMS) {
+            listStr += getLang("moreResults", bannedUsers.length - MAX_ITEMS);
+          }
+
+          return message.reply(
+            getLang("bannedUsersList", bannedUsers.length, listStr)
+          );
+        }
+
+        // 6. VÉRIFIER LE STATUT D'UN UTILISATEUR
         case "info":
         case "check":
         case "-i": {
@@ -405,4 +513,4 @@ module.exports = {
     }
   }
 };
-										 
+	  
