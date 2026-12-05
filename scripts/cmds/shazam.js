@@ -1,259 +1,293 @@
-
-const { recognizeSong } = require('st-shazam');
+const { recognizeSong } = require("st-shazam");
 const axios = require("axios");
 const fs = require("fs");
 const path = require("path");
-const ffmpeg = require('fluent-ffmpeg');
+const ffmpeg = require("fluent-ffmpeg");
+
+function safeStr(val) {
+  if (val === null || val === undefined) return "";
+  return String(val).trim();
+}
+
+function unsendSafe(message, messageID) {
+  if (!messageID || typeof message?.unsend !== "function") return;
+  try {
+    message.unsend(messageID);
+  } catch (_) {}
+}
+
+function removeFileSafe(filePath) {
+  try {
+    if (filePath && fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch (_) {}
+}
+
+function closeStreamSafe(stream) {
+  if (!stream) return;
+  try {
+    if (typeof stream.destroy === "function") {
+      stream.destroy();
+    }
+  } catch (_) {}
+}
+
+function extractAudioFromVideo(videoPath, audioPath) {
+  return new Promise((resolve, reject) => {
+    ffmpeg(videoPath)
+      .noVideo()
+      .audioCodec("libmp3lame")
+      .audioFrequency(44100)
+      .audioChannels(2)
+      .audioBitrate("192k")
+      .format("mp3")
+      .save(audioPath)
+      .on("end", () => {
+        if (!fs.existsSync(audioPath)) {
+          reject(new Error("Audio file was not created after conversion"));
+        } else {
+          resolve();
+        }
+      })
+      .on("error", (err) => {
+        reject(new Error("Failed to extract audio from video: " + err.message));
+      });
+  });
+}
+
+async function downloadBuffer(url, timeout = 30000) {
+  const response = await axios.get(url, {
+    responseType: "arraybuffer",
+    timeout,
+    maxContentLength: Infinity,
+    maxBodyLength: Infinity,
+    headers: { "User-Agent": "Mozilla/5.0" }
+  });
+  return Buffer.from(response.data);
+}
 
 module.exports = {
   config: {
     name: "shazam",
     aliases: [],
-    version: "2.4.77",
+    version: "2.4.78",
     author: "ST | Sheikh Tamim",
     countDown: 5,
     role: 0,
     shortDescription: { en: "Identify songs from audio/video" },
-    longDescription: { en: "Reply to an audio or video message with !shazam to identify the song" },
+    longDescription: {
+      en: "Reply to an audio or video message with shazam to identify the song"
+    },
     category: "music",
-    guide: { en: "Reply to an audio/video with: !shazam or !shazam info for detailed information" }
+    guide: {
+      en: "Reply to an audio/video with: shazam or shazam info for detailed information"
+    }
   },
 
   onStart: async function ({ message, args, event, usersData }) {
-    const userName = await usersData.getName(event.senderID);
+    const userName =
+      usersData && typeof usersData.getName === "function"
+        ? await usersData.getName(event.senderID)
+        : "Utilisateur";
 
-    if (!event.messageReply) {
-      return message.reply("⚠️ Please reply to an audio or video message with !shazam");
+    if (!event?.messageReply) {
+      return message.reply(
+        "⚠️ Please reply to an audio or video message with `shazam`."
+      );
     }
 
-    const attachments = event.messageReply.attachments;
-    if (!attachments || attachments.length === 0) {
-      return message.reply("⚠️ The message you replied to doesn't contain any audio or video.");
+    const attachments = Array.isArray(event.messageReply.attachments)
+      ? event.messageReply.attachments
+      : [];
+
+    if (attachments.length === 0) {
+      return message.reply(
+        "⚠️ The message you replied to doesn't contain any audio or video."
+      );
     }
 
-    const mediaAttachment = attachments.find(att => 
-      att.type === 'audio' || att.type === 'video'
+    const mediaAttachment = attachments.find(
+      (att) =>
+        att &&
+        (att.type === "audio" || att.type === "video") &&
+        safeStr(att.url)
     );
 
     if (!mediaAttachment) {
-      return message.reply("⚠️ Please reply to a message containing audio or video.");
+      return message.reply(
+        "⚠️ Please reply to a message containing a valid audio or video."
+      );
     }
 
-    const showDetailedInfo = args[0] && args[0].toLowerCase() === 'info';
-    const processingMsg = await message.reply(`🎵 ${userName}, identifying song... Please wait.`);
+    const showDetailedInfo =
+      Array.isArray(args) &&
+      args[0] &&
+      safeStr(args[0]).toLowerCase() === "info";
+
+    const processingMsg = await message.reply(
+      `🎵 ${userName}, identifying song... Please wait.`
+    );
+
+    const cacheDir = path.join(__dirname, "cache");
+    fs.mkdirSync(cacheDir, { recursive: true });
+
+    const timestamp = Date.now();
+    const videoPath = path.join(cacheDir, `video_${timestamp}.mp4`);
+    const audioPath = path.join(cacheDir, `audio_${timestamp}.mp3`);
+    const createdFiles = [videoPath, audioPath];
+    const openStreams = [];
 
     try {
-      const cacheDir = path.join(__dirname, "cache");
-      if (!fs.existsSync(cacheDir)) {
-        fs.mkdirSync(cacheDir, { recursive: true });
-      }
+      const mediaBuffer = await downloadBuffer(mediaAttachment.url, 45000);
 
-      const timestamp = Date.now();
-      let audioPath;
-      
-    
-      const response = await axios.get(mediaAttachment.url, {
-        responseType: "arraybuffer"
-      });
-
-      if (mediaAttachment.type === 'video') {
-  
-        const videoPath = path.join(cacheDir, `video_${timestamp}.mp4`);
-        fs.writeFileSync(videoPath, Buffer.from(response.data));
-        
-        
-        audioPath = path.join(cacheDir, `audio_${timestamp}.mp3`);
-        
-        try {
-          await new Promise((resolve, reject) => {
-            ffmpeg(videoPath)
-              .noVideo()
-              .audioCodec('libmp3lame')
-              .audioFrequency(44100)
-              .audioChannels(2)
-              .audioBitrate('192k')
-              .format('mp3')
-              .save(audioPath)
-              .on('end', () => {
-   
-                if (!fs.existsSync(audioPath)) {
-                  reject(new Error("Audio file was not created after conversion"));
-                } else {
-                  resolve();
-                }
-              })
-              .on('error', (err) => {
-                reject(new Error("Failed to extract audio from video: " + err.message));
-              });
-          });
-        } catch (err) {
-         
-          if (fs.existsSync(videoPath)) {
-            try { fs.unlinkSync(videoPath); } catch(e) {}
-          }
-          if (fs.existsSync(audioPath)) {
-            try { fs.unlinkSync(audioPath); } catch(e) {}
-          }
-          throw err;
-        }
-        
-        
-        try {
-          if (fs.existsSync(videoPath)) {
-            fs.unlinkSync(videoPath);
-          }
-        } catch(e) {
-          console.error("Error deleting video file:", e.message);
-        }
-        
+      if (mediaAttachment.type === "video") {
+        fs.writeFileSync(videoPath, mediaBuffer);
+        await extractAudioFromVideo(videoPath, audioPath);
+        removeFileSafe(videoPath);
       } else {
-
-        audioPath = path.join(cacheDir, `audio_${timestamp}.mp3`);
-        fs.writeFileSync(audioPath, Buffer.from(response.data));
+        fs.writeFileSync(audioPath, mediaBuffer);
       }
-
 
       const result = await recognizeSong(audioPath);
+      removeFileSafe(audioPath);
+      unsendSafe(message, processingMsg?.messageID);
 
+      const matches = result?.results?.matches;
+      const songsMap = result?.resources?.["shazam-songs"];
 
-      if (fs.existsSync(audioPath)) fs.unlinkSync(audioPath);
+      if (!Array.isArray(matches) || matches.length === 0 || !songsMap) {
+        return message.reply(
+          "❌ No matches found. The song might not be in Shazam's database."
+        );
+      }
 
-      await message.unsend(processingMsg.messageID);
+      const matchId = matches[0].id;
+      const songData = songsMap[matchId];
+      const attributes = songData?.attributes;
 
-      if (result.results && result.results.matches && result.results.matches.length > 0) {
-        const matchId = result.results.matches[0].id;
-        const songData = result.resources['shazam-songs'][matchId];
-        const attributes = songData.attributes;
-    
-        const previewUrl = result.resources?.["shazam-songs"]?.[matchId]?.attributes?.streaming?.preview;
+      if (!attributes) {
+        return message.reply("❌ Song details could not be read.");
+      }
 
-        if (showDetailedInfo) {
-          const albumData = result.resources.albums ? Object.values(result.resources.albums)[0] : null;
-          const genreData = result.resources.genres ? Object.values(result.resources.genres)[0] : null;
+      const previewUrl = safeStr(attributes?.streaming?.preview);
 
-          const duration = songData.meta?.duration || 0;
-          const minutes = Math.floor(duration / 60);
-          const seconds = Math.floor(duration % 60);
+      if (showDetailedInfo) {
+        const albums = result?.resources?.albums
+          ? Object.values(result.resources.albums)
+          : [];
+        const genres = result?.resources?.genres
+          ? Object.values(result.resources.genres)
+          : [];
 
-          let infoMessage = `✅ Song Information\n\n`;
-          infoMessage += `🎵 ${attributes.title}\n`;
-          infoMessage += `👤 ${attributes.artist}\n`;
+        const albumData = albums[0] || null;
+        const genreData = genres[0] || null;
 
-          if (albumData) {
-            infoMessage += `💿 ${albumData.attributes.name}\n`;
-            infoMessage += `📅 ${albumData.attributes.releaseDate}\n`;
-          }
+        const durationSec = Number(songData?.meta?.duration) || 0;
+        const minutes = Math.floor(durationSec / 60);
+        const seconds = Math.floor(durationSec % 60);
 
+        let infoMessage = "✅ Song Information\n\n";
+        infoMessage += `🎵 ${attributes.title || "Unknown Title"}\n`;
+        infoMessage += `👤 ${attributes.artist || "Unknown Artist"}\n`;
+
+        if (albumData?.attributes?.name) {
+          infoMessage += `💿 ${albumData.attributes.name}\n`;
+        }
+        if (albumData?.attributes?.releaseDate) {
+          infoMessage += `📅 ${albumData.attributes.releaseDate}\n`;
+        }
+        if (attributes.label) {
           infoMessage += `🏷️ ${attributes.label}\n`;
+        }
+        if (genreData?.attributes?.name) {
+          infoMessage += `🎸 ${genreData.attributes.name}\n`;
+        }
 
-          if (genreData) {
-            infoMessage += `🎸 ${genreData.attributes.name}\n`;
-          }
+        infoMessage += `⏱️ ${minutes}:${seconds.toString().padStart(2, "0")}`;
 
-          infoMessage += `⏱️ ${minutes}:${seconds.toString().padStart(2, '0')}`;
+        const replyAttachments = [];
 
-          const attachments = [];
+        if (safeStr(attributes?.images?.coverArtHq)) {
+          try {
+            const artBuf = await downloadBuffer(attributes.images.coverArtHq);
+            const artPath = path.join(cacheDir, `cover_${timestamp}.jpg`);
+            fs.writeFileSync(artPath, artBuf);
+            createdFiles.push(artPath);
 
-          if (attributes.images?.coverArtHq) {
-            try {
-              const artResponse = await axios.get(attributes.images.coverArtHq, { 
-                responseType: "arraybuffer"
-              });
-              const artPath = path.join(cacheDir, `cover_${Date.now()}.jpg`);
-              fs.writeFileSync(artPath, Buffer.from(artResponse.data));
-              attachments.push(fs.createReadStream(artPath));
-            } catch (err) {
-              console.error("Cover art error:", err.message);
-            }
-          }
-
-          if (previewUrl) {
-            try {
-              const audioResponse = await axios.get(previewUrl, { 
-                responseType: "arraybuffer",
-                maxContentLength: Infinity,
-                maxBodyLength: Infinity
-              });
-              const audioPath = path.join(cacheDir, `preview_${Date.now()}.m4a`);
-              fs.writeFileSync(audioPath, Buffer.from(audioResponse.data));
-              attachments.push(fs.createReadStream(audioPath));
-              console.log("Audio preview downloaded successfully");
-            } catch (err) {
-              console.error("Audio preview error:", err.message);
-              infoMessage += `\n\n⚠️ Audio preview unavailable`;
-            }
-          }
-
-          if (attachments.length > 0) {
-            await message.reply({
-              body: infoMessage,
-              attachment: attachments
-            });
-          } else {
-            await message.reply(infoMessage);
-          }
-
-          setTimeout(() => {
-            try {
-              const cacheFiles = fs.readdirSync(cacheDir).filter(f => f.startsWith('cover_') || f.startsWith('preview_'));
-              cacheFiles.forEach(f => {
-                try {
-                  fs.unlinkSync(path.join(cacheDir, f));
-                } catch (err) {}
-              });
-            } catch (err) {}
-          }, 5000);
-
-        } else {
-          let basicMessage = `✅ Song Found!\n\n`;
-          basicMessage += `🎵 ${attributes.title}\n`;
-          basicMessage += `👤 ${attributes.artist}`;
-
-          if (previewUrl) {
-            try {
-              const audioResponse = await axios.get(previewUrl, { 
-                responseType: "arraybuffer",
-                maxContentLength: Infinity,
-                maxBodyLength: Infinity
-              });
-
-              const audioPath = path.join(cacheDir, `preview_${Date.now()}.mp3`);
-              fs.writeFileSync(audioPath, Buffer.from(audioResponse.data));
-
-              await message.reply({
-                body: basicMessage,
-                attachment: fs.createReadStream(audioPath)
-              });
-
-              setTimeout(() => {
-                try {
-                  if (fs.existsSync(audioPath)) {
-                    fs.unlinkSync(audioPath);
-                  }
-                } catch (err) {
-                  console.error("Cleanup error:", err.message);
-                }
-              }, 5000);
-
-            } catch (err) {
-              console.error("Audio preview error:", err.message);
-              basicMessage += `\n\n⚠️ Audio preview unavailable`;
-              await message.reply(basicMessage);
-            }
-          } else {
-            basicMessage += `\n\n⚠️ No audio preview available`;
-            await message.reply(basicMessage);
+            const artStream = fs.createReadStream(artPath);
+            openStreams.push(artStream);
+            replyAttachments.push(artStream);
+          } catch (err) {
+            console.error("Cover art error:", err?.message || err);
           }
         }
 
-      } else {
-        return message.reply("❌ No matches found. The song might not be in Shazam's database.");
-      }
+        if (previewUrl) {
+          try {
+            const previewBuf = await downloadBuffer(previewUrl);
+            const previewPath = path.join(cacheDir, `preview_${timestamp}.m4a`);
+            fs.writeFileSync(previewPath, previewBuf);
+            createdFiles.push(previewPath);
 
+            const previewStream = fs.createReadStream(previewPath);
+            openStreams.push(previewStream);
+            replyAttachments.push(previewStream);
+          } catch (err) {
+            console.error("Audio preview error:", err?.message || err);
+            infoMessage += "\n\n⚠️ Audio preview unavailable";
+          }
+        }
+
+        if (replyAttachments.length > 0) {
+          await message.reply({
+            body: infoMessage,
+            attachment: replyAttachments
+          });
+        } else {
+          await message.reply(infoMessage);
+        }
+      } else {
+        let basicMessage = "✅ Song Found!\n\n";
+        basicMessage += `🎵 ${attributes.title || "Unknown Title"}\n`;
+        basicMessage += `👤 ${attributes.artist || "Unknown Artist"}`;
+
+        if (previewUrl) {
+          try {
+            const previewBuf = await downloadBuffer(previewUrl);
+            const previewPath = path.join(cacheDir, `preview_${timestamp}.mp3`);
+            fs.writeFileSync(previewPath, previewBuf);
+            createdFiles.push(previewPath);
+
+            const previewStream = fs.createReadStream(previewPath);
+            openStreams.push(previewStream);
+
+            await message.reply({
+              body: basicMessage,
+              attachment: previewStream
+            });
+          } catch (err) {
+            console.error("Audio preview error:", err?.message || err);
+            basicMessage += "\n\n⚠️ Audio preview unavailable";
+            await message.reply(basicMessage);
+          }
+        } else {
+          basicMessage += "\n\n⚠️ No audio preview available";
+          await message.reply(basicMessage);
+        }
+      }
     } catch (err) {
-      console.error(err);
-      await message.unsend(processingMsg.messageID);
-      return message.reply("⚠️ Error during recognition: " + err.message);
+      console.error("SHAZAM ERROR:", err?.response?.data || err?.message || err);
+      unsendSafe(message, processingMsg?.messageID);
+      return message.reply(
+        "⚠️ Error during recognition: " + (err?.message || "Unknown error")
+      );
+    } finally {
+      openStreams.forEach(closeStreamSafe);
+      setTimeout(() => {
+        createdFiles.forEach(removeFileSafe);
+      }, 3000);
     }
   }
 };
+  
