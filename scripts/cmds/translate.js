@@ -10,8 +10,19 @@ function safeStr(val) {
 function normalizeLangCode(code) {
 	const clean = safeStr(code).toLowerCase();
 	if (!clean) return "fr";
-	const short = clean.split("-")[0];
+	const short = clean.split(/[-_]/)[0];
 	return /^[a-z]{2,3}$/.test(short) ? short : "fr";
+}
+
+function isInvalidTranslationText(text) {
+	const t = safeStr(text);
+	if (!t) return true;
+	return (
+		/^MYMEMORY WARNING/i.test(t) ||
+		/^INVALID LANGUAGE PAIR/i.test(t) ||
+		/^NO QUERY SPECIFIED/i.test(t) ||
+		/^PLEASE SELECT TWO DISTINCT LANGUAGES/i.test(t)
+	);
 }
 
 const HELP_TEXT = {
@@ -53,7 +64,7 @@ module.exports = {
 	config: {
 		name: "translate",
 		aliases: ["trans"],
-		version: "1.8",
+		version: "1.9",
 		author: "Aminul Sardar",
 		countDown: 5,
 		role: 0,
@@ -106,7 +117,6 @@ module.exports = {
 		const cmdPrefix = safeStr(prefix) || "";
 		const cmdLabel = `${cmdPrefix}${commandName || "translate"}`;
 
-		// Affichage du menu d'aide si demandé ou si aucun texte/réponse n'est fourni
 		const firstArg = safeStr(safeArgs[0]).toLowerCase();
 		if (
 			["help", "aide", "menu", "?"].includes(firstArg) ||
@@ -144,8 +154,7 @@ module.exports = {
 			);
 		}
 
-		const fallbackLang =
-			normalizeLangCode(global?.GoatBot?.config?.language || "fr");
+		const fallbackLang = normalizeLangCode(global?.GoatBot?.config?.language || "fr");
 		const threadLang =
 			threadsData && threadId
 				? safeStr(await threadsData.get(threadId, "data.lang"))
@@ -167,9 +176,10 @@ module.exports = {
 			}
 		} else {
 			const rawInput = safeStr(safeArgs.join(" "));
-			const sepIndex = rawInput.lastIndexOf("->") !== -1
-				? rawInput.lastIndexOf("->")
-				: rawInput.lastIndexOf("=>");
+			const sepIndex =
+				rawInput.lastIndexOf("->") !== -1
+					? rawInput.lastIndexOf("->")
+					: rawInput.lastIndexOf("=>");
 
 			if (sepIndex !== -1) {
 				const possibleLang = safeStr(rawInput.slice(sepIndex + 2));
@@ -261,14 +271,19 @@ module.exports = {
 	}
 };
 
-async function translateViaGoogle(text, targetLang) {
-	const url =
-		"https://translate.googleapis.com/translate_a/single" +
-		`?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(text)}`;
-
-	const res = await axios.get(url, {
+async function translateViaGoogleGtx(text, targetLang) {
+	const res = await axios.get("https://translate.googleapis.com/translate_a/single", {
+		params: {
+			client: "gtx",
+			sl: "auto",
+			tl: targetLang,
+			dt: "t",
+			q: text
+		},
 		timeout: 12000,
-		headers: { "User-Agent": "Mozilla/5.0" }
+		headers: {
+			"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+		}
 	});
 
 	const segments = Array.isArray(res?.data?.[0]) ? res.data[0] : [];
@@ -276,25 +291,74 @@ async function translateViaGoogle(text, targetLang) {
 		.map((item) => (Array.isArray(item) && item[0] ? String(item[0]) : ""))
 		.join("");
 
-	const detectedLang = safeStr(res?.data?.[2]) || "auto";
+	const detectedLang = normalizeLangCode(res?.data?.[2] || "auto");
+	if (isInvalidTranslationText(translatedText)) {
+		throw new Error("Réponse Google GTX vide ou invalide");
+	}
+
 	return {
 		text: safeStr(translatedText),
 		lang: detectedLang
 	};
 }
 
-async function translateViaMyMemory(text, targetLang) {
-	const url =
-		"https://api.mymemory.translated.net/get" +
-		`?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(`autodetect|${targetLang}`)}`;
+async function translateViaGoogleClient2(text, targetLang) {
+	const res = await axios.get("https://clients5.google.com/translate_a/t", {
+		params: {
+			client: "dict-chrome-ex",
+			sl: "auto",
+			tl: targetLang,
+			q: text
+		},
+		timeout: 12000,
+		headers: {
+			"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+		}
+	});
 
-	const res = await axios.get(url, {
+	let translatedText = "";
+	let detectedLang = "auto";
+
+	if (Array.isArray(res?.data)) {
+		if (Array.isArray(res.data[0])) {
+			translatedText = safeStr(res.data[0][0]);
+			detectedLang = normalizeLangCode(res.data[0][1] || "auto");
+		} else if (typeof res.data[0] === "string") {
+			translatedText = safeStr(res.data[0]);
+		}
+	} else if (res?.data && typeof res.data === "object") {
+		translatedText = safeStr(res.data.sentences?.[0]?.trans || res.data.translation);
+		detectedLang = normalizeLangCode(res.data.src || "auto");
+	}
+
+	if (isInvalidTranslationText(translatedText)) {
+		throw new Error("Réponse Google clients5 vide ou invalide");
+	}
+
+	return {
+		text: translatedText,
+		lang: detectedLang
+	};
+}
+
+async function translateViaMyMemory(text, targetLang) {
+	const res = await axios.get("https://api.mymemory.translated.net/get", {
+		params: {
+			q: text,
+			langpair: `autodetect|${targetLang}`
+		},
 		timeout: 12000,
 		headers: { "User-Agent": "Mozilla/5.0" }
 	});
 
 	const translatedText = safeStr(res?.data?.responseData?.translatedText);
-	const detectedLang = safeStr(res?.data?.responseData?.detectedLanguage) || "auto";
+	if (isInvalidTranslationText(translatedText)) {
+		throw new Error("Réponse MyMemory invalide ou limitée");
+	}
+
+	const detectedLang = normalizeLangCode(
+		res?.data?.responseData?.detectedLanguage || "auto"
+	);
 
 	return {
 		text: translatedText,
@@ -304,36 +368,41 @@ async function translateViaMyMemory(text, targetLang) {
 
 async function translate(text, langCode) {
 	const targetLang = normalizeLangCode(langCode);
+	const providers = [
+		{ name: "GoogleGTX", fn: () => translateViaGoogleGtx(text, targetLang) },
+		{ name: "GoogleClients5", fn: () => translateViaGoogleClient2(text, targetLang) },
+		{ name: "MyMemory", fn: () => translateViaMyMemory(text, targetLang) }
+	];
 
-	try {
-		const googleResult = await translateViaGoogle(text, targetLang);
-		if (googleResult.text) {
-			return googleResult;
+	let lastError = null;
+	for (const provider of providers) {
+		try {
+			const result = await provider.fn();
+			if (result && !isInvalidTranslationText(result.text)) {
+				return result;
+			}
+		} catch (err) {
+			lastError = err;
+			console.warn(`TRANSLATE [${provider.name}] FAILED:`, err?.message || err);
 		}
-	} catch (err) {
-		console.warn("GOOGLE TRANSLATE FALLBACK:", err?.message || err);
 	}
 
-	const fallbackResult = await translateViaMyMemory(text, targetLang);
-	if (!fallbackResult.text) {
-		throw new Error("Aucune traduction retournée par les services disponibles");
-	}
-	return fallbackResult;
+	throw lastError || new Error("Tous les services de traduction ont échoué");
 }
 
 async function translateAndSendMessage(content, langCodeTrans, message, getLang) {
 	const targetLang = normalizeLangCode(langCodeTrans);
 	try {
 		const { text, lang } = await translate(content, targetLang);
-		if (!text) {
+		if (isInvalidTranslationText(text)) {
 			return message.reply(getLang("errorTranslate"));
 		}
 		return message.reply(
 			`${text}\n\n${getLang("translateTo", lang, targetLang)}`
 		);
 	} catch (err) {
-		console.error("TRANSLATE ERROR:", err?.message || err);
+		console.error("TRANSLATE ERROR:", err?.response?.data || err?.message || err);
 		return message.reply(getLang("errorTranslate"));
 	}
-			}
+							}
 				
