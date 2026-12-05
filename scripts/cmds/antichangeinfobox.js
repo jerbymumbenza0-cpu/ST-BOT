@@ -1,44 +1,120 @@
 const axios = require("axios");
-const { getStreamFromURL, uploadImgbb } = global.utils;
+const fs = require("fs");
+const path = require("path");
+const { getStreamFromURL, uploadImgbb } = global.utils || {};
+
+const CACHE_DIR = path.join(__dirname, "cache");
+const recentRestores = new Map();
 
 function safeStr(val) {
 	if (val === null || val === undefined) return "";
 	return String(val).trim();
 }
 
-async function resolveImageStream(imageSource) {
-	const src = safeStr(imageSource);
-	if (!src) return null;
+function removeFileSafe(filePath) {
+	try {
+		if (filePath && fs.existsSync(filePath)) {
+			fs.unlinkSync(filePath);
+		}
+	} catch (_) {}
+}
 
-	if (typeof getStreamFromURL === "function") {
+function isDuplicateRestore(key, windowMs = 4000) {
+	const now = Date.now();
+	const last = recentRestores.get(key) || 0;
+	if (now - last < windowMs) return true;
+	recentRestores.set(key, now);
+
+	if (recentRestores.size > 500) {
+		const oldest = recentRestores.keys().next().value;
+		recentRestores.delete(oldest);
+	}
+	return false;
+}
+
+async function getSafeThreadInfo(api, threadsData, threadID) {
+	const dbData = (await threadsData?.get(threadID)) || {};
+	let apiData = {};
+	if (typeof api?.getThreadInfo === "function") {
 		try {
-			const stream = await getStreamFromURL(src);
-			if (stream) return stream;
+			apiData = (await api.getThreadInfo(threadID)) || {};
 		} catch (_) {
-			// Repli sur axios si getStreamFromURL échoue
+			apiData = {};
+		}
+	}
+	return { ...dbData, ...apiData };
+}
+
+function isUserAuthorized({ api, threadInfo, author, role }) {
+	const uid = safeStr(author);
+	if (!uid) return false;
+
+	if (typeof role === "number" && role >= 1) return true;
+
+	const botID = typeof api?.getCurrentUserID === "function"
+		? safeStr(api.getCurrentUserID())
+		: "";
+	if (botID && uid === botID) return true;
+
+	const adminList = Array.isArray(threadInfo?.adminIDs) ? threadInfo.adminIDs : [];
+	const adminIDs = adminList.map((item) =>
+		typeof item === "string" ? safeStr(item) : safeStr(item?.id || item?.userID)
+	);
+	if (adminIDs.includes(uid)) return true;
+
+	const botAdmins = Array.isArray(global?.GoatBot?.config?.adminBot)
+		? global.GoatBot.config.adminBot.map((id) => safeStr(id))
+		: [];
+	if (botAdmins.includes(uid)) return true;
+
+	return false;
+}
+
+function extractNicknamesMap(info = {}) {
+	const map = {};
+
+	if (Array.isArray(info.userInfo)) {
+		for (const u of info.userInfo) {
+			const id = safeStr(u?.id || u?.userID);
+			if (id) {
+				map[id] = safeStr(u?.nickname ?? u?.nick ?? "");
+			}
 		}
 	}
 
-	const res = await axios.get(src, {
-		responseType: "stream",
-		timeout: 15000,
-		headers: { "User-Agent": "Mozilla/5.0" }
-	});
-	return res?.data || null;
+	if (Array.isArray(info.members)) {
+		for (const u of info.members) {
+			const id = safeStr(u?.userID || u?.id);
+			if (id) {
+				map[id] = safeStr(u?.nickname ?? u?.nick ?? "");
+			}
+		}
+	}
+
+	if (info.nicknames && typeof info.nicknames === "object") {
+		for (const [id, nick] of Object.entries(info.nicknames)) {
+			const cleanId = safeStr(id);
+			if (cleanId) {
+				map[cleanId] = safeStr(nick);
+			}
+		}
+	}
+
+	return map;
 }
 
-async function saveAvatarUrl(sourceUrl) {
+async function saveAvatarToCacheOrUrl(sourceUrl) {
 	const cleanUrl = safeStr(sourceUrl);
 	if (!cleanUrl) return null;
 
 	if (typeof uploadImgbb === "function") {
 		try {
 			const uploaded = await uploadImgbb(cleanUrl);
-			const hostedUrl = safeStr(uploaded?.image?.url || uploaded?.data?.url);
+			const hostedUrl = safeStr(
+				uploaded?.image?.url || uploaded?.data?.url || uploaded?.url
+			);
 			if (hostedUrl) return hostedUrl;
-		} catch (_) {
-			// Si ImgBB n'est pas configuré ou échoue, on garde l'URL directe si c'est une URL HTTP(S)
-		}
+		} catch (_) {}
 	}
 
 	if (/^https?:\/\//i.test(cleanUrl)) {
@@ -47,10 +123,87 @@ async function saveAvatarUrl(sourceUrl) {
 	return null;
 }
 
+async function downloadAvatarToTempFile(avatarSource) {
+	const src = safeStr(avatarSource);
+	if (!src) return null;
+
+	fs.mkdirSync(CACHE_DIR, { recursive: true });
+	const tempPath = path.join(
+		CACHE_DIR,
+		`avt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`
+	);
+
+	if (/^https?:\/\//i.test(src)) {
+		const res = await axios.get(src, {
+			responseType: "arraybuffer",
+			timeout: 20000,
+			headers: { "User-Agent": "Mozilla/5.0" }
+		});
+		const buf = Buffer.from(res.data);
+		if (!buf.length) return null;
+		fs.writeFileSync(tempPath, buf);
+		return tempPath;
+	}
+
+	if (typeof getStreamFromURL === "function") {
+		const stream = await getStreamFromURL(src);
+		if (stream && typeof stream.pipe === "function") {
+			await new Promise((resolve, reject) => {
+				const out = fs.createWriteStream(tempPath);
+				stream.pipe(out);
+				out.on("finish", resolve);
+				out.on("error", reject);
+				stream.on("error", reject);
+			});
+			return fs.existsSync(tempPath) && fs.statSync(tempPath).size > 0 ? tempPath : null;
+		}
+	}
+
+	return null;
+}
+
+function callChangeGroupImage(api, imageInput, threadID) {
+	return new Promise((resolve, reject) => {
+		if (typeof api?.changeGroupImage !== "function") {
+			return reject(new Error("api.changeGroupImage indisponible"));
+		}
+		try {
+			const ret = api.changeGroupImage(imageInput, threadID, (err, res) => {
+				if (err) reject(err);
+				else resolve(res);
+			});
+			if (ret && typeof ret.then === "function") {
+				ret.then(resolve).catch(reject);
+			}
+		} catch (e) {
+			reject(e);
+		}
+	});
+}
+
+function callChangeNickname(api, nickname, threadID, participantID) {
+	return new Promise((resolve, reject) => {
+		if (typeof api?.changeNickname !== "function") {
+			return reject(new Error("api.changeNickname indisponible"));
+		}
+		try {
+			const ret = api.changeNickname(nickname, threadID, participantID, (err, res) => {
+				if (err) reject(err);
+				else resolve(res);
+			});
+			if (ret && typeof ret.then === "function") {
+				ret.then(resolve).catch(reject);
+			}
+		} catch (e) {
+			reject(e);
+		}
+	});
+}
+
 module.exports = {
 	config: {
 		name: "antichangeinfobox",
-		version: "2.2",
+		version: "2.3",
 		author: "Aminul Sardar",
 		countDown: 5,
 		role: 0,
@@ -109,36 +262,26 @@ module.exports = {
 	},
 
 	onStart: async function ({ message, event, args, threadsData, api, getLang }) {
-		const action = safeStr(args[1]).toLowerCase();
-		const target = safeStr(args[0]).toLowerCase();
+		const target = safeStr(args?.[0]).toLowerCase();
+		const action = safeStr(args?.[1]).toLowerCase();
 
-		if (!["on", "off"].includes(action))
+		if (!["on", "off"].includes(action)) {
 			return typeof message.SyntaxError === "function"
 				? message.SyntaxError()
 				: message.reply(getLang("errorAction"));
+		}
 
-		const { threadID } = event;
+		const threadID = safeStr(event?.threadID);
+		if (!threadID) return message.reply(getLang("errorAction"));
+
 		const currentConfig = (await threadsData.get(threadID, "data.antiChangeInfoBox")) || {};
 		const dataAntiChangeInfoBox = typeof currentConfig === "object" ? { ...currentConfig } : {};
 
-		async function getSafeThreadInfo() {
-			const dbData = (await threadsData.get(threadID)) || {};
-			let apiData = {};
-			if (typeof api.getThreadInfo === "function") {
-				try {
-					apiData = (await api.getThreadInfo(threadID)) || {};
-				} catch (_) {
-					apiData = {};
-				}
-			}
-			return { ...dbData, ...apiData };
-		}
-
-		async function checkAndSaveData(key, data) {
+		async function saveFlag(key, value) {
 			if (action === "off") {
 				delete dataAntiChangeInfoBox[key];
 			} else {
-				dataAntiChangeInfoBox[key] = data;
+				dataAntiChangeInfoBox[key] = value;
 			}
 			await threadsData.set(threadID, dataAntiChangeInfoBox, "data.antiChangeInfoBox");
 			const keyCap = key.slice(0, 1).toUpperCase() + key.slice(1);
@@ -151,83 +294,48 @@ module.exports = {
 				case "avt":
 				case "avatar":
 				case "image": {
-					if (action === "off")
-						return await checkAndSaveData("avatar", null);
+					if (action === "off") return await saveFlag("avatar", null);
 
-					const info = await getSafeThreadInfo();
+					const info = await getSafeThreadInfo(api, threadsData, threadID);
 					const imageSrc = safeStr(info.imageSrc || info.thumbSrc || info.picUri);
-					if (!imageSrc)
-						return message.reply(getLang("missingAvt"));
+					if (!imageSrc) return message.reply(getLang("missingAvt"));
 
-					const savedUrl = await saveAvatarUrl(imageSrc);
-					if (!savedUrl)
-						return message.reply(getLang("errorAction"));
+					const savedUrl = await saveAvatarToCacheOrUrl(imageSrc);
+					if (!savedUrl) return message.reply(getLang("errorAction"));
 
-					return await checkAndSaveData("avatar", savedUrl);
+					return await saveFlag("avatar", savedUrl);
 				}
 
 				case "name": {
-					if (action === "off")
-						return await checkAndSaveData("name", null);
+					if (action === "off") return await saveFlag("name", null);
 
-					const info = await getSafeThreadInfo();
+					const info = await getSafeThreadInfo(api, threadsData, threadID);
 					const threadName = safeStr(info.threadName || info.name);
-					return await checkAndSaveData("name", threadName);
+					return await saveFlag("name", threadName);
 				}
 
 				case "nickname": {
-					if (action === "off")
-						return await checkAndSaveData("nickname", null);
+					if (action === "off") return await saveFlag("nickname", null);
 
-					const info = await getSafeThreadInfo();
-					const nicknames = {};
-
-					if (Array.isArray(info.members)) {
-						for (const user of info.members) {
-							const uid = safeStr(user?.userID || user?.id);
-							if (uid) {
-								nicknames[uid] = safeStr(user.nickname);
-							}
-						}
-					}
-
-					if (Array.isArray(info.userInfo)) {
-						for (const user of info.userInfo) {
-							const uid = safeStr(user?.id || user?.userID);
-							if (uid) {
-								nicknames[uid] = safeStr(user.nickname);
-							}
-						}
-					}
-
-					if (info.nicknames && typeof info.nicknames === "object") {
-						for (const [userID, nick] of Object.entries(info.nicknames)) {
-							const uid = safeStr(userID);
-							if (uid) {
-								nicknames[uid] = safeStr(nick);
-							}
-						}
-					}
-
-					return await checkAndSaveData("nickname", nicknames);
+					const info = await getSafeThreadInfo(api, threadsData, threadID);
+					const nicknames = extractNicknamesMap(info);
+					return await saveFlag("nickname", nicknames);
 				}
 
 				case "theme": {
-					if (action === "off")
-						return await checkAndSaveData("theme", null);
+					if (action === "off") return await saveFlag("theme", null);
 
-					const info = await getSafeThreadInfo();
+					const info = await getSafeThreadInfo(api, threadsData, threadID);
 					const threadThemeID = safeStr(info.threadThemeID || info.color) || "196241301102133";
-					return await checkAndSaveData("theme", threadThemeID);
+					return await saveFlag("theme", threadThemeID);
 				}
 
 				case "emoji": {
-					if (action === "off")
-						return await checkAndSaveData("emoji", null);
+					if (action === "off") return await saveFlag("emoji", null);
 
-					const info = await getSafeThreadInfo();
+					const info = await getSafeThreadInfo(api, threadsData, threadID);
 					const emoji = safeStr(info.emoji || info.reactionMute?.emoji) || "👍";
-					return await checkAndSaveData("emoji", emoji);
+					return await saveFlag("emoji", emoji);
 				}
 
 				default: {
@@ -243,66 +351,84 @@ module.exports = {
 	},
 
 	onEvent: async function ({ message, event, threadsData, role, api, getLang }) {
-		const { threadID, logMessageType, logMessageData = {}, author } = event || {};
+		const threadID = safeStr(event?.threadID);
+		const logMessageType = safeStr(event?.logMessageType);
+		const logMessageData = event?.logMessageData && typeof event.logMessageData === "object"
+			? event.logMessageData
+			: {};
+		const author = safeStr(event?.author);
+
 		if (!threadID || !logMessageType) return;
 
-		const botUserID = typeof api?.getCurrentUserID === "function"
-			? safeStr(api.getCurrentUserID())
-			: "";
-		const isAuthorized = role >= 1 || (botUserID && safeStr(author) === botUserID);
+		const rawData = await threadsData.get(threadID, "data.antiChangeInfoBox");
+		const dataAntiChange = rawData && typeof rawData === "object" ? rawData : {};
+
+		const threadInfo = await getSafeThreadInfo(api, threadsData, threadID);
+		const authorized = isUserAuthorized({ api, threadInfo, author, role });
 
 		switch (logMessageType) {
 			case "log:thread-image": {
-				const rawData = await threadsData.get(threadID, "data.antiChangeInfoBox");
-				const dataAntiChange = rawData && typeof rawData === "object" ? rawData : {};
 				const savedAvatar = safeStr(dataAntiChange.avatar);
-
-				if (!savedAvatar && !isAuthorized)
-					return;
+				if (!savedAvatar && !authorized) return;
 
 				return async function () {
+					let tempFile = null;
 					try {
-						if (!isAuthorized) {
-							if (savedAvatar && savedAvatar !== "REMOVE") {
-								await message.reply(getLang("antiChangeAvatarAlreadyOn"));
-								const stream = await resolveImageStream(savedAvatar);
-								if (stream && typeof api.changeGroupImage === "function") {
-									await api.changeGroupImage(stream, threadID);
-								}
-							} else {
+						if (!authorized) {
+							if (isDuplicateRestore(`avt:${threadID}:${savedAvatar}`)) return;
+							if (!savedAvatar || savedAvatar === "REMOVE") {
 								await message.reply(getLang("antiChangeAvatarAlreadyOnButMissingAvt"));
+								return;
+							}
+
+							await message.reply(getLang("antiChangeAvatarAlreadyOn"));
+							tempFile = await downloadAvatarToTempFile(savedAvatar);
+							if (tempFile) {
+								const stream = fs.createReadStream(tempFile);
+								await callChangeGroupImage(api, stream, threadID);
+							} else if (typeof getStreamFromURL === "function") {
+								const stream = await getStreamFromURL(savedAvatar);
+								await callChangeGroupImage(api, stream, threadID);
 							}
 						} else {
+							const freshInfo = await getSafeThreadInfo(api, threadsData, threadID);
 							const newImageSrc = safeStr(
-								logMessageData.url || logMessageData.image || logMessageData.src
+								logMessageData.url ||
+									logMessageData.image ||
+									logMessageData.src ||
+									freshInfo.imageSrc ||
+									freshInfo.thumbSrc
 							);
 							if (!newImageSrc) {
 								await threadsData.set(threadID, "REMOVE", "data.antiChangeInfoBox.avatar");
 								return;
 							}
-							const hostedUrl = await saveAvatarUrl(newImageSrc);
+							const hostedUrl = await saveAvatarToCacheOrUrl(newImageSrc);
 							if (hostedUrl) {
 								await threadsData.set(threadID, hostedUrl, "data.antiChangeInfoBox.avatar");
 							}
 						}
 					} catch (err) {
 						console.error("antichangeinfobox image event error:", err);
+					} finally {
+						removeFileSafe(tempFile);
 					}
 				};
 			}
 
 			case "log:thread-name": {
-				const rawData = await threadsData.get(threadID, "data.antiChangeInfoBox");
-				const dataAntiChange = rawData && typeof rawData === "object" ? rawData : {};
-				if (!Object.prototype.hasOwnProperty.call(dataAntiChange, "name") || dataAntiChange.name === null)
+				if (!Object.prototype.hasOwnProperty.call(dataAntiChange, "name") || dataAntiChange.name === null) {
 					return;
+				}
 
 				return async function () {
 					try {
-						if (!isAuthorized) {
+						if (!authorized) {
+							const targetName = safeStr(dataAntiChange.name);
+							if (isDuplicateRestore(`name:${threadID}:${targetName}`)) return;
 							await message.reply(getLang("antiChangeNameAlreadyOn"));
 							if (typeof api.setTitle === "function") {
-								await api.setTitle(safeStr(dataAntiChange.name), threadID);
+								await api.setTitle(targetName, threadID);
 							}
 						} else {
 							const threadName = safeStr(logMessageData.name);
@@ -315,37 +441,36 @@ module.exports = {
 			}
 
 			case "log:user-nickname": {
-				const rawData = await threadsData.get(threadID, "data.antiChangeInfoBox");
-				const dataAntiChange = rawData && typeof rawData === "object" ? rawData : {};
-				if (!Object.prototype.hasOwnProperty.call(dataAntiChange, "nickname") || dataAntiChange.nickname === null)
+				if (!Object.prototype.hasOwnProperty.call(dataAntiChange, "nickname") || dataAntiChange.nickname === null) {
 					return;
+				}
 
 				return async function () {
 					try {
 						const participantId = safeStr(
-							logMessageData.participant_id || logMessageData.userID || logMessageData.id
+							logMessageData.participant_id ||
+								logMessageData.userID ||
+								logMessageData.id ||
+								event?.participantID
 						);
-						if (!participantId)
-							return;
+						if (!participantId) return;
 
 						const newNickname = safeStr(logMessageData.nickname);
 						const nickMap =
 							dataAntiChange.nickname && typeof dataAntiChange.nickname === "object"
 								? { ...dataAntiChange.nickname }
-								: {};
+								: extractNicknamesMap(threadInfo);
 
-						if (!isAuthorized) {
-							const hasSavedNick = Object.prototype.hasOwnProperty.call(nickMap, participantId);
-							const oldNickname = hasSavedNick ? safeStr(nickMap[participantId]) : "";
+						if (!authorized) {
+							const oldNickname = Object.prototype.hasOwnProperty.call(nickMap, participantId)
+								? safeStr(nickMap[participantId])
+								: "";
 
-							// Évite une boucle infinie si le surnom restauré correspond déjà au surnom actuel
-							if (oldNickname === newNickname)
-								return;
+							if (oldNickname === newNickname) return;
+							if (isDuplicateRestore(`nick:${threadID}:${participantId}:${oldNickname}`)) return;
 
 							await message.reply(getLang("antiChangeNicknameAlreadyOn"));
-							if (typeof api.changeNickname === "function") {
-								await api.changeNickname(oldNickname, threadID, participantId);
-							}
+							await callChangeNickname(api, oldNickname, threadID, participantId);
 						} else {
 							nickMap[participantId] = newNickname;
 							await threadsData.set(threadID, nickMap, "data.antiChangeInfoBox.nickname");
@@ -357,17 +482,18 @@ module.exports = {
 			}
 
 			case "log:thread-color": {
-				const rawData = await threadsData.get(threadID, "data.antiChangeInfoBox");
-				const dataAntiChange = rawData && typeof rawData === "object" ? rawData : {};
-				if (!Object.prototype.hasOwnProperty.call(dataAntiChange, "theme") || dataAntiChange.theme === null)
+				if (!Object.prototype.hasOwnProperty.call(dataAntiChange, "theme") || dataAntiChange.theme === null) {
 					return;
+				}
 
 				return async function () {
 					try {
-						if (!isAuthorized) {
+						if (!authorized) {
+							const targetTheme = safeStr(dataAntiChange.theme) || "196241301102133";
+							if (isDuplicateRestore(`theme:${threadID}:${targetTheme}`)) return;
 							await message.reply(getLang("antiChangeThemeAlreadyOn"));
 							if (typeof api.changeThreadColor === "function") {
-								await api.changeThreadColor(safeStr(dataAntiChange.theme) || "196241301102133", threadID);
+								await api.changeThreadColor(targetTheme, threadID);
 							}
 						} else {
 							const threadThemeID = safeStr(logMessageData.theme_id);
@@ -382,17 +508,18 @@ module.exports = {
 			}
 
 			case "log:thread-icon": {
-				const rawData = await threadsData.get(threadID, "data.antiChangeInfoBox");
-				const dataAntiChange = rawData && typeof rawData === "object" ? rawData : {};
-				if (!Object.prototype.hasOwnProperty.call(dataAntiChange, "emoji") || dataAntiChange.emoji === null)
+				if (!Object.prototype.hasOwnProperty.call(dataAntiChange, "emoji") || dataAntiChange.emoji === null) {
 					return;
+				}
 
 				return async function () {
 					try {
-						if (!isAuthorized) {
+						if (!authorized) {
+							const targetEmoji = safeStr(dataAntiChange.emoji) || "👍";
+							if (isDuplicateRestore(`emoji:${threadID}:${targetEmoji}`)) return;
 							await message.reply(getLang("antiChangeEmojiAlreadyOn"));
-							if (dataAntiChange.emoji && typeof api.changeThreadEmoji === "function") {
-								await api.changeThreadEmoji(safeStr(dataAntiChange.emoji), threadID);
+							if (typeof api.changeThreadEmoji === "function") {
+								await api.changeThreadEmoji(targetEmoji, threadID);
 							}
 						} else {
 							const threadEmoji = safeStr(logMessageData.thread_icon);
@@ -408,4 +535,4 @@ module.exports = {
 		}
 	}
 };
-												  
+				
