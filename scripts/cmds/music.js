@@ -23,6 +23,46 @@ function removeFileSafe(filePath) {
   } catch (_) {}
 }
 
+function resolveStClient() {
+  const utils = global?.utils || {};
+  const candidates = [
+    utils.STBotApis,
+    utils.stbotapis,
+    utils.STBotAPI,
+    utils.stBotApis
+  ];
+
+  for (const Ctor of candidates) {
+    if (typeof Ctor === "function") {
+      try {
+        const instance = new Ctor();
+        if (instance && instance.baseURL) {
+          return { baseURL: safeStr(instance.baseURL).replace(/\/+$/, "") };
+        }
+      } catch (_) {}
+    } else if (Ctor && typeof Ctor === "object" && Ctor.baseURL) {
+      return { baseURL: safeStr(Ctor.baseURL).replace(/\/+$/, "") };
+    }
+  }
+
+  for (const modName of ["stbotapis", "st-bot-apis"]) {
+    try {
+      const loaded = require(modName);
+      const Ctor = typeof loaded === "function" ? loaded : loaded?.STBotApis;
+      if (typeof Ctor === "function") {
+        const instance = new Ctor();
+        if (instance && instance.baseURL) {
+          return { baseURL: safeStr(instance.baseURL).replace(/\/+$/, "") };
+        }
+      }
+    } catch (_) {}
+  }
+
+  const fallbackBase =
+    safeStr(process.env.STBOT_API_URL) || "https://stbotapis.onrender.com";
+  return { baseURL: fallbackBase.replace(/\/+$/, "") };
+}
+
 function pickAudioFormat(formats = []) {
   if (!Array.isArray(formats) || formats.length === 0) return null;
 
@@ -42,7 +82,7 @@ function pickAudioFormat(formats = []) {
 
 async function downloadAudioToCache({ stapi, video }) {
   if (!stapi || !stapi.baseURL) {
-    throw new Error("STBotApis indisponible ou baseURL manquant");
+    throw new Error("URL de l'API de téléchargement indisponible");
   }
 
   const step1 = await axios.post(
@@ -62,7 +102,8 @@ async function downloadAudioToCache({ stapi, video }) {
       { url: video.url, formatUrl: selected.url },
       { timeout: 25000, headers: { "Content-Type": "application/json" } }
     );
-    downloadUrl = safeStr(step2?.data?.downloadUrl || step2?.data?.url) || downloadUrl;
+    downloadUrl =
+      safeStr(step2?.data?.downloadUrl || step2?.data?.url) || downloadUrl;
   }
 
   if (!downloadUrl) {
@@ -95,7 +136,9 @@ async function downloadAudioToCache({ stapi, video }) {
 async function executeMusicCommand({ message, args, event, usersData }) {
   const safeArgs = Array.isArray(args) ? [...args] : [];
   if (!safeArgs.length) {
-    return message.reply("🎵 Entre le nom d'une chanson !\nExemple : `music Believer` ou `music -s Believer`");
+    return message.reply(
+      "🎵 Entre le nom d'une chanson !\nExemple : `music Believer` ou `music -s Believer`"
+    );
   }
 
   let showList = false;
@@ -109,11 +152,8 @@ async function executeMusicCommand({ message, args, event, usersData }) {
     return message.reply("❌ Entre le nom d'une chanson.");
   }
 
-  if (!global?.utils?.STBotApis) {
-    return message.reply("❌ Le module `STBotApis` est introuvable dans `global.utils`.");
-  }
-
-  const processing = await message.reply(`🌐Recherche encours (${query})`);
+  const stapi = resolveStClient();
+  const processing = await message.reply(`🌐 Recherche en cours (${query})...`);
 
   try {
     const search = await yts(query);
@@ -124,7 +164,6 @@ async function executeMusicCommand({ message, args, event, usersData }) {
       return message.reply("❌ Aucun résultat trouvé.");
     }
 
-    // Mode téléchargement direct du 1er résultat
     if (!showList) {
       const v = videos[0];
       unsendSafe(message, processing?.messageID);
@@ -132,11 +171,7 @@ async function executeMusicCommand({ message, args, event, usersData }) {
 
       let filePath = "";
       try {
-        filePath = await downloadAudioToCache({
-          stapi: new global.utils.STBotApis(),
-          video: v
-        });
-
+        filePath = await downloadAudioToCache({ stapi, video: v });
         unsendSafe(message, dlMsg?.messageID);
 
         const stream = fs.createReadStream(filePath);
@@ -159,7 +194,6 @@ async function executeMusicCommand({ message, args, event, usersData }) {
       return;
     }
 
-    // Mode liste numérotée (-s)
     const top = videos.slice(0, 6);
     let msg = `🔍 Résultats pour « ${query} »\n\n`;
     top.forEach((v, i) => {
@@ -180,7 +214,9 @@ async function executeMusicCommand({ message, args, event, usersData }) {
   } catch (e) {
     console.error("MUSIC ERROR:", e?.response?.data || e?.message || e);
     unsendSafe(message, processing?.messageID);
-    return message.reply("❌ Erreur : " + (e?.message || "Impossible de traiter la requête"));
+    return message.reply(
+      "❌ Erreur : " + (e?.message || "Impossible de traiter la requête")
+    );
   }
 }
 
@@ -188,7 +224,7 @@ module.exports = {
   config: {
     name: "music",
     aliases: ["play", "song"],
-    version: "2.5.1",
+    version: "2.5.2",
     author: "ST | Sheikh Tamim",
     role: 0,
     category: "music"
@@ -209,13 +245,12 @@ module.exports = {
 
     const choice = parseInt(safeStr(event?.body), 10);
     if (!Number.isInteger(choice) || choice < 1 || choice > Reply.videos.length) {
-      return message.reply(`❌ Choisis un numéro entre 1 et ${Reply.videos.length}.`);
+      return message.reply(
+        `❌ Choisis un numéro entre 1 et ${Reply.videos.length}.`
+      );
     }
 
-    if (!global?.utils?.STBotApis) {
-      return message.reply("❌ Le module `STBotApis` est introuvable dans `global.utils`.");
-    }
-
+    const stapi = resolveStClient();
     const video = Reply.videos[choice - 1];
     const userName =
       usersData && typeof usersData.getName === "function"
@@ -226,11 +261,7 @@ module.exports = {
     let filePath = "";
 
     try {
-      filePath = await downloadAudioToCache({
-        stapi: new global.utils.STBotApis(),
-        video
-      });
-
+      filePath = await downloadAudioToCache({ stapi, video });
       unsendSafe(message, dlMsg?.messageID);
 
       const stream = fs.createReadStream(filePath);
@@ -255,4 +286,4 @@ module.exports = {
     }
   }
 };
-    
+      
