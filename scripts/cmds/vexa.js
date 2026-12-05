@@ -8,7 +8,8 @@ const MAX_HISTORY_TURNS = 10; // Nombre de tours conservés dans le fil
 const REPLY_SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 const replySessions = new Map();
-const botMessageOwners = new Map(); // botMessageID -> { ownerKey, sessionKey }
+const botMessageOwners = new Map(); // botMessageID -> { ownerKey, sessionKey, updatedAt }
+const vexaMessageIds = new Map(); // Uniquement les IDs des messages envoyés par la commande vexa
 const processedEvents = new Set(); // Anti-doublon onChat / onStart
 
 function safeString(value) {
@@ -191,17 +192,12 @@ function polishResponseText(rawText) {
   let text = safeString(rawText);
   if (!text) return "";
 
-  text = text
-    .replace(/^🧠\s*\*?\*?(?:VEXA AI|PEDRI AI)(?:\s*—\s*[^*\n]+)?\*?\*?\s*\n?━*\n?/i, "")
-    .replace(/^🤖\s*\*?\*?(?:VEXA AI|PEDRI AI)(?:\s*—\s*[^*\n]+)?\*?\*?\s*\n?━*\n?/i, "")
+  return text
     .replace(/\r\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-
-  return text;
 }
-
-function cleanupExpiredSessions() {
+  function cleanupExpiredSessions() {
   const now = Date.now();
   for (const [key, session] of replySessions.entries()) {
     if (!session || now - session.updatedAt > REPLY_SESSION_TTL_MS) {
@@ -213,37 +209,49 @@ function cleanupExpiredSessions() {
       botMessageOwners.delete(msgId);
     }
   }
+  for (const [msgId, updatedAt] of vexaMessageIds.entries()) {
+    if (!updatedAt || now - updatedAt > REPLY_SESSION_TTL_MS) {
+      vexaMessageIds.delete(msgId);
+    }
+  }
 }
 
-function getSession(sessionKey) {
+function registerVexaMessage(msgId) {
+  const cleanId = safeString(msgId);
+  if (!cleanId) return;
+  vexaMessageIds.set(cleanId, Date.now());
+}
+
+function isReplyToVexaMessage(event) {
   cleanupExpiredSessions();
-  if (!sessionKey) return null;
-  return replySessions.get(sessionKey) || null;
+  const safeEvent = event && typeof event === "object" ? event : {};
+  const replyTargetId = safeString(
+    safeEvent.messageReply?.messageID || safeEvent.messageReply?.messageId
+  );
+  if (!replyTargetId) return false;
+  return vexaMessageIds.has(replyTargetId);
 }
 
 function findSessionForEvent(event) {
   cleanupExpiredSessions();
   const safeEvent = event && typeof event === "object" ? event : {};
-  const threadId = safeString(safeEvent.threadID);
-  const senderId = safeString(safeEvent.senderID);
-  const ownerKey = threadId && senderId ? `${threadId}:${senderId}` : "";
-  const replyTargetId = safeString(safeEvent.messageReply?.messageID);
+  const replyTargetId = safeString(
+    safeEvent.messageReply?.messageID || safeEvent.messageReply?.messageId
+  );
 
-  if (replyTargetId) {
-    const direct = replySessions.get(replyTargetId);
-    if (direct) return direct;
-
-    const ownerMeta = botMessageOwners.get(replyTargetId);
-    if (ownerMeta?.sessionKey && replySessions.has(ownerMeta.sessionKey)) {
-      return replySessions.get(ownerMeta.sessionKey);
-    }
-    if (ownerMeta?.ownerKey && replySessions.has(ownerMeta.ownerKey)) {
-      return replySessions.get(ownerMeta.ownerKey);
-    }
+  if (!replyTargetId || !vexaMessageIds.has(replyTargetId)) {
+    return null;
   }
 
-  if (ownerKey && replySessions.has(ownerKey)) {
-    return replySessions.get(ownerKey);
+  const direct = replySessions.get(replyTargetId);
+  if (direct) return direct;
+
+  const ownerMeta = botMessageOwners.get(replyTargetId);
+  if (ownerMeta?.sessionKey && replySessions.has(ownerMeta.sessionKey)) {
+    return replySessions.get(ownerMeta.sessionKey);
+  }
+  if (ownerMeta?.ownerKey && replySessions.has(ownerMeta.ownerKey)) {
+    return replySessions.get(ownerMeta.ownerKey);
   }
 
   return null;
@@ -271,6 +279,16 @@ function registerBotMessage(botMsgId, ownerKey, sessionKey) {
   });
 }
 
+function extractMessageId(sentMsg, event) {
+  return (
+    safeString(sentMsg?.messageID) ||
+    safeString(sentMsg?.messageId) ||
+    safeString(sentMsg?.id) ||
+    safeString(event?.messageID) ||
+    safeString(event?.messageId)
+  );
+}
+
 function clearSession(sessionKey, event) {
   const keys = new Set();
   if (sessionKey) keys.add(sessionKey);
@@ -278,7 +296,9 @@ function clearSession(sessionKey, event) {
   const safeEvent = event && typeof event === "object" ? event : {};
   const threadId = safeString(safeEvent.threadID);
   const senderId = safeString(safeEvent.senderID);
-  const replyTargetId = safeString(safeEvent.messageReply?.messageID);
+  const replyTargetId = safeString(
+    safeEvent.messageReply?.messageID || safeEvent.messageReply?.messageId
+  );
   const msgId = extractMessageId(null, safeEvent);
 
   if (threadId && senderId) keys.add(`${threadId}:${senderId}`);
@@ -303,6 +323,9 @@ function clearSession(sessionKey, event) {
       botMessageOwners.delete(bMsgId);
     }
   }
+
+  if (replyTargetId) vexaMessageIds.delete(replyTargetId);
+  if (msgId) vexaMessageIds.delete(msgId);
 }
 
 function isResetCommand(text) {
@@ -310,42 +333,6 @@ function isResetCommand(text) {
   return /^(reset|nouveau|clear|effacer|restart|recommencer)[\s!?.]*$/i.test(
     normalized
   );
-}
-
-function extractMessageId(sentMsg, event) {
-  return (
-    safeString(sentMsg?.messageID) ||
-    safeString(sentMsg?.messageId) ||
-    safeString(sentMsg?.id) ||
-    safeString(event?.messageID) ||
-    safeString(event?.messageId)
-  );
-}
-  function isReplyToBotMessage(api, event) {
-  const safeEvent = event && typeof event === "object" ? event : {};
-  const replyTargetId = safeString(safeEvent.messageReply?.messageID);
-  if (!replyTargetId) return false;
-
-  if (botMessageOwners.has(replyTargetId)) return true;
-
-  const botId =
-    safeString(api?.getCurrentUserID?.()) ||
-    safeString(
-      safeEvent.messageReply?.senderID &&
-        safeEvent.messageReply.senderID === safeEvent.botID
-        ? safeEvent.messageReply.senderID
-        : ""
-    );
-
-  const replySenderId = safeString(
-    safeEvent.messageReply?.senderID || safeEvent.messageReply?.author
-  );
-
-  if (botId && replySenderId && botId === replySenderId) {
-    return true;
-  }
-
-  return false;
 }
 
 function parseNoPrefixTrigger(rawBody) {
@@ -380,65 +367,50 @@ function markAndCheckDuplicate(event) {
 }
 
 function buildPrompt(question, hasImages, imageCount, history = []) {
-  const base =
-    "Tu es VEXA AI, un assistant pédagogique clair et fiable. " +
-    "Réponds en français, de façon directe et proportionnée à la demande : court et net pour une question simple, structuré et détaillé quand il s'agit d'un devoir ou d'un exercice.";
-
-  const parts = [base];
+  const parts = [];
 
   if (Array.isArray(history) && history.length > 0) {
     const formattedHistory = history
-      .map((turn) => `${turn.role === "user" ? "Élève" : "VEXA AI"} : ${turn.text}`)
+      .map((turn) => `${turn.role === "user" ? "Utilisateur" : "Assistant"} : ${turn.text}`)
       .join("\n");
-    parts.push(`Contexte de la discussion en cours :\n${formattedHistory}`);
+    parts.push(`Historique récent :\n${formattedHistory}`);
   }
 
   if (hasImages) {
     parts.push(
-      `Image(s) fournie(s) (${imageCount}) contenant un devoir ou un document. ` +
-        "Instructions strictes de résolution :\n" +
-        "1. Lis attentivement TOUS les exercices, questions, opérations ou tableaux visibles sur l'image sans rien sauter ni inventer.\n" +
-        "2. Si plusieurs exercices ou opérations sont présents (par exemple une grille d'opérations ou plusieurs questions), traite-les TOUS méthodiquement dans l'ordre.\n" +
-        "3. Si un chiffre, un symbole ou un passage est flou ou illisible, indique-le clairement au lieu de deviner.\n" +
-        "4. Vérifie chaque calcul deux fois et présente clairement les étapes utiles puis les réponses finales."
-    );
-  } else if (Array.isArray(history) && history.length > 0) {
-    parts.push(
-      "L'élève répond directement à ton message précédent pour continuer la discussion ou le devoir : tiens compte du contexte, vérifie ses réponses si nécessaire, explique clairement et aide-le à avancer."
+      `Image(s) jointe(s) (${imageCount}) : analyse et résous l'ensemble du contenu visible de manière claire et complète.`
     );
   }
 
-  parts.push(`Message actuel :\n${question}`);
+  parts.push(question);
   return parts.join("\n\n");
-}
-
-function createSafeReply(api, message, event) {
+    }
+      function createSafeReply(api, message, event) {
   const safeEvent = event && typeof event === "object" ? event : {};
   return async function safeReply(text) {
     const content = safeString(text);
     if (!content) return null;
 
+    let sent = null;
     if (message && typeof message.reply === "function") {
       try {
-        return await message.reply(content);
+        sent = await message.reply(content);
       } catch (replyErr) {
         console.error("VEXA REPLY ERROR:", replyErr?.message || replyErr);
       }
     }
 
-    if (
-      api &&
-      typeof api.sendMessage === "function" &&
-      safeString(safeEvent.threadID)
-    ) {
+    if (!sent && api && typeof api.sendMessage === "function" && safeString(safeEvent.threadID)) {
       try {
-        return await api.sendMessage(content, safeEvent.threadID);
+        sent = await api.sendMessage(content, safeEvent.threadID);
       } catch (sendErr) {
         console.error("VEXA SEND ERROR:", sendErr?.message || sendErr);
       }
     }
 
-    return null;
+    const sentId = extractMessageId(sent, null);
+    if (sentId) registerVexaMessage(sentId);
+    return sent;
   };
 }
 
@@ -460,10 +432,7 @@ async function runConversationTurn({
   if (isResetCommand(questionText)) {
     clearSession(ownerKey, safeEvent);
     return await safeReply(
-      formatCard(
-        BOT_NAME,
-        "Discussion réinitialisée. Tu peux envoyer un nouveau sujet ou une nouvelle photo de devoir."
-      )
+      formatCard(BOT_NAME, "Discussion réinitialisée.")
     );
   }
 
@@ -478,10 +447,10 @@ async function runConversationTurn({
     safeString(questionText) ||
     (currentImages.length > 0
       ? replyBody && !/^vexa\b/i.test(replyBody)
-        ? `Résous entièrement ce devoir ou cette image avec cette précision : "${replyBody}"`
-        : "Lis attentivement et résous entièrement tous les exercices ou questions visibles sur cette image."
+        ? `Analyse et résous cette image avec cette précision : "${replyBody}"`
+        : "Analyse et résous l'ensemble du contenu visible sur cette image."
       : isFollowUpReply
-        ? "Continue l'exercice ou la discussion à partir du message précédent."
+        ? "Continue à partir du message précédent."
         : replyBody && !/^vexa\b/i.test(replyBody)
           ? replyBody
           : "");
@@ -490,11 +459,10 @@ async function runConversationTurn({
     return await safeReply(
       formatCard(
         BOT_NAME,
-        `Je suis **${BOT_NAME}**.\n\n` +
-          "• **Question / devoir** : `vexa [ta demande]`\n" +
-          "• **Devoir par image** : envoie une photo avec `vexa` ou réponds à une image avec `vexa` (max 5 Mo)\n" +
-          "• **Continuer ensemble** : réponds simplement à mon message sans écrire `vexa`\n" +
-          "• **Réinitialiser** : `vexa reset` (ou `nouveau` / `clear`)"
+        "• `vexa [message]` : envoyer une demande\n" +
+          "• `vexa` + image : analyser une image (max 5 Mo)\n" +
+          "• **Répondre à un message de cette commande** : continuer la discussion\n" +
+          "• `vexa reset` : réinitialiser la discussion"
       )
     );
   }
@@ -505,44 +473,18 @@ async function runConversationTurn({
     return await safeReply(
       formatCard(
         `${BOT_NAME} — Guide`,
-        "• `vexa [question]` — réponse directe ou explication détaillée\n" +
-          "• `vexa` (avec ou en réponse à une image) — lecture et résolution complète des exercices (max 5 Mo)\n" +
-          "• **Répondre directement à un message de VEXA AI** — pour continuer sans réécrire `vexa`\n" +
-          "• `vexa reset` / `vexa nouveau` / `vexa clear` — efface la discussion en cours"
-      )
-    );
-  }
-
-  if (
-    !isFollowUpReply &&
-    currentImages.length === 0 &&
-    /^(salut|bonjour|bonsoir|coucou|yo|hello|hi|salam)[\s!?.]*$/i.test(question)
-  ) {
-    return await safeReply(
-      formatCard(
-        BOT_NAME,
-        `Bonjour ! Je suis **${BOT_NAME}**. Pose ta question ou envoie une photo de devoir.`
-      )
-    );
-  }
-
-  if (
-    !isFollowUpReply &&
-    currentImages.length === 0 &&
-    /^(merci|merci beaucoup|thanks|thank you|mrc)[\s!?.]*$/i.test(question)
-  ) {
-    return await safeReply(
-      formatCard(
-        BOT_NAME,
-        "Avec plaisir. Tu peux répondre directement à ce message si tu veux continuer ou poser une autre question."
+        "• `vexa [message]` — envoyer une demande\n" +
+          "• `vexa` (avec ou en réponse à une image) — analyse d'image (max 5 Mo)\n" +
+          "• **Répondre directement à un message de cette commande** — continuer le fil\n" +
+          "• `vexa reset` / `vexa nouveau` / `vexa clear` — effacer la discussion"
       )
     );
   }
 
   const hasAnyImage = currentImages.length > 0 || storedImages.length > 0;
   const thinkingText = hasAnyImage
-    ? formatCard(BOT_NAME, "🔎 **Lecture et résolution de l'image en cours...**")
-    : formatCard(BOT_NAME, "🔎 **Recherche de la réponse...**");
+    ? formatCard(BOT_NAME, "🔎 **Traitement de l'image en cours...**")
+    : formatCard(BOT_NAME, "🔎 **Traitement en cours...**");
 
   const waitingMsg = await safeReply(thinkingText);
 
@@ -554,9 +496,10 @@ async function runConversationTurn({
     if (msgID && api && typeof api.editMessage === "function") {
       try {
         await api.editMessage(cleanFinal, msgID);
+        registerVexaMessage(msgID);
         return waitingMsg;
       } catch (_) {
-        // Repli propre vers une nouvelle réponse si l'édition échoue
+        // Repli vers une nouvelle réponse si l'édition échoue
       }
     }
     return await safeReply(cleanFinal);
@@ -572,8 +515,8 @@ async function runConversationTurn({
         formatCard(
           BOT_NAME,
           downloadResult.skippedTooLarge > 0
-            ? "L'image dépasse la limite de **5 Mo**. Envoie une version plus légère."
-            : "Impossible de récupérer l'image pour le moment. Réessaie ou renvoie-la directement."
+            ? "L'image dépasse la limite de **5 Mo**."
+            : "Impossible de récupérer l'image pour le moment."
         )
       );
     }
@@ -646,10 +589,12 @@ async function runConversationTurn({
       { role: "assistant", text: cleanResponse }
     ];
 
-    const primarySessionKey =
-      ownerKey ||
-      safeString(safeEvent.messageReply?.messageID) ||
-      extractMessageId(sentFinal, safeEvent);
+    const finalMsgId = extractMessageId(sentFinal, null);
+    const waitingMsgId = safeString(waitingMsg?.messageID);
+    const replyTargetId = safeString(
+      safeEvent.messageReply?.messageID || safeEvent.messageReply?.messageId
+    );
+    const primarySessionKey = finalMsgId || waitingMsgId || replyTargetId || ownerKey;
 
     const sessionData = {
       ownerKey,
@@ -657,20 +602,18 @@ async function runConversationTurn({
       images: activeImages
     };
 
-    const finalMsgId = extractMessageId(sentFinal, safeEvent);
-    const waitingMsgId = safeString(waitingMsg?.messageID);
-    const replyTargetId = safeString(safeEvent.messageReply?.messageID);
-
     if (primarySessionKey) saveSession(primarySessionKey, sessionData);
     if (finalMsgId) {
+      registerVexaMessage(finalMsgId);
       saveSession(finalMsgId, sessionData);
       registerBotMessage(finalMsgId, ownerKey, primarySessionKey);
     }
     if (waitingMsgId) {
+      registerVexaMessage(waitingMsgId);
       saveSession(waitingMsgId, sessionData);
       registerBotMessage(waitingMsgId, ownerKey, primarySessionKey);
     }
-    if (replyTargetId) {
+    if (replyTargetId && vexaMessageIds.has(replyTargetId)) {
       saveSession(replyTargetId, sessionData);
     }
 
@@ -680,37 +623,32 @@ async function runConversationTurn({
 
     if (error?.code === "ECONNABORTED") {
       await safeReply(
-        formatCard(
-          BOT_NAME,
-          "La requête a pris trop de temps. Réessaie avec une image plus nette ou une demande plus courte."
-        )
+        formatCard(BOT_NAME, "La requête a pris trop de temps. Réessaie.")
       );
       return null;
     }
 
     await safeReply(
-      formatCard(
-        BOT_NAME,
-        "Une erreur est survenue lors du traitement de ta demande. Réessaie dans un instant."
-      )
+      formatCard(BOT_NAME, "Une erreur est survenue lors du traitement.")
     );
     return null;
   }
-  }
-  module.exports = {
+}
+
+module.exports = {
   config: {
     name: "vexa",
-    version: "4.6.0",
+    version: "4.7.0",
     author: "国︱PEDRI ぐ條",
     countDown: 3,
     role: 0,
     noPrefix: true,
     description: {
-      en: "No-prefix AI assistant for everyone, direct reply follow-ups without repeating vexa, and full homework solving from images."
+      en: "No-prefix assistant triggered by vexa or direct replies to vexa messages, preserving model identity and image support."
     },
     category: "AI",
     guide: {
-      en: "vexa [question ou consigne] | vexa reset (nouveau / clear) | réponds simplement aux messages de VEXA AI pour continuer"
+      en: "vexa [message] | vexa reset (nouveau / clear) | réponds aux messages de cette commande pour continuer"
     }
   },
 
@@ -720,7 +658,8 @@ async function runConversationTurn({
 
     const safeArgs = Array.isArray(args) ? args : [];
     const rawQuestion = safeArgs.join(" ").trim();
-    const existingSession = findSessionForEvent(safeEvent);
+    const replyingToVexa = isReplyToVexaMessage(safeEvent);
+    const existingSession = replyingToVexa ? findSessionForEvent(safeEvent) : null;
 
     await runConversationTurn({
       api,
@@ -728,7 +667,7 @@ async function runConversationTurn({
       event: safeEvent,
       questionText: rawQuestion,
       previousSession: existingSession,
-      isFollowUpReply: Boolean(safeEvent.messageReply)
+      isFollowUpReply: replyingToVexa
     });
   },
 
@@ -741,8 +680,14 @@ async function runConversationTurn({
       safeArgs.length > 0 ? safeArgs.join(" ").trim() : safeString(safeEvent.body);
 
     const parsed = parseNoPrefixTrigger(rawBody);
+    const replyingToVexa = isReplyToVexaMessage(safeEvent);
+
+    if (!replyingToVexa && !parsed.matched) {
+      return;
+    }
+
     const questionText = parsed.matched ? parsed.rest : rawBody;
-    const existingSession = findSessionForEvent(safeEvent);
+    const existingSession = replyingToVexa ? findSessionForEvent(safeEvent) : null;
 
     await runConversationTurn({
       api,
@@ -750,7 +695,7 @@ async function runConversationTurn({
       event: safeEvent,
       questionText,
       previousSession: existingSession,
-      isFollowUpReply: true
+      isFollowUpReply: replyingToVexa
     });
   },
 
@@ -768,11 +713,11 @@ async function runConversationTurn({
       });
 
     const parsed = parseNoPrefixTrigger(rawBody);
-    const replyingToBot = isReplyToBotMessage(api, safeEvent);
-    const existingSession = findSessionForEvent(safeEvent);
+    const replyingToVexa = isReplyToVexaMessage(safeEvent);
 
-    // Cas 1 : l'utilisateur répond directement à un message de VEXA AI (ou à sa session active) sans écrire "vexa"
-    if (replyingToBot || (safeEvent.messageReply && existingSession && !parsed.matched)) {
+    // Uniquement si l'utilisateur répond directement à un message envoyé par la commande vexa
+    if (replyingToVexa) {
+      const existingSession = findSessionForEvent(safeEvent);
       const textToSend = parsed.matched ? parsed.rest : rawBody;
       await runConversationTurn({
         api,
@@ -785,15 +730,15 @@ async function runConversationTurn({
       return;
     }
 
-    // Cas 2 : l'utilisateur écrit "vexa ..." (avec ou sans image / réponse à une image)
+    // Sinon, uniquement si la commande "vexa ..." est explicitement appelée
     if (parsed.matched || (hasOwnImages && /^vexa\b/i.test(rawBody))) {
       await runConversationTurn({
         api,
         message,
         event: safeEvent,
         questionText: parsed.rest,
-        previousSession: existingSession,
-        isFollowUpReply: Boolean(safeEvent.messageReply && existingSession)
+        previousSession: null,
+        isFollowUpReply: false
       });
     }
   }
