@@ -1,14 +1,20 @@
 const axios = require("axios");
 
-const MAX_MESSAGE_LENGTH = 3500;
+const MAX_MESSAGE_LENGTH = 1800;
+const CHUNK_DELAY_MS = 600;
 
 function safeStr(val) {
 	if (val === null || val === undefined) return "";
 	return String(val).trim();
 }
 
+function sleep(ms) {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function splitLongText(text, limit = MAX_MESSAGE_LENGTH) {
-	const clean = String(text || "");
+	const clean = String(text || "").replace(/\r\n/g, "\n").trim();
+	if (!clean) return [];
 	if (clean.length <= limit) return [clean];
 
 	const chunks = [];
@@ -17,19 +23,21 @@ function splitLongText(text, limit = MAX_MESSAGE_LENGTH) {
 
 	for (const line of lines) {
 		if (line.length > limit) {
-			if (current) {
+			if (current.trim()) {
 				chunks.push(current.trim());
 				current = "";
 			}
 			for (let i = 0; i < line.length; i += limit) {
-				chunks.push(line.slice(i, i + limit));
+				chunks.push(line.slice(i, i + limit).trim());
 			}
 			continue;
 		}
 
 		const candidate = current ? `${current}\n${line}` : line;
 		if (candidate.length > limit) {
-			chunks.push(current.trim());
+			if (current.trim()) {
+				chunks.push(current.trim());
+			}
 			current = line;
 		} else {
 			current = candidate;
@@ -40,7 +48,7 @@ function splitLongText(text, limit = MAX_MESSAGE_LENGTH) {
 		chunks.push(current.trim());
 	}
 
-	return chunks;
+	return chunks.filter(Boolean);
 }
 
 function parseQuery(rawInput) {
@@ -67,8 +75,8 @@ async function fetchFromLrclib({ artist, title, raw }) {
 		if (artist && title) {
 			const res = await axios.get("https://lrclib.net/api/get", {
 				params: { artist_name: artist, track_name: title },
-				timeout: 10000,
-				headers: { "User-Agent": "GoatBot-Lyrics/1.0" }
+				timeout: 12000,
+				headers: { "User-Agent": "GoatBot-Lyrics/1.2" }
 			});
 			const plain = safeStr(res?.data?.plainLyrics);
 			if (plain) {
@@ -83,8 +91,8 @@ async function fetchFromLrclib({ artist, title, raw }) {
 
 		const searchRes = await axios.get("https://lrclib.net/api/search", {
 			params: { q: raw },
-			timeout: 10000,
-			headers: { "User-Agent": "GoatBot-Lyrics/1.0" }
+			timeout: 12000,
+			headers: { "User-Agent": "GoatBot-Lyrics/1.2" }
 		});
 		const list = Array.isArray(searchRes?.data) ? searchRes.data : [];
 		const match = list.find((item) => safeStr(item?.plainLyrics));
@@ -106,8 +114,8 @@ async function fetchFromLyricsOvh({ artist, title }) {
 	try {
 		const url = `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`;
 		const res = await axios.get(url, {
-			timeout: 10000,
-			headers: { "User-Agent": "GoatBot-Lyrics/1.0" }
+			timeout: 12000,
+			headers: { "User-Agent": "GoatBot-Lyrics/1.2" }
 		});
 		const lyrics = safeStr(res?.data?.lyrics);
 		if (lyrics) {
@@ -147,13 +155,13 @@ module.exports = {
 	config: {
 		name: "lyrics",
 		aliases: ["ly", "paroles"],
-		version: "1.1",
+		version: "1.2",
 		author: "国︱PEDRI ぐ條",
 		countDown: 5,
 		role: 0,
 		description: {
-			en: "Get the lyrics of a song",
-			fr: "Récupérer les paroles d'une chanson"
+			en: "Get the full lyrics of a song across multiple messages if needed",
+			fr: "Récupérer les paroles complètes d'une chanson en plusieurs messages si besoin"
 		},
 		category: "media",
 		guide: {
@@ -165,17 +173,19 @@ module.exports = {
 	langs: {
 		en: {
 			noQuery: "❌ Please provide a song name or reply to a message.\nType `%1 help` for usage examples.",
-			searching: "🎶 *Lyrics is searching for your lyrics for* **%1**...",
+			searching: "🎶 *Searching lyrics for* **%1**...",
 			notFound: "❌ No lyrics found for **%1**.",
 			errorFetch: "❌ Unable to fetch lyrics right now. Please try again later.",
-			header: "🎵 **%1** — *%2*\n📌 Source: %3\n━━━━━━━━━━━━━━\n\n"
+			header: "🎵 **%1** — *%2*\n📌 Source: %3\n━━━━━━━━━━━━━━\n\n",
+			partLabel: "📄 *Part %1/%2*\n\n"
 		},
 		fr: {
 			noQuery: "❌ Indique un nom de chanson ou réponds à un message.\nTape `%1 help` pour voir les exemples.",
-			searching: "🎶 *Lyrics en train de chercher tes paroles pour* **%1**...",
+			searching: "🎶 *Recherche des paroles pour* **%1**...",
 			notFound: "❌ Aucune parole trouvée pour **%1**.",
 			errorFetch: "❌ Impossible de récupérer les paroles pour le moment, réessaie plus tard.",
-			header: "🎵 **%1** — *%2*\n📌 Source : %3\n━━━━━━━━━━━━━━\n\n"
+			header: "🎵 **%1** — *%2*\n📌 Source : %3\n━━━━━━━━━━━━━━\n\n",
+			partLabel: "📄 *Suite (%1/%2)*\n\n"
 		}
 	},
 
@@ -212,11 +222,20 @@ module.exports = {
 			}
 
 			const header = getLang("header", result.title, result.artist, result.source);
-			const fullText = `${header}${result.lyrics}`;
-			const parts = splitLongText(fullText);
+			const lyricChunks = splitLongText(result.lyrics, MAX_MESSAGE_LENGTH - header.length);
+			const totalParts = lyricChunks.length;
 
-			for (const part of parts) {
-				await message.reply(part);
+			for (let i = 0; i < totalParts; i++) {
+				const chunk = lyricChunks[i];
+				const msgContent =
+					i === 0
+						? `${header}${totalParts > 1 ? getLang("partLabel", 1, totalParts) : ""}${chunk}`
+						: `${getLang("partLabel", i + 1, totalParts)}${chunk}`;
+
+				await message.reply(msgContent);
+				if (i < totalParts - 1) {
+					await sleep(CHUNK_DELAY_MS);
+				}
 			}
 
 			unsendSafe(api, loadingMessageID);
@@ -227,4 +246,4 @@ module.exports = {
 		}
 	}
 };
-           
+		
