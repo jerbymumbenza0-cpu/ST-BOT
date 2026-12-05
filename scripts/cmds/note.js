@@ -1,179 +1,291 @@
-
 const { getPrefix } = global.utils;
 
-module.exports = {
-    config: {
-        name: "note",
-        aliases: [],
-        version: "2.4.73",
-        author: "Sheikh Tamim",
-        countDown: 3,
-        role: 2,
-        description: "Advanced Facebook Messenger notes management with enhanced features",
-        category: "owner",
-        guide: {
-            en: "{pn} create <text> [options] - Create note with options\n{pn} check - Check current note with details\n{pn} update <noteID> <text> - Update existing note\n{pn} delete <noteID> - Delete note with confirmation\n{pn} schedule <text> <hours> - Create note with custom duration\n\nOptions: --privacy=FRIENDS|EVERYONE --duration=hours"
+function safeStr(val) {
+  if (val === null || val === undefined) return "";
+  return String(val).trim();
+}
+
+function getSafePrefix(threadID) {
+  try {
+    return typeof getPrefix === "function" ? getPrefix(threadID) : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function formatDurationLeft(expiresAt) {
+  const remainingMs = Math.max(0, Number(expiresAt || 0) - Date.now());
+  const totalMinutes = Math.floor(remainingMs / (1000 * 60));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return { hours, minutes };
+}
+
+function formatDateTime(value) {
+  if (!value) return "N/A";
+  const date = typeof value === "number" ? new Date(value) : new Date(value);
+  return Number.isNaN(date.getTime()) ? "N/A" : date.toLocaleString();
+}
+
+async function runNoteCommand({ message, args, api, event }) {
+  const prefix = getSafePrefix(event?.threadID);
+  const safeArgs = Array.isArray(args) ? args : [];
+  const action = safeStr(safeArgs[0]).toLowerCase();
+
+  if (!action) {
+    return message.reply(
+      "📝 **Gestion des Notes Facebook / Messenger**\n\n" +
+        `• \`${prefix}note create <texte> [--privacy=FRIENDS|EVERYONE] [--duration=heures]\`\n` +
+        `• \`${prefix}note check\` — Voir la note active\n` +
+        `• \`${prefix}note update <noteID> <nouveau texte>\` — Modifier une note\n` +
+        `• \`${prefix}note delete <noteID>\` — Supprimer une note\n` +
+        `• \`${prefix}note schedule <texte> <heures>\` — Durée personnalisée (1 à 168h)`
+    );
+  }
+
+  if (!api || !api.note) {
+    return message.reply(
+      "❌ Le module `api.note` n'est pas disponible sur cet account/API."
+    );
+  }
+
+  try {
+    switch (action) {
+      case "create": {
+        const noteArgs = safeArgs.slice(1);
+        if (!noteArgs.length) {
+          return message.reply(
+            `❌ Donne un texte pour la note.\n💡 Exemple : \`${prefix}note create Salut tout le monde --privacy=FRIENDS\``
+          );
         }
-    },
 
-    ST: async function ({ message, args, api, event }) {
-        const action = args[0];
+        let noteText = "";
+        let privacy = "FRIENDS";
+        let durationHours = 24;
 
-        if (!action) {
-            return message.reply(`🚀 Advanced Note Commands:\n\n• ${getPrefix(event.threadID)}note create <text> [--privacy=FRIENDS] - Create note\n• ${getPrefix(event.threadID)}note check - Check note with details\n• ${getPrefix(event.threadID)}note update <id> <text> - Update note\n• ${getPrefix(event.threadID)}note delete <id> - Delete note\n• ${getPrefix(event.threadID)}note schedule <text> <hours> - Custom duration\n\n🔧 Advanced features: Enhanced validation, character counting, expiry tracking`);
-        }
+        for (const rawArg of noteArgs) {
+          const arg = safeStr(rawArg);
+          if (!arg) continue;
 
-        try {
-            // Check if note is available
-            if (!api.note) {
-                return message.reply("❌ Enhanced note features not available. Please ensure note.js is properly loaded.");
+          if (/^--privacy=/i.test(arg)) {
+            const val = safeStr(arg.split("=")[1]).toUpperCase();
+            if (val === "FRIENDS" || val === "EVERYONE") {
+              privacy = val;
+            } else {
+              return message.reply("❌ Confidentialité invalide. Utilise `FRIENDS` ou `EVERYONE`.");
             }
-
-            switch (action.toLowerCase()) {
-                case "create": {
-                    const noteArgs = args.slice(1);
-                    if (noteArgs.length === 0) {
-                        return message.reply("❌ Please provide text for the note!\n💡 Example: note create Hello world --privacy=FRIENDS");
-                    }
-
-                    // Parse options
-                    let noteText = "";
-                    let privacy = "FRIENDS";
-                    let duration = 86400; // 24 hours default
-
-                    for (let i = 0; i < noteArgs.length; i++) {
-                        const arg = noteArgs[i];
-                        if (arg.startsWith("--privacy=")) {
-                            privacy = arg.split("=")[1].toUpperCase();
-                        } else if (arg.startsWith("--duration=")) {
-                            const hours = parseInt(arg.split("=")[1]);
-                            if (!isNaN(hours) && hours > 0 && hours <= 168) { // Max 7 days
-                                duration = hours * 3600;
-                            }
-                        } else {
-                            noteText += arg + " ";
-                        }
-                    }
-
-                    noteText = noteText.trim();
-                    if (!noteText) {
-                        return message.reply("❌ Please provide text for the note!");
-                    }
-
-
-
-                    const result = await new Promise((resolve, reject) => {
-                        api.note.createAdvanced(noteText, { privacy, duration }, (err, data) => {
-                            if (err) reject(err);
-                            else resolve(data);
-                        });
-                    });
-
-                    let responseText = `✅ Enhanced Note Created!\n\n📝 Note ID: ${result.id}\n📄 Text: ${noteText}\n📊 Characters: ${result.characterCount}/280\n🔒 Privacy: ${privacy}\n⏰ Duration: ${duration/3600} hours`;
-
-                    if (result.expiresAt) {
-                        responseText += `\n📅 Expires: ${new Date(result.expiresAt).toLocaleString()}`;
-                    }
-
-                    return message.reply(responseText);
-                }
-
-                case "check": {
-
-
-                    const result = await new Promise((resolve, reject) => {
-                        api.note.checkAdvanced((err, data) => {
-                            if (err) reject(err);
-                            else resolve(data);
-                        });
-                    });
-
-                    if (!result.hasActiveNote) {
-                        return message.reply(`📝 No Active Note Found\n\n👤 User ID: ${result.userId}\n🕒 Checked at: ${new Date(result.timestamp).toLocaleString()}\n\n💡 Use "${getPrefix(event.threadID)}note create <text>" to create a new note`);
-                    }
-
-                    const note = result.note;
-                    const timeLeft = result.expiresAt ? Math.max(0, result.expiresAt - Date.now()) : 0;
-                    const hoursLeft = Math.floor(timeLeft / (1000 * 60 * 60));
-                    const minutesLeft = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
-
-                    let responseText = `📝 Current Active Note:\n\n🆔 ID: ${note.id}\n📄 Text: ${note.description}\n🔒 Privacy: ${note.privacy}\n⏰ Created: ${new Date(note.created_time * 1000).toLocaleString()}`;
-
-                    if (result.expiresAt) {
-                        responseText += `\n📅 Expires: ${new Date(result.expiresAt).toLocaleString()}`;
-                        if (timeLeft > 0) {
-                            responseText += `\n⏳ Time left: ${hoursLeft}h ${minutesLeft}m`;
-                        }
-                    }
-
-                    return message.reply(responseText);
-                }
-
-                case "update": {
-                    const noteID = args[1];
-                    const newText = args.slice(2).join(" ");
-
-                    if (!noteID || !newText) {
-                        return message.reply("❌ Please provide both note ID and new text!\n💡 Example: note update <noteID> <new text>");
-                    }
-
-
-
-                    const result = await new Promise((resolve, reject) => {
-                        api.note.update(noteID, newText, (err, data) => {
-                            if (err) reject(err);
-                            else resolve(data);
-                        });
-                    });
-
-                    return message.reply(`✅ Note Updated Successfully!\n\n🆔 New Note ID: ${result.created.id}\n📄 New Text: ${newText}\n📊 Characters: ${newText.length}/280\n⏰ Updated: ${new Date(result.updatedAt).toLocaleString()}`);
-                }
-
-                case "delete": {
-                    const noteID = args[1];
-                    if (!noteID) {
-                        return message.reply("❌ Please provide the note ID to delete!\n💡 Example: note delete <noteID>");
-                    }
-
-
-
-                    const result = await new Promise((resolve, reject) => {
-                        api.note.deleteAdvanced(noteID, (err, data) => {
-                            if (err) reject(err);
-                            else resolve(data);
-                        });
-                    });
-
-                    return message.reply(`✅ Note Deleted Successfully!\n\n🗑️ Note ID: ${noteID}\n⏰ Deleted at: ${new Date(result.deletedAt).toLocaleString()}`);
-                }
-
-                case "schedule": {
-                    const noteText = args.slice(1, -1).join(" ");
-                    const hours = parseInt(args[args.length - 1]);
-
-                    if (!noteText || isNaN(hours) || hours <= 0 || hours > 168) {
-                        return message.reply("❌ Invalid input!\n💡 Example: note schedule Hello world 12\n⚠️ Duration must be between 1-168 hours (7 days max)");
-                    }
-
-
-
-                    const duration = hours * 3600; // Convert to seconds
-                    const result = await new Promise((resolve, reject) => {
-                        api.note.createAdvanced(noteText, { duration }, (err, data) => {
-                            if (err) reject(err);
-                            else resolve(data);
-                        });
-                    });
-
-                    return message.reply(`✅ Scheduled Note Created!\n\n📝 Note ID: ${result.id}\n📄 Text: ${noteText}\n⏰ Duration: ${hours} hours\n📅 Expires: ${new Date(result.expiresAt).toLocaleString()}\n📊 Characters: ${result.characterCount}/280`);
-                }
-
-                default:
-                    return message.reply("❌ Invalid action! Use: create, check, update, delete, or schedule");
+          } else if (/^--duration=/i.test(arg)) {
+            const hours = parseInt(arg.split("=")[1], 10);
+            if (!Number.isInteger(hours) || hours < 1 || hours > 168) {
+              return message.reply("❌ La durée doit être un nombre d'heures entre 1 et 168 (7 jours max).");
             }
-        } catch (error) {
-            console.error("NotesV2 Error:", error);
-            return message.reply(`❌ An error occurred: ${error.message}\n\n💡 Tips:\n• Check if the note ID is correct\n• Ensure text is under 280 characters\n• Verify your account has permission to create notes`);
+            durationHours = hours;
+          } else {
+            noteText += `${arg} `;
+          }
         }
+
+        noteText = noteText.trim();
+        if (!noteText) {
+          return message.reply("❌ Donne un texte valide pour la note.");
+        }
+        if (noteText.length > 280) {
+          return message.reply(`❌ Texte trop long (${noteText.length}/280 caractères max).`);
+        }
+
+        const duration = durationHours * 3600;
+        const result = await new Promise((resolve, reject) => {
+          api.note.createAdvanced(noteText, { privacy, duration }, (err, data) => {
+            if (err) reject(err);
+            else resolve(data || {});
+          });
+        });
+
+        const charCount = result.characterCount ?? noteText.length;
+        let replyText =
+          "✅ **Note Facebook / Messenger créée !**\n\n" +
+          `🆔 ID : ${result.id || "N/A"}\n` +
+          `📄 Texte : ${noteText}\n` +
+          `📊 Caractères : ${charCount}/280\n` +
+          `🔒 Visibilité : ${privacy}\n` +
+          `⏰ Durée : ${durationHours}h`;
+
+        if (result.expiresAt) {
+          replyText += `\n📅 expire le : ${formatDateTime(result.expiresAt)}`;
+        }
+
+        return message.reply(replyText);
+      }
+
+      case "check": {
+        const result = await new Promise((resolve, reject) => {
+          api.note.checkAdvanced((err, data) => {
+            if (err) reject(err);
+            else resolve(data || {});
+          });
+        });
+
+        if (!result.hasActiveNote || !result.note) {
+          return message.reply(
+            "📝 **Aucune note active**\n\n" +
+              `👤 Compte : ${result.userId || "N/A"}\n` +
+              `🕒 Vérifié : ${formatDateTime(result.timestamp || Date.now())}\n\n` +
+              `💡 Utilise \`${prefix}note create <texte>\` pour en publier une.`
+          );
+        }
+
+        const note = result.note;
+        const { hours, minutes } = formatDurationLeft(result.expiresAt);
+        const createdTimestamp = note.created_time ? Number(note.created_time) * 1000 : null;
+
+        let replyText =
+          "📝 **Note active**\n\n" +
+          `🆔 ID : ${note.id || "N/A"}\n` +
+          `📄 Texte : ${note.description || ""}\n` +
+          `🔒 Visibilité : ${note.privacy || "N/A"}\n` +
+          `⏰ Créée le : ${formatDateTime(createdTimestamp)}`;
+
+        if (result.expiresAt) {
+          replyText += `\n📅 Expire le : ${formatDateTime(result.expiresAt)}`;
+          if (Number(result.expiresAt) > Date.now()) {
+            replyText += `\n⏳ Temps restant : ${hours}h ${minutes}m`;
+          }
+        }
+
+        return message.reply(replyText);
+      }
+
+      case "update": {
+        const noteID = safeStr(safeArgs[1]);
+        const newText = safeStr(safeArgs.slice(2).join(" "));
+
+        if (!noteID || !newText) {
+          return message.reply(
+            `❌ Indique l'ID de la note et le nouveau texte.\n💡 Exemple : \`${prefix}note update <noteID> Nouveau texte\``
+          );
+        }
+        if (newText.length > 280) {
+          return message.reply(`❌ Texte trop long (${newText.length}/280 caractères max).`);
+        }
+
+        const result = await new Promise((resolve, reject) => {
+          api.note.update(noteID, newText, (err, data) => {
+            if (err) reject(err);
+            else resolve(data || {});
+          });
+        });
+
+        const updatedId = result.created?.id || result.id || noteID;
+        const updatedAt = result.updatedAt || Date.now();
+
+        return message.reply(
+          "✅ **Note mise à jour !**\n\n" +
+            `🆔 ID : ${updatedId}\n` +
+            `📄 Texte : ${newText}\n` +
+            `📊 Caractères : ${newText.length}/280\n` +
+            `⏰ Modifiée le : ${formatDateTime(updatedAt)}`
+        );
+      }
+
+      case "delete": {
+        const noteID = safeStr(safeArgs[1]);
+        if (!noteID) {
+          return message.reply(
+            `❌ Indique l'ID de la note à supprimer.\n💡 Exemple : \`${prefix}note delete <noteID>\``
+          );
+        }
+
+        const result = await new Promise((resolve, reject) => {
+          api.note.deleteAdvanced(noteID, (err, data) => {
+            if (err) reject(err);
+            else resolve(data || {});
+          });
+        });
+
+        return message.reply(
+          "🗑️ **Note supprimée !**\n\n" +
+            `🆔 ID : ${noteID}\n` +
+            `⏰ Supprimée le : ${formatDateTime(result.deletedAt || Date.now())}`
+        );
+      }
+
+      case "schedule": {
+        const rawHours = safeArgs[safeArgs.length - 1];
+        const hours = parseInt(safeStr(rawHours), 10);
+        const noteText = safeStr(safeArgs.slice(1, -1).join(" "));
+
+        if (!noteText || !Number.isInteger(hours) || hours < 1 || hours > 168) {
+          return message.reply(
+            `❌ Format invalide.\n💡 Exemple : \`${prefix}note schedule Bonne soirée 12\`\n⚠️ Durée autorisée : 1 à 168 heures (7 jours max).`
+          );
+        }
+        if (noteText.length > 280) {
+          return message.reply(`❌ Texte trop long (${noteText.length}/280 caractères max).`);
+        }
+
+        const duration = hours * 3600;
+        const result = await new Promise((resolve, reject) => {
+          api.note.createAdvanced(noteText, { duration }, (err, data) => {
+            if (err) reject(err);
+            else resolve(data || {});
+          });
+        });
+
+        const charCount = result.characterCount ?? noteText.length;
+
+        return message.reply(
+          "⏰ **Note programmée créée !**\n\n" +
+            `🆔 ID : ${result.id || "N/A"}\n` +
+            `📄 Texte : ${noteText}\n` +
+            `⏳ Durée : ${hours}h\n` +
+            `📅 Expire le : ${formatDateTime(result.expiresAt)}\n` +
+            `📊 Caractères : ${charCount}/280`
+        );
+      }
+
+      default:
+        return message.reply(
+          "❌ Action inconnue. Utilise : `create`, `check`, `update`, `delete` ou `schedule`."
+        );
     }
+  } catch (error) {
+    console.error("NOTE CMD ERROR:", error);
+    return message.reply(
+      `❌ Erreur lors de l'opération : ${safeStr(error?.message) || "erreur inconnue"}\n\n` +
+        "💡 Vérifie :\n" +
+        "• Que l'ID de la note est exact\n" +
+        "• Que le texte ne dépasse pas 280 caractères\n" +
+        "• Que le compte connecté a bien accès aux notes Messenger"
+    );
+  }
+}
+
+module.exports = {
+  config: {
+    name: "note",
+    aliases: [],
+    version: "2.4.74",
+    author: "Sheikh Tamim",
+    countDown: 3,
+    role: 2,
+    description: "Gérer les notes Facebook / Messenger du compte bot",
+    category: "owner",
+    guide: {
+      fr:
+        "{pn} create <texte> [--privacy=FRIENDS|EVERYONE] [--duration=heures]\n" +
+        "{pn} check\n" +
+        "{pn} update <noteID> <texte>\n" +
+        "{pn} delete <noteID>\n" +
+        "{pn} schedule <texte> <heures>"
+    }
+  },
+
+  onStart: async function ({ message, args, api, event }) {
+    return runNoteCommand({ message, args, api, event });
+  },
+
+  ST: async function ({ message, args, api, event }) {
+    return runNoteCommand({ message, args, api, event });
+  }
 };
+              
