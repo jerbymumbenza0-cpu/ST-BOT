@@ -1,9 +1,48 @@
 const axios = require("axios");
 
+const RANDOM_EMOJIS = [
+  "😂", "😍", "🥰", "😋", "🤩", "🥱", "😐", "😜", "😎", "😏",
+  "🥳", "🤗", "😚", "🥺", "😅", "🤪", "😇", "😈", "🤭", "🤡",
+  "😬", "🤤", "😷", "🥴", "😯", "🤓", "🙄", "😓", "😢", "😳",
+  "😭", "🙃", "😆", "😞", "🤑", "🤥", "😧", "🥵", "🫠", "🫣",
+  "🧑‍🚀"
+];
+
+const API_URL = "https://rest-nyx-apis-production.up.railway.app/api/emojimix";
+
+function safeStr(val) {
+  if (val === null || val === undefined) return "";
+  return String(val).trim();
+}
+
+function extractImageUrl(data) {
+  if (!data || typeof data !== "object") return "";
+  return safeStr(
+    data.url ||
+      data.imageUrl ||
+      data.image_url ||
+      data.result?.url ||
+      data.data?.url
+  );
+}
+
+async function resolveImageAttachment(imageUrl) {
+  if (global?.utils && typeof global.utils.getStreamFromURL === "function") {
+    return await global.utils.getStreamFromURL(imageUrl);
+  }
+
+  const res = await axios.get(imageUrl, {
+    responseType: "stream",
+    timeout: 20000,
+    headers: { "User-Agent": "Mozilla/5.0" }
+  });
+  return res.data;
+}
+
 module.exports = {
   config: {
     name: "mix",
-    version: "1.7",
+    version: "1.8",
     author: "NTKhang (Modified by Bokkor)",
     countDown: 5,
     role: 0,
@@ -24,45 +63,52 @@ module.exports = {
   },
 
   onStart: async function ({ message, args, getLang }) {
-    const randomEmojiList = [
-      "😂", "😍", "🥰", "😋", "🤩", "🥱", "😐", "😜", "😎", "😏",
-      "🥳", "🤗", "😚", "🥺", "😅", "🤪", "😇", "😈", "🤭", "🤡",
-      "😬", "🤤", "😷", "🥴", "😯", "🤓", "🙄", "😓", "😢", "😳",
-      "😭", "🙃", "😆", "😞", "🤑", "🤥", "😧", "🥵", "🫠", "🫣",
-      "🧑‍🚀"
-    ];
+    const safeArgs = Array.isArray(args) ? args : [];
+    let emoji1 = "";
+    let emoji2 = "";
 
-    // যদি "-r" দেয়া থাকে, র‌্যান্ডম ইমোজি মিক্স করবে
-    let emoji1, emoji2, api;
-
-    if (args[0] === "-r") {
-      emoji1 = randomEmojiList[Math.floor(Math.random() * randomEmojiList.length)];
-      emoji2 = randomEmojiList[Math.floor(Math.random() * randomEmojiList.length)];
-      api = "https://rest-nyx-apis-production.up.railway.app/api/emojimix";
+    if (safeStr(safeArgs[0]).toLowerCase() === "-r") {
+      emoji1 = RANDOM_EMOJIS[Math.floor(Math.random() * RANDOM_EMOJIS.length)];
+      emoji2 = RANDOM_EMOJIS[Math.floor(Math.random() * RANDOM_EMOJIS.length)];
     } else {
-      emoji1 = args[0];
-      emoji2 = args[1];
-      if (!emoji1 || !emoji2) return message.SyntaxError();
-      api = "https://rest-nyx-apis-production.up.railway.app/api/emojimix";
+      emoji1 = safeStr(safeArgs[0]);
+      emoji2 = safeStr(safeArgs[1]);
+
+      if (!emoji1 || !emoji2) {
+        if (typeof message?.SyntaxError === "function") {
+          return message.SyntaxError();
+        }
+        return message.reply(
+          "⚠️ Usage : `mix <emoji1> <emoji2>` ou `mix -r`"
+        );
+      }
     }
 
     try {
-      const res = await axios.get(
-        `${api}?one=${encodeURIComponent(emoji1)}&two=${encodeURIComponent(emoji2)}`
-      );
+      const res = await axios.get(API_URL, {
+        params: { one: emoji1, two: emoji2 },
+        timeout: 20000,
+        headers: { "User-Agent": "Mozilla/5.0" }
+      });
 
-      const imageUrl = res.data.url;
-      if (!imageUrl) return message.reply(getLang("error", emoji1, emoji2));
+      const imageUrl = extractImageUrl(res?.data);
+      if (!imageUrl) {
+        return await message.reply(getLang("error", emoji1, emoji2));
+      }
 
-      const imgStream = await global.utils.getStreamFromURL(imageUrl);
+      const imgStream = await resolveImageAttachment(imageUrl);
+      if (!imgStream) {
+        return await message.reply(getLang("error", emoji1, emoji2));
+      }
 
-      message.reply({
+      return await message.reply({
         body: getLang("success", emoji1, emoji2),
         attachment: imgStream
       });
-
     } catch (e) {
-      message.reply(getLang("error", emoji1, emoji2));
+      console.error("MIX ERROR:", e?.response?.data || e?.message || e);
+      return await message.reply(getLang("error", emoji1, emoji2));
     }
   }
 };
+    
