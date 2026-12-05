@@ -54,8 +54,10 @@ async function handleTikTok({ message, args }) {
   try {
     const rawQuery = args.join(" ").trim();
     if (!rawQuery) {
-      return message.reply("⚡ Ajoute un mot-clé ! Exemple : pp pedri edit");
+      return message.reply("⚡ Ajoute un mot-clé ! Exemple : tt pedri edit");
     }
+
+    await message.reply(`🌐 Recherche TikTok pour « ${rawQuery} »...`);
 
     const queryKey = normalizeQuery(rawQuery);
     const apiUrl = `https://azadx69x-all-apis-top.vercel.app/api/tiktok?query=${encodeURIComponent(rawQuery)}`;
@@ -103,7 +105,7 @@ async function handleTikTok({ message, args }) {
 
       const body = [
         "────────────────────",
-        "  ⚡ VIDÉO SUCCÈS ⚡",
+        "⚡ VIDÉO SUCCÈS ⚡",
         "────────────────────",
         "",
         `🎬 Titre : ${cleanTitle}`,
@@ -112,7 +114,7 @@ async function handleTikTok({ message, args }) {
         "",
         `♡ ${likes}   •   💬 ${comments}   •   ⇄ ${shares}`,
         "────────────────────",
-        " ⚡ Powered by PEDRI",
+        "⚡ Powered by PEDRI",
         "────────────────────",
       ].join("\n");
 
@@ -135,7 +137,7 @@ module.exports = {
   config: {
     name: "tiktok",
     aliases: ["tt"],
-    version: "2.7",
+    version: "2.9",
     author: "国︱PEDRI ぐ條",
     role: 0,
     shortDescription: "Envoie une vidéo TikTok variée par recherche avec statistiques",
@@ -154,4 +156,4 @@ module.exports = {
     return handleTikTok({ message, args });
   },
 };
-                
+  
