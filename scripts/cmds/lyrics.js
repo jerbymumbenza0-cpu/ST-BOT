@@ -148,7 +148,7 @@ module.exports = {
 		name: "lyrics",
 		aliases: ["ly", "paroles"],
 		version: "1.1",
-		author: "GoatBot",
+		author: "国︱PEDRI ぐ條",
 		countDown: 5,
 		role: 0,
 		description: {
