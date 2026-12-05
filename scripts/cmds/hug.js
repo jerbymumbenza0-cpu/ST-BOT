@@ -1,30 +1,55 @@
+const axios = require("axios");
 const fs = require("fs-extra");
 const path = require("path");
 const { createCanvas, loadImage } = require("canvas");
 
 const BG_URL = "https://files.catbox.moe/qxovn9.jpg";
-const FB_TOKEN = "6628568379%7Cc1e620fa708a1d5696fb991c1bde5662";
+const FB_TOKEN = "6628568379|c1e620fa708a1d5696fb991c1bde5662";
+
+async function fetchImageBuffer(src) {
+  const res = await axios.get(String(src), {
+    responseType: "arraybuffer",
+    timeout: 12000,
+    maxRedirects: 5,
+    headers: { "User-Agent": "Mozilla/5.0" }
+  });
+  return Buffer.from(res.data);
+}
+
+async function loadImageSafe(src) {
+  if (!src) return null;
+  try {
+    return await loadImage(src);
+  } catch (_) {
+    try {
+      const buf = await fetchImageBuffer(src);
+      return await loadImage(buf);
+    } catch (_) {
+      return null;
+    }
+  }
+}
 
 async function loadAvatarSafe(uid, usersData, fallbackColor) {
   const candidates = [];
+  const cleanUid = uid ? String(uid).trim() : "";
 
-  if (uid && typeof usersData?.getAvatarUrl === "function") {
+  if (cleanUid && typeof usersData?.getAvatarUrl === "function") {
     try {
-      const url = await usersData.getAvatarUrl(String(uid));
+      const url = await usersData.getAvatarUrl(cleanUid);
       if (url) candidates.push(url);
     } catch (_) {}
   }
 
-  if (uid) {
+  if (cleanUid) {
     candidates.push(
-      `https://graph.facebook.com/${String(uid)}/picture?width=256&height=256&access_token=${FB_TOKEN}`
+      `https://graph.facebook.com/${cleanUid}/picture?width=512&height=512&access_token=${encodeURIComponent(FB_TOKEN)}`
     );
   }
 
   for (const src of candidates) {
-    try {
-      return await loadImage(src);
-    } catch (_) {}
+    const img = await loadImageSafe(src);
+    if (img) return img;
   }
 
   const placeholder = createCanvas(170, 170);
@@ -42,7 +67,7 @@ async function loadAvatarSafe(uid, usersData, fallbackColor) {
 module.exports = {
   config: {
     name: "hug",
-    version: "1.2.0",
+    version: "1.3.0",
     author: "Rakib Adil",
     countDown: 5,
     role: 0,
@@ -54,17 +79,17 @@ module.exports = {
   },
 
   onStart: async function ({ api, message, event, usersData }) {
-    const one = event?.senderID;
-    let two;
+    const one = event?.senderID ? String(event.senderID).trim() : "";
+    let two = "";
 
     const mentions = event?.mentions && typeof event.mentions === "object"
       ? Object.keys(event.mentions)
       : [];
 
     if (mentions.length > 0) {
-      two = mentions[0];
-    } else if (event?.type === "message_reply" && event?.messageReply?.senderID) {
-      two = event.messageReply.senderID;
+      two = String(mentions[0]).trim();
+    } else if (event?.messageReply?.senderID) {
+      two = String(event.messageReply.senderID).trim();
     } else {
       return api.sendMessage(
         "⚠️ Mentionne ou réponds au message d'une personne pour lui faire un câlin.",
@@ -84,7 +109,7 @@ module.exports = {
     const tmpDir = path.join(__dirname, "tmp");
     const outputPath = path.join(
       tmpDir,
-      `hug_${Date.now()}_${String(one)}_${String(two)}.png`
+      `hug_${Date.now()}_${one}_${two}.png`
     );
 
     try {
@@ -93,10 +118,10 @@ module.exports = {
       const canvas = createCanvas(800, 750);
       const ctx = canvas.getContext("2d");
 
-      try {
-        const background = await loadImage(BG_URL);
+      const background = await loadImageSafe(BG_URL);
+      if (background) {
         ctx.drawImage(background, 0, 0, canvas.width, canvas.height);
-      } catch (_) {
+      } else {
         ctx.fillStyle = "#1e293b";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
@@ -146,11 +171,11 @@ module.exports = {
       await fs.remove(outputPath).catch(() => {});
       console.error("HUG COMMAND ERROR:", error);
       return api.sendMessage(
-        "⚠️ Une erreur est survenue, réessaie plus tard.",
+        "⚠️ Une erreur est survenue lors de la génération de l'image, réessaie plus tard.",
         event.threadID,
         event.messageID
       );
     }
   }
 };
-    
+                    
