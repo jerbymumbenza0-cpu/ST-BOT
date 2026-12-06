@@ -4,50 +4,25 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const BASE_EXP_REWARD = 121;
+const BASE_EXP_REWARD = 200;
 const SPEED_BONUS_THRESHOLD_MS = 8_000;
 const HINT_PENALTY_COINS = 150;
 const ROUND_TIMEOUT_MS = 30_000;
-const MENU_TIMEOUT_MS = 45_000;
 const DEFAULT_FLAGS_PER_GAME = 10;
 
-const LEVEL_CONFIGS = {
-  facile: {
-    key: "facile",
-    choice: "1",
-    label: "Facile",
-    stars: "★☆☆",
-    baseCoins: 500,
-    primeCoins: 100,
-    speedCoins: 150,
-    filter: (f) => f.difficulty === 1
-  },
-  moyen: {
-    key: "moyen",
-    choice: "2",
-    label: "Moyen",
-    stars: "★★☆",
-    baseCoins: 750,
-    primeCoins: 250,
-    speedCoins: 250,
-    filter: (f) => f.difficulty === 2
-  },
-  aisy: {
-    key: "aisy",
-    choice: "3",
-    label: "Aisy",
-    stars: "★★★",
-    baseCoins: 1100,
-    primeCoins: 500,
-    speedCoins: 400,
-    filter: (f) => f.difficulty === 3
-  }
+const REWARD_CONFIG = {
+  baseCoins: 2500,
+  primeCoins: 1000,
+  speedCoins: 800,
+  streakStepCoins: 200,
+  maxStreakBonusCoins: 1000
 };
 
 const activeSessions = new Map();
-const pendingMenus = new Map();
 const flagBufferCache = new Map();
-    function randomInt(maxExclusive) {
+const pendingTempFiles = new Set();
+
+function randomInt(maxExclusive) {
   if (maxExclusive <= 0) return 0;
   if (typeof crypto.randomInt === "function") {
     return crypto.randomInt(0, maxExclusive);
@@ -172,53 +147,16 @@ function isRulesArg(arg) {
   return word === "regles" || word === "regle" || word === "rules" || word === "rule" || word === "info";
 }
 
-function parseLevelSelection(rawInput) {
-  const word = normalizeCommandWord(rawInput);
-  if (!word) return null;
-  if (word === "1" || word === "facile" || word === "easy" || word === "debutant") {
-    return LEVEL_CONFIGS.facile;
-  }
-  if (word === "2" || word === "moyen" || word === "medium" || word === "normal") {
-    return LEVEL_CONFIGS.moyen;
-  }
-  if (word === "3" || word === "aisy" || word === "hard" || word === "difficile") {
-    return LEVEL_CONFIGS.aisy;
-  }
-  return null;
-}
-
-function buildLevelMenuMessage(roundsCount) {
-  const f = LEVEL_CONFIGS.facile;
-  const m = LEVEL_CONFIGS.moyen;
-  const a = LEVEL_CONFIGS.aisy;
-
-  return (
-    `🎮 **CHOISIS TON NIVEAU (${roundsCount} drapeaux)**\n` +
-    `Réponds à ce message avec **1**, **2** ou **3** (ou le nom du niveau) :\n\n` +
-    `**1️⃣ ${f.label}** (${f.stars})\n` +
-    `▸ Base : **+${formatMoney(f.baseCoins)}** • Prime : **+${formatMoney(f.primeCoins)}** • Éclair <8s : **+${formatMoney(f.speedCoins)}**\n\n` +
-    `**2️⃣ ${m.label}** (${m.stars})\n` +
-    `▸ Base : **+${formatMoney(m.baseCoins)}** • Prime : **+${formatMoney(m.primeCoins)}** • Éclair <8s : **+${formatMoney(m.speedCoins)}**\n\n` +
-    `**3️⃣ ${a.label}** (${a.stars})\n` +
-    `▸ Base : **+${formatMoney(a.baseCoins)}** • Prime : **+${formatMoney(a.primeCoins)}** • Éclair <8s : **+${formatMoney(a.speedCoins)}**\n\n` +
-    `💡 Tape \`flag regles\` pour voir toutes les règles • Tape **fin** pour annuler.`
-  );
-}
-
 function buildRulesMessage(prefix = "flag") {
-  const f = LEVEL_CONFIGS.facile;
-  const m = LEVEL_CONFIGS.moyen;
-  const a = LEVEL_CONFIGS.aisy;
+  const r = REWARD_CONFIG;
 
   return (
     `📖 **RÈGLES DU JEU — FLAG GAME**\n` +
-    `▸ **Lancer :** \`${prefix}\` ou \`${prefix} 5\` ouvre le menu des niveaux, ou lance directement \`${prefix} facile\`, \`${prefix} moyen\`, \`${prefix} aisy\`.\n` +
+    `▸ **Lancer :** \`${prefix}\` lance directement une partie de **${DEFAULT_FLAGS_PER_GAME} drapeaux** choisis aléatoirement.\n` +
     `▸ **Temps :** 30 secondes maximum par drapeau.\n\n` +
-    `💰 **Niveaux, bonus & primes :**\n` +
-    `• **Facile** : Base **+${formatMoney(f.baseCoins)}** + Prime **+${formatMoney(f.primeCoins)}** + Éclair **+${formatMoney(f.speedCoins)}**\n` +
-    `• **Moyen** : Base **+${formatMoney(m.baseCoins)}** + Prime **+${formatMoney(m.primeCoins)}** + Éclair **+${formatMoney(m.speedCoins)}**\n` +
-    `• **Aisy** : Base **+${formatMoney(a.baseCoins)}** + Prime **+${formatMoney(a.primeCoins)}** + Éclair **+${formatMoney(a.speedCoins)}**\n` +
-    `• **Série** (dès 3 bonnes réponses d'affilée) : jusqu'à **+500$** de bonus.\n\n` +
+    `💰 **Gains :**\n` +
+    `• Base **+${formatMoney(r.baseCoins)}** + Prime **+${formatMoney(r.primeCoins)}** + Éclair (<8s) **+${formatMoney(r.speedCoins)}**\n` +
+    `• **Série** (dès 3 bonnes réponses d'affilée) : jusqu'à **+${formatMoney(r.maxStreakBonusCoins)}** de bonus.\n\n` +
     `✍️ **Fautes d'orthographe & indices :**\n` +
     `• Accents, majuscules, abréviations courantes et petites fautes de frappe sont tolérés.\n` +
     `• Tape **indice** (-${formatMoney(HINT_PENALTY_COINS)}) pour obtenir continent + lettres ; tape **indice** une 2e fois pour plus de lettres.\n` +
@@ -303,8 +241,8 @@ function isAnswerMatch(rawGuess, rawExpected) {
   }
 
   return { matched: false, typo: false };
-    }
-      function drawStar(ctx, cx, cy, spikes, outerRadius, innerRadius, color) {
+}
+  function drawStar(ctx, cx, cy, spikes, outerRadius, innerRadius, color) {
   let rot = (Math.PI / 2) * 3;
   const step = Math.PI / spikes;
 
@@ -362,35 +300,29 @@ function drawNordicCross(ctx, x, y, w, h, bg, outerCross, innerCross) {
 }
 
 const LOCAL_FLAGS = [
-  // Facile (difficulty: 1)
   {
     country: "France",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#0055A4", "#FFFFFF", "#EF4135")
   },
   {
     country: "Italie",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#009246", "#FFFFFF", "#CE2B37")
   },
   {
     country: "Belgique",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#000000", "#FDDA24", "#EF3340")
   },
   {
     country: "Allemagne",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => drawThreeHorizontal(ctx, x, y, w, h, "#000000", "#DD0000", "#FFCE00")
   },
   {
     country: "Espagne",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#AA151B";
       ctx.fillRect(x, y, w, h);
@@ -401,7 +333,6 @@ const LOCAL_FLAGS = [
   {
     country: "Suisse",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#D52B1E";
       ctx.fillRect(x, y, w, h);
@@ -417,7 +348,6 @@ const LOCAL_FLAGS = [
   {
     country: "Ukraine",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#0057B7";
       ctx.fillRect(x, y, w, h / 2);
@@ -428,7 +358,6 @@ const LOCAL_FLAGS = [
   {
     country: "Pologne",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#FFFFFF";
       ctx.fillRect(x, y, w, h / 2);
@@ -439,25 +368,21 @@ const LOCAL_FLAGS = [
   {
     country: "Autriche",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => drawThreeHorizontal(ctx, x, y, w, h, "#ED2939", "#FFFFFF", "#ED2939")
   },
   {
     country: "Islande",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => drawNordicCross(ctx, x, y, w, h, "#02529C", "#FFFFFF", "#DC1E35")
   },
   {
     country: "Luxembourg",
     continent: "Europe",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => drawThreeHorizontal(ctx, x, y, w, h, "#ED2939", "#FFFFFF", "#00A1DE")
   },
   {
     country: "Maroc",
     continent: "Afrique",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#C1272D";
       ctx.fillRect(x, y, w, h);
@@ -485,7 +410,6 @@ const LOCAL_FLAGS = [
   {
     country: "Algérie",
     continent: "Afrique",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#006233";
       ctx.fillRect(x, y, w / 2, h);
@@ -508,7 +432,6 @@ const LOCAL_FLAGS = [
   {
     country: "Tunisie",
     continent: "Afrique",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#E70013";
       ctx.fillRect(x, y, w, h);
@@ -533,7 +456,6 @@ const LOCAL_FLAGS = [
   {
     country: "Sénégal",
     continent: "Afrique",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       drawThreeVertical(ctx, x, y, w, h, "#00853F", "#FDEF42", "#E31B23");
       drawStar(ctx, x + w / 2, y + h / 2, 5, Math.min(w, h) * 0.16, Math.min(w, h) * 0.065, "#00853F");
@@ -542,13 +464,11 @@ const LOCAL_FLAGS = [
   {
     country: "Côte d'Ivoire",
     continent: "Afrique",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#F77F00", "#FFFFFF", "#009E60")
   },
   {
     country: "Cameroun",
     continent: "Afrique",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       drawThreeVertical(ctx, x, y, w, h, "#007A5E", "#CE1126", "#FCD116");
       drawStar(ctx, x + w / 2, y + h / 2, 5, Math.min(w, h) * 0.15, Math.min(w, h) * 0.06, "#FCD116");
@@ -557,7 +477,6 @@ const LOCAL_FLAGS = [
   {
     country: "République Démocratique du Congo",
     continent: "Afrique",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#007FFF";
       ctx.fillRect(x, y, w, h);
@@ -592,7 +511,6 @@ const LOCAL_FLAGS = [
   {
     country: "Brésil",
     continent: "Amérique du Sud",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#009B3A";
       ctx.fillRect(x, y, w, h);
@@ -615,7 +533,6 @@ const LOCAL_FLAGS = [
   {
     country: "Argentine",
     continent: "Amérique du Sud",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       drawThreeHorizontal(ctx, x, y, w, h, "#74ACDF", "#FFFFFF", "#74ACDF");
       ctx.beginPath();
@@ -627,7 +544,6 @@ const LOCAL_FLAGS = [
   {
     country: "Canada",
     continent: "Amérique du Nord",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#FF0000";
       ctx.fillRect(x, y, w * 0.25, h);
@@ -641,7 +557,6 @@ const LOCAL_FLAGS = [
   {
     country: "Costa Rica",
     continent: "Amérique centrale",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#002B7F";
       ctx.fillRect(x, y, w, h);
@@ -654,7 +569,6 @@ const LOCAL_FLAGS = [
   {
     country: "Japon",
     continent: "Asie",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#FFFFFF";
       ctx.fillRect(x, y, w, h);
@@ -667,7 +581,6 @@ const LOCAL_FLAGS = [
   {
     country: "Chine",
     continent: "Asie",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#DE2910";
       ctx.fillRect(x, y, w, h);
@@ -683,7 +596,6 @@ const LOCAL_FLAGS = [
   {
     country: "Vietnam",
     continent: "Asie",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#DA251D";
       ctx.fillRect(x, y, w, h);
@@ -693,7 +605,6 @@ const LOCAL_FLAGS = [
   {
     country: "Indonésie",
     continent: "Asie",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#FF0000";
       ctx.fillRect(x, y, w, h / 2);
@@ -704,7 +615,6 @@ const LOCAL_FLAGS = [
   {
     country: "Bangladesh",
     continent: "Asie",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#006A4E";
       ctx.fillRect(x, y, w, h);
@@ -717,7 +627,6 @@ const LOCAL_FLAGS = [
   {
     country: "Émirats arabes unis",
     continent: "Asie",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       const barW = w * 0.25;
       const rightX = x + barW;
@@ -736,7 +645,6 @@ const LOCAL_FLAGS = [
   {
     country: "Koweït",
     continent: "Asie",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       drawThreeHorizontal(ctx, x, y, w, h, "#007A3D", "#FFFFFF", "#CE1126");
       ctx.beginPath();
@@ -752,7 +660,6 @@ const LOCAL_FLAGS = [
   {
     country: "Australie",
     continent: "Océanie",
-    difficulty: 1,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#00008B";
       ctx.fillRect(x, y, w, h);
@@ -766,47 +673,39 @@ const LOCAL_FLAGS = [
       drawStar(ctx, x + w * 0.75, y + h * 0.75, 5, Math.min(w, h) * 0.08, Math.min(w, h) * 0.035, "#FFFFFF");
     }
   },
-                          // Moyen (difficulty: 2)
-  {
+    {
     country: "Suède",
     continent: "Europe",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawNordicCross(ctx, x, y, w, h, "#006AA7", "#FECC00")
   },
   {
     country: "Finlande",
     continent: "Europe",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawNordicCross(ctx, x, y, w, h, "#FFFFFF", "#003580")
   },
   {
     country: "Norvège",
     continent: "Europe",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawNordicCross(ctx, x, y, w, h, "#BA0C2F", "#FFFFFF", "#00205B")
   },
   {
     country: "Danemark",
     continent: "Europe",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawNordicCross(ctx, x, y, w, h, "#C8102E", "#FFFFFF")
   },
   {
     country: "Pays-Bas",
     continent: "Europe",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawThreeHorizontal(ctx, x, y, w, h, "#AE1C28", "#FFFFFF", "#21468B")
   },
   {
     country: "Irlande",
     continent: "Europe",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#169B62", "#FFFFFF", "#FF883E")
   },
   {
     country: "Portugal",
     continent: "Europe",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#006600";
       ctx.fillRect(x, y, w * 0.4, h);
@@ -821,7 +720,6 @@ const LOCAL_FLAGS = [
   {
     country: "Grèce",
     continent: "Europe",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       const stripeH = h / 9;
       for (let i = 0; i < 9; i++) {
@@ -840,25 +738,21 @@ const LOCAL_FLAGS = [
   {
     country: "Roumanie",
     continent: "Europe",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#002B7F", "#FCD116", "#CE1126")
   },
   {
     country: "Russie",
     continent: "Europe / Asie",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawThreeHorizontal(ctx, x, y, w, h, "#FFFFFF", "#0039A6", "#D52B1E")
   },
   {
     country: "Nigeria",
     continent: "Afrique",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#008751", "#FFFFFF", "#008751")
   },
   {
     country: "Ghana",
     continent: "Afrique",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       drawThreeHorizontal(ctx, x, y, w, h, "#CE1126", "#FCD116", "#006B3F");
       drawStar(ctx, x + w / 2, y + h / 2, 5, Math.min(w, h) * 0.15, Math.min(w, h) * 0.06, "#000000");
@@ -867,19 +761,16 @@ const LOCAL_FLAGS = [
   {
     country: "Mali",
     continent: "Afrique",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#14B53A", "#FCD116", "#CE1126")
   },
   {
     country: "Guinée",
     continent: "Afrique",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#CE1126", "#FCD116", "#009460")
   },
   {
     country: "Égypte",
     continent: "Afrique",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       drawThreeHorizontal(ctx, x, y, w, h, "#CE1126", "#FFFFFF", "#000000");
       ctx.beginPath();
@@ -891,7 +782,6 @@ const LOCAL_FLAGS = [
   {
     country: "Kenya",
     continent: "Afrique",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#000000";
       ctx.fillRect(x, y, w, h * 0.3);
@@ -912,7 +802,6 @@ const LOCAL_FLAGS = [
   {
     country: "Éthiopie",
     continent: "Afrique",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       drawThreeHorizontal(ctx, x, y, w, h, "#078930", "#FCDD09", "#DA121A");
       ctx.beginPath();
@@ -925,7 +814,6 @@ const LOCAL_FLAGS = [
   {
     country: "Colombie",
     continent: "Amérique du Sud",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#FCD116";
       ctx.fillRect(x, y, w, h * 0.5);
@@ -938,13 +826,11 @@ const LOCAL_FLAGS = [
   {
     country: "Pérou",
     continent: "Amérique du Sud",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => drawThreeVertical(ctx, x, y, w, h, "#D91023", "#FFFFFF", "#D91023")
   },
   {
     country: "Jamaïque",
     continent: "Amérique du Nord",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#009B3A";
       ctx.fillRect(x, y, w, h);
@@ -983,7 +869,6 @@ const LOCAL_FLAGS = [
   {
     country: "Mexique",
     continent: "Amérique du Nord",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       drawThreeVertical(ctx, x, y, w, h, "#006847", "#FFFFFF", "#CE1126");
       ctx.beginPath();
@@ -995,7 +880,6 @@ const LOCAL_FLAGS = [
   {
     country: "Turquie",
     continent: "Europe / Asie",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#E30A17";
       ctx.fillRect(x, y, w, h);
@@ -1016,7 +900,6 @@ const LOCAL_FLAGS = [
   {
     country: "Corée du Sud",
     continent: "Asie",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#FFFFFF";
       ctx.fillRect(x, y, w, h);
@@ -1048,7 +931,6 @@ const LOCAL_FLAGS = [
   {
     country: "Inde",
     continent: "Asie",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       drawThreeHorizontal(ctx, x, y, w, h, "#FF9933", "#FFFFFF", "#138808");
       ctx.beginPath();
@@ -1061,7 +943,6 @@ const LOCAL_FLAGS = [
   {
     country: "Thaïlande",
     continent: "Asie",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#A51931";
       ctx.fillRect(x, y, w, h);
@@ -1074,7 +955,6 @@ const LOCAL_FLAGS = [
   {
     country: "Qatar",
     continent: "Asie",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#8D1B3D";
       ctx.fillRect(x, y, w, h);
@@ -1100,7 +980,6 @@ const LOCAL_FLAGS = [
   {
     country: "Bahreïn",
     continent: "Asie",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#CE1126";
       ctx.fillRect(x, y, w, h);
@@ -1126,7 +1005,6 @@ const LOCAL_FLAGS = [
   {
     country: "Nouvelle-Zélande",
     continent: "Océanie",
-    difficulty: 2,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#00247D";
       ctx.fillRect(x, y, w, h);
@@ -1140,12 +1018,9 @@ const LOCAL_FLAGS = [
       drawStar(ctx, x + w * 0.60, y + h * 0.52, 5, Math.min(w, h) * 0.08, Math.min(w, h) * 0.035, "#CC142B");
     }
   },
-
-  // Aisy / Difficile (difficulty: 3)
   {
     country: "Madagascar",
     continent: "Afrique",
-    difficulty: 3,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#FFFFFF";
       ctx.fillRect(x, y, w * 0.34, h);
@@ -1158,7 +1033,6 @@ const LOCAL_FLAGS = [
   {
     country: "Tanzanie",
     continent: "Afrique",
-    difficulty: 3,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#1EB53A";
       ctx.fillRect(x, y, w, h);
@@ -1190,7 +1064,6 @@ const LOCAL_FLAGS = [
   {
     country: "Chili",
     continent: "Amérique du Sud",
-    difficulty: 3,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#FFFFFF";
       ctx.fillRect(x, y, w, h / 2);
@@ -1204,7 +1077,6 @@ const LOCAL_FLAGS = [
   {
     country: "Fidji",
     continent: "Océanie",
-    difficulty: 3,
     draw: (ctx, x, y, w, h) => {
       ctx.fillStyle = "#68BFE3";
       ctx.fillRect(x, y, w, h);
@@ -1221,7 +1093,8 @@ const LOCAL_FLAGS = [
     }
   }
 ];
-               function drawRoundedRect(ctx, x, y, w, h, radius) {
+
+function drawRoundedRect(ctx, x, y, w, h, radius) {
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
   ctx.lineTo(x + w - radius, y);
@@ -1235,8 +1108,8 @@ const LOCAL_FLAGS = [
   ctx.closePath();
 }
 
-function getCachedFlagBuffer(flagItem, roundNum, totalRounds, levelLabel) {
-  const cacheKey = `${flagItem.country}:${roundNum}:${totalRounds}:${levelLabel}`;
+function getCachedFlagBuffer(flagItem, roundNum, totalRounds) {
+  const cacheKey = `${flagItem.country}:${roundNum}:${totalRounds}`;
   if (flagBufferCache.has(cacheKey)) {
     return flagBufferCache.get(cacheKey);
   }
@@ -1259,14 +1132,7 @@ function getCachedFlagBuffer(flagItem, roundNum, totalRounds, levelLabel) {
   ctx.fillStyle = "#F8FAFC";
   ctx.font = "bold 18px Sans";
   ctx.textBaseline = "middle";
-  ctx.fillText(`FLAG GAME • ${levelLabel.toUpperCase()} • ${roundNum}/${totalRounds}`, 34, 37);
-
-  const stars = "★".repeat(flagItem.difficulty) + "☆".repeat(3 - flagItem.difficulty);
-  ctx.fillStyle = "#FACC15";
-  ctx.font = "bold 17px Sans";
-  ctx.textAlign = "right";
-  ctx.fillText(stars, width - 34, 37);
-  ctx.textAlign = "left";
+  ctx.fillText(`FLAG GAME • ${roundNum}/${totalRounds} • 30S`, 34, 37);
 
   const flagX = 40;
   const flagY = 74;
@@ -1298,22 +1164,21 @@ function getCachedFlagBuffer(flagItem, roundNum, totalRounds, levelLabel) {
 
   flagBufferCache.set(cacheKey, buffer);
   return buffer;
-}
-
-async function writeTempFlagFile(buffer) {
+                 }
+                                               async function writeTempFlagFile(buffer) {
   const tempFilePath = path.join(
     os.tmpdir(),
     `flag_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.png`
   );
   await fs.promises.writeFile(tempFilePath, buffer);
+  pendingTempFiles.add(tempFilePath);
   return tempFilePath;
 }
 
-function safeUnlinkDelayed(filePath, delayMs = 4000) {
-  if (!filePath) return;
-  setTimeout(() => {
-    fs.unlink(filePath, () => {});
-  }, delayMs);
+function cleanupTempFile(filePath) {
+  if (!filePath || !pendingTempFiles.has(filePath)) return;
+  pendingTempFiles.delete(filePath);
+  fs.unlink(filePath, () => {});
 }
 
 function clearSessionTimer(session) {
@@ -1372,17 +1237,6 @@ function unsendSafe(api, messageID) {
   } catch (_) {}
 }
 
-function clearPendingMenu(sessionKey) {
-  const menu = pendingMenus.get(sessionKey);
-  if (!menu) return;
-  if (menu.timer) {
-    clearTimeout(menu.timer);
-    menu.timer = null;
-  }
-  cleanupReplyEntry(menu.messageID);
-  pendingMenus.delete(sessionKey);
-}
-
 function destroySession(sessionKey, session) {
   if (session) {
     session.ended = true;
@@ -1414,7 +1268,6 @@ async function sendFinalSummary({ api, threadID, replyToMessageID, session, user
 
   return api.sendMessage(
     `${header}\n` +
-    `▸ Niveau : **${session.levelConfig.label}** (${session.levelConfig.stars})\n` +
     `▸ Score : **${session.correctCount}/${session.totalRounds}**\n` +
     `▸ Gains totaux : **+${formatMoney(session.totalCoins)}** & **+${session.totalExp} EXP**` +
     statsText +
@@ -1423,7 +1276,6 @@ async function sendFinalSummary({ api, threadID, replyToMessageID, session, user
     replyToMessageID || undefined
   );
 }
-
 async function sendNextFlagRound({ api, threadID, replyToMessageID, session, usersData }) {
   if (!session || session.ended) return;
 
@@ -1447,16 +1299,11 @@ async function sendNextFlagRound({ api, threadID, replyToMessageID, session, use
   try {
     const flagItem = session.selectedFlags[session.currentRound];
     const nextRoundNum = session.currentRound + 1;
-    const pngBuffer = getCachedFlagBuffer(
-      flagItem,
-      nextRoundNum,
-      session.totalRounds,
-      session.levelConfig.label
-    );
+    const pngBuffer = getCachedFlagBuffer(flagItem, nextRoundNum, session.totalRounds);
     tempFilePath = await writeTempFlagFile(pngBuffer);
 
     if (session.ended || session.roundToken !== token) {
-      safeUnlinkDelayed(tempFilePath, 0);
+      cleanupTempFile(tempFilePath);
       return;
     }
 
@@ -1468,13 +1315,12 @@ async function sendNextFlagRound({ api, threadID, replyToMessageID, session, use
 
     const roundNum = session.currentRound;
     const totalRounds = session.totalRounds;
-    const lvl = session.levelConfig;
-    const rewardPerRound = lvl.baseCoins + lvl.primeCoins;
+    const reward = session.rewardConfig;
+    const rewardPerRound = reward.baseCoins + reward.primeCoins;
     const attachmentStream = fs.createReadStream(tempFilePath);
 
-    attachmentStream.on("error", () => {
-      safeUnlinkDelayed(tempFilePath, 0);
-    });
+    attachmentStream.on("close", () => cleanupTempFile(tempFilePath));
+    attachmentStream.on("error", () => cleanupTempFile(tempFilePath));
 
     const rulesBlock =
       roundNum === 1
@@ -1484,16 +1330,16 @@ async function sendNextFlagRound({ api, threadID, replyToMessageID, session, use
     api.sendMessage(
       {
         body:
-          `🌍 **DRAPEAU ${roundNum}/${totalRounds}** • *${lvl.label}*\n` +
+          `🌍 **DRAPEAU ${roundNum}/${totalRounds}**\n` +
           rulesBlock +
           `▸ Quel est ce pays ? (**30s**)\n` +
-          `▸ Gain : **+${formatMoney(rewardPerRound)}** *(Base ${formatMoney(lvl.baseCoins)} + Prime ${formatMoney(lvl.primeCoins)})* • Éclair <8s : **+${formatMoney(lvl.speedCoins)}**\n` +
+          `▸ Gain : **+${formatMoney(rewardPerRound)}** *(Base ${formatMoney(reward.baseCoins)} + Prime ${formatMoney(reward.primeCoins)})* • Éclair <8s : **+${formatMoney(reward.speedCoins)}**\n` +
           `▸ Commandes : **indice** • **fin**`,
         attachment: attachmentStream
       },
       threadID,
       (error, info) => {
-        safeUnlinkDelayed(tempFilePath, 4000);
+        cleanupTempFile(tempFilePath);
 
         if (session.ended || session.roundToken !== token) return;
 
@@ -1545,12 +1391,21 @@ async function sendNextFlagRound({ api, threadID, replyToMessageID, session, use
           const isLast = session.currentRound >= session.totalRounds;
           api.sendMessage(
             `⏰ **Temps écoulé (${roundNum}/${totalRounds}) !**\n` +
-            `▸ Bonne réponse : **${flagItem.country}** (${flagItem.continent})` +
-            (isLast ? "" : "\n▸ Drapeau suivant..."),
+            `▸ Bonne réponse : **${flagItem.country}** (${flagItem.continent})`,
             threadID,
             async () => {
               if (session.ended || session.roundToken !== token) return;
-              await sendNextFlagRound({
+              if (isLast) {
+                return sendFinalSummary({
+                  api,
+                  threadID,
+                  replyToMessageID: null,
+                  session,
+                  usersData,
+                  reason: "completed"
+                });
+              }
+              return sendNextFlagRound({
                 api,
                 threadID,
                 replyToMessageID: null,
@@ -1564,7 +1419,7 @@ async function sendNextFlagRound({ api, threadID, replyToMessageID, session, use
       replyToMessageID || undefined
     );
   } catch (error) {
-    safeUnlinkDelayed(tempFilePath, 0);
+    cleanupTempFile(tempFilePath);
     const sessionKey = getSessionKey(threadID, session.author);
     destroySession(sessionKey, session);
     console.error(`flaggame error: ${error.message}`);
@@ -1575,18 +1430,15 @@ async function sendNextFlagRound({ api, threadID, replyToMessageID, session, use
     );
   }
 }
-  async function startGameWithLevel({ api, threadID, senderID, replyToMessageID, levelConfig, roundsCount, usersData }) {
-  const sessionKey = getSessionKey(threadID, senderID);
-  clearPendingMenu(sessionKey);
 
-  const pool = LOCAL_FLAGS.filter(levelConfig.filter);
-  const sourcePool = pool.length > 0 ? pool : LOCAL_FLAGS;
-  const count = Math.min(roundsCount, sourcePool.length);
-  const selectedFlags = shuffleArray(sourcePool).slice(0, count);
+async function startRandomGame({ api, threadID, senderID, replyToMessageID, roundsCount, usersData }) {
+  const sessionKey = getSessionKey(threadID, senderID);
+  const count = Math.min(roundsCount, LOCAL_FLAGS.length);
+  const selectedFlags = shuffleArray(LOCAL_FLAGS).slice(0, count);
 
   const session = {
     author: String(senderID),
-    levelConfig,
+    rewardConfig: REWARD_CONFIG,
     selectedFlags,
     totalRounds: selectedFlags.length,
     currentRound: 0,
@@ -1615,53 +1467,8 @@ async function sendNextFlagRound({ api, threadID, replyToMessageID, session, use
   });
 }
 
-async function openLevelMenu({ api, event, roundsCount }) {
-  const sessionKey = getSessionKey(event.threadID, event.senderID);
-  clearPendingMenu(sessionKey);
-
-  return api.sendMessage(
-    buildLevelMenuMessage(roundsCount),
-    event.threadID,
-    (error, info) => {
-      if (error || !info?.messageID) return;
-
-      const menuState = {
-        author: String(event.senderID),
-        threadID: String(event.threadID),
-        messageID: info.messageID,
-        roundsCount,
-        resolved: false,
-        timer: null
-      };
-
-      pendingMenus.set(sessionKey, menuState);
-
-      if (global.GoatBot?.onReply && typeof global.GoatBot.onReply.set === "function") {
-        global.GoatBot.onReply.set(info.messageID, {
-          commandName: module.exports.config.name,
-          type: "menu",
-          messageID: info.messageID,
-          author: menuState.author,
-          menuState
-        });
-      }
-
-      menuState.timer = setTimeout(() => {
-        if (menuState.resolved) return;
-        menuState.resolved = true;
-        cleanupReplyEntry(info.messageID);
-        pendingMenus.delete(sessionKey);
-      }, MENU_TIMEOUT_MS);
-    },
-    event.messageID
-  );
-}
-
 async function runFlagGame({ api, event, usersData, args = [] }) {
-  const firstArg = args[0];
-  const secondArg = args[1];
-
-  if (isRulesArg(firstArg)) {
+  if (isRulesArg(args[0])) {
     return api.sendMessage(buildRulesMessage("flag"), event.threadID, event.messageID);
   }
 
@@ -1670,76 +1477,23 @@ async function runFlagGame({ api, event, usersData, args = [] }) {
 
   if (existingSession && !existingSession.ended) {
     return api.sendMessage(
-      `⚠️ Tu as déjà une partie en cours (**${existingSession.levelConfig.label} • drapeau ${existingSession.currentRound}/${existingSession.totalRounds}**).\n` +
+      `⚠️ Tu as déjà une partie en cours (**drapeau ${existingSession.currentRound}/${existingSession.totalRounds}**).\n` +
       `▸ Réponds au drapeau actuel ou écris **fin** pour l'arrêter.`,
       event.threadID,
       event.messageID
     );
   }
 
-  let requestedRounds = DEFAULT_FLAGS_PER_GAME;
-  for (const candidate of [firstArg, secondArg]) {
-    if (candidate !== undefined) {
-      const parsed = parseInt(String(candidate), 10);
-      if (!isNaN(parsed) && parsed >= 1 && parsed <= 20) {
-        requestedRounds = parsed;
-        break;
-      }
-    }
-  }
-
-  const directLevel = parseLevelSelection(firstArg) || parseLevelSelection(secondArg);
-  if (directLevel) {
-    return startGameWithLevel({
-      api,
-      threadID: event.threadID,
-      senderID: event.senderID,
-      replyToMessageID: event.messageID,
-      levelConfig: directLevel,
-      roundsCount: requestedRounds,
-      usersData
-    });
-  }
-
-  return openLevelMenu({
-    api,
-    event,
-    roundsCount: requestedRounds
-  });
-}
-
-async function handleMenuSelection({ api, event, menuState, usersData }) {
-  if (!menuState || menuState.resolved) return false;
-  if (String(event.senderID) !== String(menuState.author)) return false;
-
-  const sessionKey = getSessionKey(event.threadID, event.senderID);
-
-  if (isStopCommand(event.body)) {
-    menuState.resolved = true;
-    clearPendingMenu(sessionKey);
-    api.sendMessage("❌ Choix de niveau annulé.", event.threadID, event.messageID);
-    return true;
-  }
-
-  const selectedLevel = parseLevelSelection(event.body);
-  if (!selectedLevel) return false;
-
-  menuState.resolved = true;
-  clearPendingMenu(sessionKey);
-
-  await startGameWithLevel({
+  return startRandomGame({
     api,
     threadID: event.threadID,
     senderID: event.senderID,
     replyToMessageID: event.messageID,
-    levelConfig: selectedLevel,
-    roundsCount: menuState.roundsCount,
+    roundsCount: DEFAULT_FLAGS_PER_GAME,
     usersData
   });
-  return true;
-}
-
-async function processPlayerInput({ api, event, session, usersData }) {
+      }
+      async function processPlayerInput({ api, event, session, usersData }) {
   if (!session || session.ended || session.processing) return;
 
   if (isStopCommand(event.body)) {
@@ -1789,7 +1543,7 @@ async function processPlayerInput({ api, event, session, usersData }) {
   const totalRounds = session.totalRounds;
   const isLast = roundNum >= totalRounds;
   const elapsedMs = Date.now() - session.roundStartedAt;
-  const lvl = session.levelConfig;
+  const reward = session.rewardConfig;
 
   const userData = await getSafeUserData(usersData, event.senderID);
   if (session.ended || session.roundToken !== nextToken) return;
@@ -1800,13 +1554,19 @@ async function processPlayerInput({ api, event, session, usersData }) {
   if (match.matched) {
     const newStreak = (flagStats.streak || 0) + 1;
     const bestStreak = Math.max(flagStats.bestStreak || 0, newStreak);
-    const streakBonus = newStreak >= 3 ? Math.min((newStreak - 2) * 100, 500) : 0;
+    const streakBonus =
+      newStreak >= 3
+        ? Math.min((newStreak - 2) * reward.streakStepCoins, reward.maxStreakBonusCoins)
+        : 0;
     const isFast = elapsedMs <= SPEED_BONUS_THRESHOLD_MS;
-    const speedBonus = isFast ? lvl.speedCoins : 0;
+    const speedBonus = isFast ? reward.speedCoins : 0;
     const hintMalus = (session.hintCount || 0) > 0 ? HINT_PENALTY_COINS : 0;
 
-    const totalCoin = Math.max(100, lvl.baseCoins + lvl.primeCoins + streakBonus + speedBonus - hintMalus);
-    const totalExp = BASE_EXP_REWARD + (newStreak >= 2 ? 25 : 0) + (isFast ? 20 : 0);
+    const totalCoin = Math.max(
+      200,
+      reward.baseCoins + reward.primeCoins + streakBonus + speedBonus - hintMalus
+    );
+    const totalExp = BASE_EXP_REWARD + (newStreak >= 2 ? 40 : 0) + (isFast ? 35 : 0);
 
     userData.money += totalCoin;
     userData.exp += totalExp;
@@ -1832,7 +1592,7 @@ async function processPlayerInput({ api, event, session, usersData }) {
     api.sendMessage(
       `🎉 **Bonne réponse (${roundNum}/${totalRounds}) !**${badgeLine}\n` +
       `▸ Pays : **${flag}** (${flagItem.continent})\n` +
-      `▸ Gain : **+${formatMoney(totalCoin)}** *(Base ${formatMoney(lvl.baseCoins)} + Prime ${formatMoney(lvl.primeCoins)})* & **+${totalExp} EXP**\n` +
+      `▸ Gain : **+${formatMoney(totalCoin)}** *(Base ${formatMoney(reward.baseCoins)} + Prime ${formatMoney(reward.primeCoins)})* & **+${totalExp} EXP**\n` +
       `▸ Série : **${newStreak}** (Record : **${bestStreak}**)`,
       event.threadID,
       async () => {
@@ -1899,36 +1659,24 @@ module.exports = {
   config: {
     name: "flaggame",
     aliases: ["flag"],
-    version: "7.0.0",
+    version: "9.0.0",
     author: "国︱PEDRI ぐ條",
     countDown: 5,
     role: 0,
-    shortDescription: { en: "Guess country flags with difficulty menu", fr: "Devinez des drapeaux avec menu de niveaux" },
+    shortDescription: { en: "Guess 10 random flags", fr: "Devinez 10 drapeaux aléatoires" },
     longDescription: {
-      en: "Choose Facile, Moyen, or Aisy from a menu or command args, with distinct base rewards, primes, speed bonuses, hints, and typo tolerance.",
-      fr: "Choisis Facile, Moyen ou Aisy via le menu ou en argument, avec gains de base, primes, bonus éclair, indices et tolérance aux fautes."
+      en: "Starts directly with 10 randomly selected flags each game, with 30s per round.",
+      fr: "Lance directement une partie de 10 drapeaux tirés aléatoirement à chaque fois, avec 30s par drapeau."
     },
     category: "game",
     guide: {
-      en: "{pn} [facile|moyen|aisy|rules] [count]",
-      fr: "{pn} ou {pn} 5 — Ouvre le menu des niveaux\n{pn} facile / {pn} moyen / {pn} aisy — Lance directement un niveau\n{pn} regles — Voir les règles"
+      en: "{pn} [regles]",
+      fr: "{pn} — Lance directement 10 drapeaux aléatoires (30s/drapeau)\n{pn} regles — Voir les règles"
     }
   },
 
   onReply: async function ({ api, event, Reply, usersData }) {
     if (!Reply) return;
-
-    if (Reply.type === "menu" && Reply.menuState) {
-      if (String(event.senderID) !== String(Reply.author)) {
-        return api.sendMessage(
-          "𝐓𝐡𝐢𝐬 𝐢𝐬 𝐧𝐨𝐭 𝐲𝐨𝐮𝐫 𝐦𝐞𝐧𝐮 𝐛𝐚𝐛𝐲 >🐸",
-          event.threadID,
-          event.messageID
-        );
-      }
-      await handleMenuSelection({ api, event, menuState: Reply.menuState, usersData });
-      return;
-    }
 
     const { author, session } = Reply;
     if (!author || !session || session.ended) return;
@@ -1950,12 +1698,6 @@ module.exports = {
     if (!event?.body) return;
     const sessionKey = getSessionKey(event.threadID, event.senderID);
 
-    const menuState = pendingMenus.get(sessionKey);
-    if (menuState && !menuState.resolved) {
-      const handled = await handleMenuSelection({ api, event, menuState, usersData });
-      if (handled) return;
-    }
-
     const session = activeSessions.get(sessionKey);
     if (!session || session.ended || session.processing) return;
 
@@ -1972,4 +1714,4 @@ module.exports = {
     return runFlagGame(ctx);
   }
 };
-                           
+        
