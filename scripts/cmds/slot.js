@@ -28,7 +28,7 @@ module.exports = {
       );
 
     if (!isSlotAdmin && bet > 50000)
-      return api.shareContact("❌ Maximum bet is $50,000.", senderID, threadID);
+      return api.shareContact("❌ Maximum bet is 1,000,000.", senderID, threadID);
 
     const now = Date.now();
     const oneHour = 60 * 60 * 1000;
