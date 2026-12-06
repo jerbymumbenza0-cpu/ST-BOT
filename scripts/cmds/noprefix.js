@@ -6,7 +6,7 @@ module.exports = {
 		name: "noprefix",
 		aliases: ["nopx", "npx"],
 		version: "1.0",
-		author: "Christus",
+		author: "pedri",
 		countDown: 5,
 		role: 6,
 		description: {
