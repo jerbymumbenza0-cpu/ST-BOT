@@ -59,10 +59,10 @@ const PAYLINES = [
 const BET_LEVELS = {
   low:    { label: "Low Roller",  min: 50,   max: 200,   jackpotContrib: 0.01 },
   mid:    { label: "Mid Roller",  min: 200,  max: 1000,  jackpotContrib: 0.03 },
-  high:   { label: "High Roller", min: 1000, max: 10000, jackpotContrib: 0.05 },
+  high:   { label: "High Roller", min: 1000, max: 100000, jackpotContrib: 0.05 },
 };
 
-let GLOBAL_JACKPOT = 50000;
+let GLOBAL_JACKPOT = 1000000;
 
 function fmt(n) {
   if (!Number.isFinite(n)) return "0";
@@ -128,7 +128,7 @@ function evaluateSpin(grid, bet, activePaylines) {
   if (jackpotHit) {
     totalWin += GLOBAL_JACKPOT;
     results.push({ line: -1, count: 5, symId: "seven", win: GLOBAL_JACKPOT, jackpot: true, symLabel: "7" });
-    GLOBAL_JACKPOT = 50000;
+    GLOBAL_JACKPOT = 1000000;
   }
 
   return { results, totalWin, freeSpins, scatterCount, jackpotHit };
@@ -886,7 +886,7 @@ module.exports = {
     name: "slots",
     aliases: [],
     version: "1.0",
-    author: "Christus",
+    author: "pedri",
     countDown: 3,
     role: 0,
     description: { fr: "Slots Royal - Machine a sous Canvas 5x3, jackpot progressif, free spins, multijoueur." },
