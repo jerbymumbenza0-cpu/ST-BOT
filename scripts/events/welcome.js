@@ -42,6 +42,17 @@ const WELCOME_PALETTES = [
 		nebulaA: "rgba(45, 212, 191, 0.22)",
 		nebulaB: "rgba(59, 130, 246, 0.18)",
 		starCol: "rgba(204, 251, 241, 0.85)"
+	},
+	{
+		name: "Or & Ambre",
+		bgStart: "#120904",
+		bgMid: "#2b1608",
+		bgEnd: "#090402",
+		accent: "#fbbf24",
+		ring: "#f59e0b",
+		nebulaA: "rgba(251, 191, 36, 0.22)",
+		nebulaB: "rgba(249, 115, 22, 0.16)",
+		starCol: "rgba(254, 243, 199, 0.85)"
 	}
 ];
 
@@ -55,7 +66,8 @@ const BOT_GALAXY_MARQUES = [
 		secondary: "#38bdf8",
 		botRing: "#38bdf8",
 		nebulaA: "rgba(251, 191, 36, 0.20)",
-		nebulaB: "rgba(56, 189, 248, 0.22)"
+		nebulaB: "rgba(56, 189, 248, 0.22)",
+		starCol: "rgba(254, 243, 199, 0.85)"
 	},
 	{
 		badge: "GALAXIE 02",
@@ -66,7 +78,8 @@ const BOT_GALAXY_MARQUES = [
 		secondary: "#f472b6",
 		botRing: "#f472b6",
 		nebulaA: "rgba(34, 211, 238, 0.20)",
-		nebulaB: "rgba(244, 114, 182, 0.22)"
+		nebulaB: "rgba(244, 114, 182, 0.22)",
+		starCol: "rgba(224, 242, 254, 0.85)"
 	}
 ];
 
@@ -91,41 +104,55 @@ async function getAvatarBuffer(userID, forceFresh = false) {
 	return buf;
 }
 
-async function getThreadPhotoBuffer(threadID, threadData = null, api = null) {
-	const key = `thread_${String(threadID)}`;
-	if (avatarCache.has(key)) return avatarCache.get(key);
+async function resolveThreadMeta(threadID, threadData = null, api = null) {
+	let info = null;
+	const needsInfo =
+		!threadData?.threadName ||
+		!threadData?.name ||
+		(!threadData?.imageSrc && !threadData?.threadImage && !threadData?.icon && !threadData?.data?.imageSrc);
 
-	const candidates = [
-		threadData?.imageSrc,
-		threadData?.threadImage,
-		threadData?.icon,
-		threadData?.data?.imageSrc
-	];
+	if (needsInfo && typeof api?.getThreadInfo === "function") {
+		info = await api.getThreadInfo(threadID).catch(() => null);
+	}
 
-	if (!candidates.some(Boolean) && typeof api?.getThreadInfo === "function") {
+	const merged = { ...(info || {}), ...(threadData || {}) };
+	const rawName = merged.threadName || merged.name || info?.threadName || info?.name || "Groupe";
+	const cleanName = sanitizeText(rawName, "Groupe");
+
+	const cacheKey = `thread_${String(threadID)}`;
+	let photoBuf = avatarCache.get(cacheKey) || null;
+	if (!photoBuf) {
+		const candidates = [
+			merged.imageSrc,
+			merged.threadImage,
+			merged.icon,
+			merged.data?.imageSrc,
+			info?.imageSrc,
+			info?.threadImage
+		].filter(Boolean);
+
+		for (const url of candidates) {
+			try {
+				const buf = await fetchBufferFromUrl(url);
+				if (buf && buf.length > 0) {
+					photoBuf = buf;
+					avatarCache.set(cacheKey, buf);
+					setTimeout(() => avatarCache.delete(cacheKey), 60000);
+					break;
+				}
+			} catch (_) {}
+		}
+	}
+
+	if (!photoBuf) {
 		try {
-			const info = await api.getThreadInfo(threadID);
-			if (info?.imageSrc) candidates.push(info.imageSrc);
-			if (info?.threadImage) candidates.push(info.threadImage);
-		} catch (_) {}
+			photoBuf = await getAvatarBuffer(threadID, false);
+		} catch (_) {
+			photoBuf = null;
+		}
 	}
 
-	for (const url of candidates) {
-		try {
-			const buf = await fetchBufferFromUrl(url);
-			if (buf && buf.length > 0) {
-				avatarCache.set(key, buf);
-				setTimeout(() => avatarCache.delete(key), 60000);
-				return buf;
-			}
-		} catch (_) {}
-	}
-
-	try {
-		return await getAvatarBuffer(threadID, false);
-	} catch (_) {
-		return null;
-	}
+	return { threadName: cleanName, threadPhotoBuf: photoBuf, threadInfo: info, mergedThread: merged };
 }
 
 function sanitizeText(str, fallback = "") {
@@ -137,7 +164,7 @@ function sanitizeText(str, fallback = "") {
 		const normalized = raw.normalize("NFKC");
 		const cleaned = normalized
 			.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, "")
-			.replace(/[\u{1D400}-\u{1D7FF}\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FEFF}\u200B-\u200D]/gu, "")
+			.replace(/[\u{1D400}-\u{1D7FF}\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FEFF}\u{200B}-\u{200D]/gu, "")
 			.replace(/\s+/g, " ")
 			.trim();
 		return cleaned || rawNormalized || fallback;
@@ -291,28 +318,36 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	const canvas = createCanvas(w, h);
 	const ctx = canvas.getContext("2d");
 
-	const bg = ctx.createLinearGradient(0, 0, w, h);
-	bg.addColorStop(0, marque.bgStart);
-	bg.addColorStop(0.5, marque.bgMid);
-	bg.addColorStop(1, marque.bgEnd);
-	ctx.fillStyle = bg;
-	ctx.fillRect(0, 0, w, h);
+	drawDecoratedBackdrop(ctx, w, h, {
+		bgStart: marque.bgStart,
+		bgMid: marque.bgMid,
+		bgEnd: marque.bgEnd,
+		nebulaA: marque.nebulaA,
+		nebulaB: marque.nebulaB,
+		starCol: marque.starCol,
+		accent: marque.primary
+	});
 
+	ctx.fillStyle = "rgba(10, 14, 28, 0.78)";
+	drawRoundRect(ctx, 44, 44, 116, 28, 8);
+	ctx.fill();
 	ctx.strokeStyle = marque.primary;
-	ctx.lineWidth = 3;
-	drawRoundRect(ctx, 20, 20, w - 40, h - 40, 28);
+	ctx.lineWidth = 1.5;
+	drawRoundRect(ctx, 44, 44, 116, 28, 8);
 	ctx.stroke();
 
-	ctx.textAlign = "left";
+	ctx.textAlign = "center";
 	ctx.fillStyle = marque.primary;
-	ctx.font = "bold 14px Sans";
-	ctx.fillText(sanitizeText(marque.badge, "GALAXIE"), 44, 62);
+	ctx.font = "bold 12px Sans";
+	ctx.fillText(sanitizeText(marque.badge, "GALAXIE"), 102, 62);
 
-	drawCircleAvatar(ctx, groupImg, 166, 58, 20, marque.secondary, 2, false);
+	drawCircleAvatar(ctx, groupImg, 190, 58, 20, marque.secondary, 2, true);
+
+	ctx.textAlign = "left";
 	ctx.fillStyle = "#ffffff";
 	ctx.fillText(
-		fitSingleLine(ctx, `GROUPE : ${sanitizeText(threadName, "Groupe")}`, 670, "bold 18px Sans"),
-		196,
+		fitSingleLine(ctx, `GROUPE : ${sanitizeText(threadName, "Groupe")}`, 650, "bold 18px Sans"),
+		220,
 		64
 	);
 
@@ -321,7 +356,7 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	ctx.font = "bold 16px Sans";
 	ctx.fillText("DEVELOPED BY", w / 2, 108);
 
-	drawCircleAvatar(ctx, devImg, w / 2, 176, 52, marque.primary, 4, false);
+	drawCircleAvatar(ctx, devImg, w / 2, 176, 52, marque.primary, 4, true);
 
 	ctx.fillStyle = "#ffffff";
 	ctx.fillText(fitSingleLine(ctx, sanitizeText(creatorName, CREATOR_FALLBACK), 760, "bold 30px Sans"), w / 2, 262);
@@ -335,7 +370,7 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	const boxX = w - boxW - 40;
 	const boxY = h - boxH - 32;
 
-	ctx.fillStyle = "rgba(8, 12, 24, 0.85)";
+	ctx.fillStyle = "rgba(8, 12, 24, 0.86)";
 	drawRoundRect(ctx, boxX, boxY, boxW, boxH, 14);
 	ctx.fill();
 	ctx.strokeStyle = marque.botRing;
@@ -343,7 +378,7 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	drawRoundRect(ctx, boxX, boxY, boxW, boxH, 14);
 	ctx.stroke();
 
-	drawCircleAvatar(ctx, botImg, boxX + 28, boxY + boxH / 2, 18, marque.botRing, 2, false);
+	drawCircleAvatar(ctx, botImg, boxX + 28, boxY + boxH / 2, 18, marque.botRing, 2, true);
 
 	ctx.textAlign = "left";
 	ctx.fillStyle = marque.botRing;
@@ -356,8 +391,8 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	const pngPath = path.join(cacheDir, `creator_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
 	fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
 	return pngPath;
-	}
-										async function generateWelcomePng({
+					}
+					   async function generateWelcomePng({
 	userID,
 	displayName,
 	threadID,
@@ -408,8 +443,8 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	const cleanAddedBy = sanitizeText(addedByName, "Inconnu");
 	const cleanTime = sanitizeText(timeString, "00:00");
 
-	// En-tête haut gauche : photo du groupe + nom du groupe + badge WELCOME
-	drawCircleAvatar(ctx, threadImg, 78, 76, 30, palette.accent, 3);
+	// Haut gauche : photo du groupe + nom du groupe + badge WELCOME
+	drawCircleAvatar(ctx, threadImg, 78, 76, 30, palette.accent, 3, true);
 
 	ctx.textAlign = "left";
 	ctx.fillStyle = "#ffffff";
@@ -419,7 +454,7 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	ctx.fillStyle = palette.accent;
 	ctx.fillText("WELCOME", 120, 90);
 
-	// En-tête haut droite : profil et nom de la personne qui a ajouté
+	// Haut droite : profil et nom de la personne qui a ajouté
 	const adderBoxW = 248;
 	const adderBoxH = 50;
 	const adderBoxX = w - adderBoxW - 42;
@@ -433,7 +468,7 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	drawRoundRect(ctx, adderBoxX, adderBoxY, adderBoxW, adderBoxH, 13);
 	ctx.stroke();
 
-	drawCircleAvatar(ctx, adderImg, adderBoxX + 26, adderBoxY + adderBoxH / 2, 17, palette.ring, 2);
+	drawCircleAvatar(ctx, adderImg, adderBoxX + 26, adderBoxY + adderBoxH / 2, 17, palette.ring, 2, true);
 
 	ctx.textAlign = "left";
 	ctx.fillStyle = palette.accent;
@@ -448,7 +483,7 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	);
 
 	// Avatar central + nom du membre + phrase sans parenthèses avec "ajouté"
-	drawCircleAvatar(ctx, userImg, w / 2, 162, 48, palette.ring, 4);
+	drawCircleAvatar(ctx, userImg, w / 2, 162, 48, palette.ring, 4, true);
 
 	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 30px Sans");
 	ctx.textAlign = "center";
@@ -462,7 +497,7 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	ctx.fillStyle = "#e2e8f0";
 	ctx.fillText(fitSingleLine(ctx, belowNameMsg, w - 96, "bold 18px Sans"), w / 2, 274);
 
-	// Infos du groupe en bas avec "Heure :" juste après Admins : ...
+	// Bandeau du bas avec "Heure :" juste après "Admins :"
 	ctx.fillStyle = "rgba(8, 12, 24, 0.72)";
 	drawRoundRect(ctx, 48, 314, w - 96, 46, 12);
 	ctx.fill();
@@ -498,20 +533,16 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 	const creatorName = await getCreatorName(usersData, api);
 	const botID = api.getCurrentUserID();
 	const botName = BOT_NAME || global.GoatBot?.config?.nickNameBot || "MR ULTIMATUM";
-	let threadName = "GROUPE";
+
 	let tData = null;
 	try {
 		tData = await threadsData?.get?.(threadID);
-		if (tData?.threadName) {
-			threadName = tData.threadName;
-		} else if (typeof api.getThreadInfo === "function") {
-			const info = await api.getThreadInfo(threadID).catch(() => null);
-			if (info?.threadName) threadName = info.threadName;
-			if (info && !tData) tData = info;
-		}
 	} catch (_) {}
 
-	const threadPhotoBuf = await getThreadPhotoBuffer(threadID, tData, api).catch(() => null);
+	const { threadName, threadPhotoBuf } = await resolveThreadMeta(threadID, tData, api).catch(() => ({
+		threadName: "Groupe",
+		threadPhotoBuf: null
+	}));
 
 	let mediaPath = null;
 	try {
@@ -532,9 +563,9 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 		await api.sendMessage({ attachment: fs.createReadStream(mediaPath) }, threadID);
 		setTimeout(() => fs.existsSync(mediaPath) && fs.unlinkSync(mediaPath), 6000);
 	}
-				 }
-		module.exports = {
-	config: { name: "welcome", version: "5.5.0", author: "MR ULTIMATUM", category: "events" },
+}
+module.exports = {
+	config: { name: "welcome", version: "5.6.0", author: "MR ULTIMATUM", category: "events" },
 	langs: { fr: { welcomeMessage: "Bot opérationnel." } },
 	onStart: async ({ threadsData, message, event, api, usersData }) => {
 		if (event.logMessageType != "log:subscribe") return;
@@ -596,17 +627,21 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 				delete global.temp.welcomeEvent[threadID];
 				if (!validUsers.length) return;
 
-				let threadInfo = null;
-				if (!threadData.threadName || !threadData.imageSrc || !Array.isArray(threadData.adminIDs) || !threadData.adminIDs.length) {
-					threadInfo = await api.getThreadInfo(threadID).catch(() => null);
-				}
+				const {
+					threadName: resolvedThreadName,
+					threadPhotoBuf,
+					threadInfo,
+					mergedThread
+				} = await resolveThreadMeta(threadID, threadData, api).catch(() => ({
+					threadName: sanitizeText(threadData.threadName, "Groupe"),
+					threadPhotoBuf: null,
+					threadInfo: null,
+					mergedThread: threadData
+				}));
 
-				const resolvedThreadName = threadData.threadName || threadInfo?.threadName || "Groupe";
-				const threadPhotoBuf = await getThreadPhotoBuffer(threadID, { ...threadInfo, ...threadData }, api).catch(() => null);
-
-				const membersList = threadData.members || threadInfo?.participantIDs || [];
+				const membersList = mergedThread.members || threadInfo?.participantIDs || [];
 				const totalMembers = membersList.length;
-				let totalAdmins = Array.isArray(threadData.adminIDs) ? threadData.adminIDs.length : 0;
+				let totalAdmins = Array.isArray(mergedThread.adminIDs) ? mergedThread.adminIDs.length : 0;
 				if (!totalAdmins && Array.isArray(threadInfo?.adminIDs)) {
 					totalAdmins = threadInfo.adminIDs.length;
 				}
@@ -663,4 +698,4 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 		};
 	}
 };
-		
+			
