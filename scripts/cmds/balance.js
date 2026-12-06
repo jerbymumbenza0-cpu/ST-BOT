@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 
 const PEDROBANK_API = "https://secure-bank-api.vercel.app";
+const TOP_PAGE_SIZE = 10;
 
 async function fetchPedroBankBalance(uid, userDoc) {
   const localBank = Number(userDoc?.pedroBank?.bank || 0);
@@ -41,14 +42,14 @@ module.exports = {
   config: {
     name: "bal",
     aliases: ["balance", "solde"],
-    version: "3.2.0",
+    version: "3.5.0",
     author: "PEDRI",
     countDown: 5,
     role: 0,
     shortDescription: "Profil bancaire graphique",
-    longDescription: "Solde, banque PedroBank, rang, transferts et récompenses",
+    longDescription: "Solde, banque PedroBank, rang, transferts, classement paginé et récompenses",
     category: "economy",
-    guide: "{pn} | {pn} @mention | {pn} give @mention montant | {pn} daily | {pn} top | {pn} stats"
+    guide: "{pn} | {pn} @mention | {pn} give @mention montant | {pn} daily | {pn} top [page] | {pn} stats"
   },
 
   onStart: async function ({ message, args, event, usersData, api }) {
@@ -212,28 +213,207 @@ module.exports = {
     }
 
     // ==========================================
-    // CLASSEMENT TOP
+    // CLASSEMENT TOP PAGINÉ (1..10, 11..20, 21..30...)
     // ==========================================
     if (subCommand === "top") {
       const ranking = await getRanking();
-      let text = "🏆 ROYAL GOLD - TOP 10\n\n";
-
-      for (let i = 0; i < Math.min(10, ranking.length); i++) {
-        const user = ranking[i];
-        const info = await getFacebookInfo(user.id);
-        const name = info.name || user.id;
-
-        text +=
-          `${i + 1}. ${name}\n` +
-          `💰 Argent : ${formatMoney(user.money)}\n` +
-          `🏦 Banque (PedroBank) : ${formatMoney(user.bank)}\n` +
-          `💎 Fortune : ${formatMoney(user.total)} pièces\n\n`;
+      if (!ranking.length) {
+        return message.reply("🏆 Aucun joueur enregistré dans le classement pour le moment.");
       }
 
-      return message.reply(text.trim());
-    }
+      const totalPages = Math.max(1, Math.ceil(ranking.length / TOP_PAGE_SIZE));
+      const requestedPage = args[1] ? parseInt(args[1], 10) : 1;
 
-    // ==========================================
+      if (!Number.isFinite(requestedPage) || requestedPage < 1) {
+        return message.reply(`⚠️ Numéro de page invalide. Utilise ${prefix}bal top [1-${totalPages}].`);
+      }
+
+      if (requestedPage > totalPages) {
+        return message.reply(
+          `⚠️ Il n'y a que ${totalPages} page(s) dans le classement (${ranking.length} joueur(s) au total).`
+        );
+      }
+
+      const pageNum = requestedPage;
+      const startRank = (pageNum - 1) * TOP_PAGE_SIZE + 1;
+      const endRank = Math.min(pageNum * TOP_PAGE_SIZE, ranking.length);
+      const pageItems = ranking.slice(startRank - 1, endRank);
+
+      const headerTitle =
+        pageNum === 1 && endRank <= TOP_PAGE_SIZE
+          ? "ROYAL GOLD - TOP 10"
+          : `ROYAL GOLD - TOP ${pageNum} (#${startRank} A #${endRank})`;
+
+      let text = `🏆 ${headerTitle}\n📄 Page ${pageNum}/${totalPages}\n\n`;
+
+      const enriched = await Promise.all(
+        pageItems.map(async (item, idx) => {
+          const actualRank = startRank + idx;
+          const info = await getFacebookInfo(item.id);
+          const name = info.name || item.id;
+          const avatarUrl =
+            info.thumbSrc ||
+            info.profilePicUrl ||
+            info.profileUrl ||
+            null;
+
+          text +=
+            `${actualRank}. ${name}\n` +
+            `💰 Argent : ${formatMoney(item.money)}\n` +
+            `🏦 Banque (PedroBank) : ${formatMoney(item.bank)}\n` +
+            `💎 Fortune : ${formatMoney(item.total)} pièces\n\n`;
+
+          return { ...item, actualRank, name, avatarUrl };
+        })
+      );
+
+      if (pageNum < totalPages) {
+        text += `➡️ Suite : ${prefix}bal top ${pageNum + 1}`;
+      }
+
+      const count = enriched.length;
+      const w = 1120;
+      const rowH = 74;
+      const gap = 6;
+      const h = Math.max(420, 138 + count * (rowH + gap) + 28);
+      const canvas = createCanvas(w, h);
+      const ctx = canvas.getContext("2d");
+
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, "#07090f");
+      bg.addColorStop(0.5, "#1b1509");
+      bg.addColorStop(1, "#050608");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = "#d6aa38";
+      ctx.lineWidth = 4;
+      drawRoundedRect(ctx, 18, 18, w - 36, h - 36, 22);
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#f7dc84";
+      ctx.font = "bold 38px Arial";
+      ctx.fillText(headerTitle, w / 2, 66);
+
+      ctx.fillStyle = "#c4ab6a";
+      ctx.font = "18px Arial";
+      ctx.fillText(
+        `PAGE ${pageNum}/${totalPages} • CLASSEMENT #${startRank} A #${endRank} • PORTEFEUILLE + PEDROBANK`,
+        w / 2,
+        96
+      );
+
+      ctx.fillStyle = "rgba(214, 170, 56, 0.45)";
+      ctx.fillRect(60, 118, w - 120, 2);
+
+      const startY = 136;
+      const rowX = 52;
+      const rowW = w - 104;
+      const medalColors = ["#fbbf24", "#e2e8f0", "#d97706"];
+
+      for (let i = 0; i < enriched.length; i++) {
+        const entry = enriched[i];
+        const actualRank = entry.actualRank;
+        const ry = startY + i * (rowH + gap);
+        const isTop3 = actualRank <= 3;
+        const accent = isTop3 ? medalColors[actualRank - 1] : "#d6aa38";
+
+        ctx.fillStyle = isTop3 ? "rgba(34, 27, 13, 0.95)" : "rgba(18, 22, 32, 0.92)";
+        drawRoundedRect(ctx, rowX, ry, rowW, rowH, 14);
+        ctx.fill();
+
+        ctx.strokeStyle = isTop3 ? accent : "rgba(214, 170, 56, 0.42)";
+        ctx.lineWidth = isTop3 ? 2.5 : 1.2;
+        ctx.stroke();
+
+        const badgeW = 58;
+        const badgeH = rowH - 28;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+        drawRoundedRect(ctx, rowX + 14, ry + 14, badgeW, badgeH, 10);
+        ctx.fill();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.textAlign = "center";
+        ctx.fillStyle = accent;
+        ctx.font = "bold 21px Arial";
+        ctx.fillText(isTop3 ? `${actualRank}` : `#${actualRank}`, rowX + 14 + badgeW / 2, ry + rowH / 2 + 8);
+
+        const avCx = rowX + 108;
+        const avCy = ry + rowH / 2;
+        const avR = 24;
+
+        ctx.fillStyle = "#1e293b";
+        ctx.beginPath();
+        ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (entry.avatarUrl) {
+          try {
+            const avImg = await loadImage(entry.avatarUrl);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.drawImage(avImg, avCx - avR, avCy - avR, avR * 2, avR * 2);
+            ctx.restore();
+          } catch (_) {}
+        }
+
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 21px Arial";
+        ctx.fillText(entry.name, rowX + 148, ry + 31, 470);
+
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "15px Arial";
+        ctx.fillText(
+          `Argent : ${formatMoney(entry.money)}  •  PedroBank : ${formatMoney(entry.bank)}`,
+          rowX + 148,
+          ry + 56,
+          470
+        );
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = isTop3 ? "#f7dc84" : "#ffffff";
+        ctx.font = "bold 22px Arial";
+        ctx.fillText(
+          `${formatMoney(entry.total)} pièces`,
+          rowX + rowW - 22,
+          ry + rowH / 2 + 8,
+          290
+        );
+      }
+
+      const buffer = canvas.toBuffer("image/png");
+      const topImagePath = path.join(__dirname, `bal_top_p${pageNum}_${Date.now()}.png`);
+
+      try {
+        fs.writeFileSync(topImagePath, buffer);
+        return await message.reply({
+          body: text.trim(),
+          attachment: fs.createReadStream(topImagePath)
+        });
+      } catch (error) {
+        console.log("Erreur envoi classement image :", error);
+        return message.reply(text.trim());
+      } finally {
+        setTimeout(() => {
+          if (fs.existsSync(topImagePath)) {
+            fs.unlinkSync(topImagePath);
+          }
+        }, 30000);
+      }
+        }
+            // ==========================================
     // STATISTIQUES
     // ==========================================
     if (subCommand === "stats") {
@@ -295,13 +475,11 @@ module.exports = {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // Cadre extérieur doré
     ctx.strokeStyle = "#d6aa38";
     ctx.lineWidth = 4;
     drawRoundedRect(ctx, 18, 18, w - 36, h - 36, 22);
     ctx.stroke();
 
-    // En-tête
     ctx.textAlign = "center";
     ctx.fillStyle = "#f7dc84";
     ctx.font = "bold 42px Arial";
@@ -314,7 +492,6 @@ module.exports = {
     ctx.fillStyle = "rgba(214, 170, 56, 0.45)";
     ctx.fillRect(70, 128, w - 140, 2);
 
-    // Avatar circulaire
     const avatarY = 228;
     const avatarR = 72;
     if (avatarUrl) {
@@ -337,7 +514,6 @@ module.exports = {
     ctx.arc(w / 2, avatarY, avatarR + 3, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Nom, ID et rang
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 34px Arial";
     ctx.fillText(name, w / 2, 344, w - 140);
@@ -346,7 +522,6 @@ module.exports = {
     ctx.font = "18px Arial";
     ctx.fillText(`UID : ${targetID}`, w / 2, 376);
 
-    // Badge Rang
     ctx.fillStyle = "rgba(214, 170, 56, 0.14)";
     drawRoundedRect(ctx, w / 2 - 190, 394, 380, 38, 19);
     ctx.fill();
@@ -358,7 +533,6 @@ module.exports = {
     ctx.font = "bold 19px Arial";
     ctx.fillText(`🏆 RANG #${rank}  •  ${totalPlayers} JOUEURS`, w / 2, 419);
 
-    // Cartes des deux soldes
     const drawBalanceBox = (x, y, boxW, boxH, badgeText, labelText, value, accentColor) => {
       ctx.fillStyle = "rgba(24, 20, 12, 0.94)";
       drawRoundedRect(ctx, x, y, boxW, boxH, 16);
@@ -368,7 +542,6 @@ module.exports = {
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
-      // Petite étiquette en haut de carte
       ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
       drawRoundedRect(ctx, x + 22, y + 16, boxW - 44, 30, 8);
       ctx.fill();
@@ -411,7 +584,6 @@ module.exports = {
       "#38bdf8"
     );
 
-    // Bloc Fortune Totale en bas
     const totalBoxX = 70;
     const totalBoxY = 624;
     const totalBoxW = w - 140;
@@ -474,4 +646,4 @@ module.exports = {
     }
   }
 };
-  
+                                                                       
