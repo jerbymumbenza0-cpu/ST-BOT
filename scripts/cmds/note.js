@@ -1,5 +1,7 @@
 const { getPrefix } = global.utils;
 
+const KINSHASA_TZ = "Africa/Kinshasa";
+
 function safeStr(val) {
   if (val === null || val === undefined) return "";
   return String(val).trim();
@@ -22,9 +24,21 @@ function formatDurationLeft(expiresAt) {
 }
 
 function formatDateTime(value) {
-  if (!value) return "N/A";
+  if (value === null || value === undefined || value === "") return "N/A";
   const date = typeof value === "number" ? new Date(value) : new Date(value);
-  return Number.isNaN(date.getTime()) ? "N/A" : date.toLocaleString();
+  if (Number.isNaN(date.getTime())) return "N/A";
+
+  return date.toLocaleString("fr-CD", {
+    timeZone: KINSHASA_TZ,
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false
+  });
 }
 
 async function runNoteCommand({ message, args, api, event }) {
@@ -102,17 +116,17 @@ async function runNoteCommand({ message, args, api, event }) {
         });
 
         const charCount = result.characterCount ?? noteText.length;
+        const expiresAt = result.expiresAt ?? (Date.now() + duration * 1000);
+
         let replyText =
           "✅ **Note Facebook / Messenger créée !**\n\n" +
           `🆔 ID : ${result.id || "N/A"}\n` +
           `📄 Texte : ${noteText}\n` +
           `📊 Caractères : ${charCount}/280\n` +
           `🔒 Visibilité : ${privacy}\n` +
-          `⏰ Durée : ${durationHours}h`;
-
-        if (result.expiresAt) {
-          replyText += `\n📅 expire le : ${formatDateTime(result.expiresAt)}`;
-        }
+          `⏰ Durée : ${durationHours}h\n` +
+          `🕒 Créée le (Kinshasa) : ${formatDateTime(Date.now())}\n` +
+          `📅 Expire le (Kinshasa) : ${formatDateTime(expiresAt)}`;
 
         return message.reply(replyText);
       }
@@ -129,7 +143,7 @@ async function runNoteCommand({ message, args, api, event }) {
           return message.reply(
             "📝 **Aucune note active**\n\n" +
               `👤 Compte : ${result.userId || "N/A"}\n` +
-              `🕒 Vérifié : ${formatDateTime(result.timestamp || Date.now())}\n\n` +
+              `🕒 Vérifié (Kinshasa) : ${formatDateTime(result.timestamp || Date.now())}\n\n` +
               `💡 Utilise \`${prefix}note create <texte>\` pour en publier une.`
           );
         }
@@ -143,10 +157,10 @@ async function runNoteCommand({ message, args, api, event }) {
           `🆔 ID : ${note.id || "N/A"}\n` +
           `📄 Texte : ${note.description || ""}\n` +
           `🔒 Visibilité : ${note.privacy || "N/A"}\n` +
-          `⏰ Créée le : ${formatDateTime(createdTimestamp)}`;
+          `⏰ Créée le (Kinshasa) : ${formatDateTime(createdTimestamp)}`;
 
         if (result.expiresAt) {
-          replyText += `\n📅 Expire le : ${formatDateTime(result.expiresAt)}`;
+          replyText += `\n📅 Expire le (Kinshasa) : ${formatDateTime(result.expiresAt)}`;
           if (Number(result.expiresAt) > Date.now()) {
             replyText += `\n⏳ Temps restant : ${hours}h ${minutes}m`;
           }
@@ -183,7 +197,7 @@ async function runNoteCommand({ message, args, api, event }) {
             `🆔 ID : ${updatedId}\n` +
             `📄 Texte : ${newText}\n` +
             `📊 Caractères : ${newText.length}/280\n` +
-            `⏰ Modifiée le : ${formatDateTime(updatedAt)}`
+            `⏰ Modifiée le (Kinshasa) : ${formatDateTime(updatedAt)}`
         );
       }
 
@@ -205,7 +219,7 @@ async function runNoteCommand({ message, args, api, event }) {
         return message.reply(
           "🗑️ **Note supprimée !**\n\n" +
             `🆔 ID : ${noteID}\n` +
-            `⏰ Supprimée le : ${formatDateTime(result.deletedAt || Date.now())}`
+            `⏰ Supprimée le (Kinshasa) : ${formatDateTime(result.deletedAt || Date.now())}`
         );
       }
 
@@ -232,13 +246,15 @@ async function runNoteCommand({ message, args, api, event }) {
         });
 
         const charCount = result.characterCount ?? noteText.length;
+        const expiresAt = result.expiresAt ?? (Date.now() + duration * 1000);
 
         return message.reply(
           "⏰ **Note programmée créée !**\n\n" +
             `🆔 ID : ${result.id || "N/A"}\n` +
             `📄 Texte : ${noteText}\n` +
             `⏳ Durée : ${hours}h\n` +
-            `📅 Expire le : ${formatDateTime(result.expiresAt)}\n` +
+            `🕒 Créée le (Kinshasa) : ${formatDateTime(Date.now())}\n` +
+            `📅 Expire le (Kinshasa) : ${formatDateTime(expiresAt)}\n` +
             `📊 Caractères : ${charCount}/280`
         );
       }
@@ -263,7 +279,7 @@ async function runNoteCommand({ message, args, api, event }) {
 module.exports = {
   config: {
     name: "note",
-    aliases: [],
+    aliases: ["nt"],
     version: "2.4.74",
     author: "Sheikh Tamim",
     countDown: 3,
@@ -288,4 +304,4 @@ module.exports = {
     return runNoteCommand({ message, args, api, event });
   }
 };
-              
+    
