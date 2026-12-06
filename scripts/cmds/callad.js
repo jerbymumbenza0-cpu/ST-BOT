@@ -9,7 +9,7 @@ module.exports = {
 	config: {
 		name: "callad",
 		version: "2.0.0",
-		author: "NTKhang & Celestin",
+		author: "NTKhang",
 		countDown: 5,
 		role: 0,
 		description: {
