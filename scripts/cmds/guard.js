@@ -1,243 +1,238 @@
 const fs = require("fs");
 const path = require("path");
 
-const guardState = {
-  enabled: false,
-  activatedAt: null,
-  crashesCaught: 0,
-  lastError: null,
-  handlersAttached: false,
-  autoBootDone: false,
-  userHits: new Map()
-};
+const DEFAULT_TIMEZONE = "Africa/Kinshasa";
+const DEFAULT_FLOOD_LIMIT = 8;
+const DEFAULT_FLOOD_WINDOW_MS = 5000;
 
-function getConfig() {
-  return global?.GoatBot?.config || global?.client?.config || {};
+let interceptedBugs = 0;
+let listenersRegistered = false;
+const messageTimestamps = new Map();
+
+function loadBotConfig() {
+  const candidatePaths = [
+    path.resolve(process.cwd(), "config.json"),
+    path.resolve(__dirname, "../../config.json")
+  ];
+
+  for (const cfgPath of candidatePaths) {
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const raw = fs.readFileSync(cfgPath, "utf8");
+        return JSON.parse(raw);
+      }
+    } catch (_) {
+      // Passe au chemin suivant si le fichier est illisible
+    }
+  }
+
+  return {};
 }
 
 function getGuardSettings() {
-  const cfg = getConfig();
-  const g = cfg.guard || {};
-  const flood = g.antiFlood || {};
+  const cfg = loadBotConfig();
+  const guardCfg = cfg.guard || cfg.guardConfig || {};
+
+  const timeZone =
+    (typeof guardCfg.timezone === "string" && guardCfg.timezone.trim()) ||
+    (typeof cfg.timezone === "string" && cfg.timezone.trim()) ||
+    (typeof cfg.timeZone === "string" && cfg.timeZone.trim()) ||
+    DEFAULT_TIMEZONE;
+
+  const enabled =
+    typeof guardCfg.enabled === "boolean" ? guardCfg.enabled : true;
+
+  const floodLimit =
+    typeof guardCfg.floodLimit === "number" && guardCfg.floodLimit > 0
+      ? guardCfg.floodLimit
+      : DEFAULT_FLOOD_LIMIT;
+
+  const floodWindowMs =
+    typeof guardCfg.floodWindowMs === "number" && guardCfg.floodWindowMs > 0
+      ? guardCfg.floodWindowMs
+      : DEFAULT_FLOOD_WINDOW_MS;
+
+  const ownerIds = [];
+  if (Array.isArray(cfg.adminBot)) ownerIds.push(...cfg.adminBot.map(String));
+  if (Array.isArray(cfg.admins)) ownerIds.push(...cfg.admins.map(String));
+  if (cfg.ownerID) ownerIds.push(String(cfg.ownerID));
+  if (cfg.adminID) ownerIds.push(String(cfg.adminID));
+
   return {
-    timezone: String(cfg.timezone || g.timezone || "Africa/Kinshasa").trim(),
-    autoEnableOnStart: Boolean(g.autoEnableOnStart),
-    antiFloodEnabled: flood.enabled !== false,
-    maxMessages: Math.max(2, parseInt(flood.maxMessages, 10) || 8),
-    windowMs: (Math.max(1, parseInt(flood.windowSeconds, 10) || 5)) * 1000,
-    crashLogPath: path.resolve(
-      process.cwd(),
-      String(g.crashLogPath || "scripts/cmds/cache/guard_crashes.log")
-    )
+    enabled,
+    timeZone,
+    floodLimit,
+    floodWindowMs,
+    ownerIds
   };
 }
 
-function formatTime(ts = Date.now(), tz = "Africa/Kinshasa") {
-  try {
-    return new Date(ts).toLocaleString("fr-CD", {
-      timeZone: tz,
-      weekday: "short",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false
-    });
-  } catch (_) {
-    return new Date(ts).toISOString();
-  }
-}
+function saveGuardEnabled(nextEnabled) {
+  const candidatePaths = [
+    path.resolve(process.cwd(), "config.json"),
+    path.resolve(__dirname, "../../config.json")
+  ];
 
-function writeCrashLog(logFile, entry) {
-  try {
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    fs.appendFileSync(logFile, `${JSON.stringify(entry)}\n`, "utf8");
-  } catch (_) {}
-}
-
-function isIgnorableNetworkError(err) {
-  const msg = String(err?.message || err || "").toLowerCase();
-  const code = String(err?.code || "").toUpperCase();
-  return (
-    ["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "EPIPE"].includes(code) ||
-    msg.includes("socket hang up") ||
-    msg.includes("timed out") ||
-    msg.includes("network error")
-  );
-}
-
-async function notifyAdmins(api, text) {
-  const admins = Array.isArray(getConfig().adminBot) ? getConfig().adminBot : [];
-  if (!api || typeof api.sendMessage !== "function" || !admins.length) return;
-
-  for (const adminID of admins) {
+  for (const cfgPath of candidatePaths) {
     try {
-      await api.sendMessage(text, adminID);
-    } catch (_) {}
-  }
-}
-
-function attachProcessGuards(api) {
-  if (guardState.handlersAttached) return;
-  guardState.handlersAttached = true;
-
-  let lastAlertTime = 0;
-
-  const handleFatal = async (source, err) => {
-    const errMsg = err?.stack || err?.message || String(err);
-    console.error(`[GUARD - ${source}]`, errMsg);
-
-    if (!guardState.enabled) return;
-
-    const settings = getGuardSettings();
-    const time = formatTime(Date.now(), settings.timezone);
-    const message = String(err?.message || err || "Erreur inconnue").slice(0, 300);
-
-    guardState.crashesCaught += 1;
-    guardState.lastError = { source, message, time };
-    writeCrashLog(settings.crashLogPath, { time, source, message });
-
-    const now = Date.now();
-    if (!isIgnorableNetworkError(err) && now - lastAlertTime > 15000) {
-      lastAlertTime = now;
-      await notifyAdmins(
-        api,
-        `🛡️ **GUARD — Bug intercepté**\n` +
-          `• Source : ${source}\n` +
-          `• Heure (${settings.timezone}) : ${time}\n` +
-          `• Détail : ${message}`
-      );
+      if (fs.existsSync(cfgPath)) {
+        const raw = fs.readFileSync(cfgPath, "utf8");
+        const parsed = JSON.parse(raw);
+        parsed.guard = {
+          ...(parsed.guard || {}),
+          enabled: nextEnabled
+        };
+        fs.writeFileSync(cfgPath, JSON.stringify(parsed, null, 2), "utf8");
+        return;
+      }
+    } catch (_) {
+      // Ignore si l'écriture sur disque est bloquée en lecture seule
     }
-  };
-
-  process.on("uncaughtException", (err) => handleFatal("uncaughtException", err));
-  process.on("unhandledRejection", (reason) => handleFatal("unhandledRejection", reason));
-}
-
-function syncAutoEnable(api) {
-  if (guardState.autoBootDone) return;
-  guardState.autoBootDone = true;
-
-  const settings = getGuardSettings();
-  if (settings.autoEnableOnStart) {
-    attachProcessGuards(api);
-    guardState.enabled = true;
-    guardState.activatedAt = `${formatTime(Date.now(), settings.timezone)} (auto)`;
   }
 }
+
+let currentGuardEnabled = getGuardSettings().enabled;
+
+function formatClock(timeZone) {
+  try {
+    const formatted = new Intl.DateTimeFormat("fr-FR", {
+      timeZone,
+      dateStyle: "short",
+      timeStyle: "medium"
+    }).format(new Date());
+    return { zone: timeZone, formatted };
+  } catch (_) {
+    const fallback = new Intl.DateTimeFormat("fr-FR", {
+      timeZone: DEFAULT_TIMEZONE,
+      dateStyle: "short",
+      timeStyle: "medium"
+    }).format(new Date());
+    return { zone: DEFAULT_TIMEZONE, formatted: fallback };
+  }
+}
+
+function buildFrame(title, lines) {
+  const body = lines.map((line) => `│ ${line}`).join("\n");
+  return [
+    `╭─── ${title} ───╮`,
+    body,
+    `╰────────────────────────╯`
+  ].join("\n");
+}
+
+function registerErrorHandlers() {
+  if (listenersRegistered) return;
+  listenersRegistered = true;
+
+  process.on("uncaughtException", (err) => {
+    if (!currentGuardEnabled) return;
+    interceptedBugs += 1;
+    console.error("[GUARD uncaughtException]", err && err.stack ? err.stack : err);
+  });
+
+  process.on("unhandledRejection", (reason) => {
+    if (!currentGuardEnabled) return;
+    interceptedBugs += 1;
+    console.error("[GUARD unhandledRejection]", reason);
+  });
+}
+
+function isFlooding(senderId, floodLimit, floodWindowMs) {
+  if (!currentGuardEnabled || !senderId) return false;
+
+  const now = Date.now();
+  const recent = (messageTimestamps.get(senderId) || []).filter(
+    (ts) => now - ts <= floodWindowMs
+  );
+
+  recent.push(now);
+  messageTimestamps.set(senderId, recent);
+
+  return recent.length > floodLimit;
+}
+
+registerErrorHandlers();
 
 module.exports = {
   config: {
     name: "guard",
-    aliases: ["shield", "protect"],
-    version: "1.2.0",
-    author: "Pedri Helper",
-    countDown: 3,
+    aliases: ["protect", "anti-crash"],
+    version: "1.3",
     role: 2,
-    description: "Protection anti-crash, anti-flood et diagnostic du bot",
-    category: "owner",
-    guide: {
-      fr:
-        "{pn} on [maxMsg] [fenetreSec] — Activer la protection\n" +
-        "{pn} off — Désactiver la protection\n" +
-        "{pn} status — Voir l'état et les bugs interceptés\n" +
-        "{pn} check — Vérifier l'état de la session / API"
+    countDown: 3,
+    shortDescription: {
+      fr: "Bouclier réservé au créateur (anti-flood, anti-crash, statut)"
+    },
+    longDescription: {
+      fr: "Active ou désactive la protection guard et affiche l'état du bot"
+    },
+    category: "system"
+  },
+
+  onChat: async function ({ api, event }) {
+    const { floodLimit, floodWindowMs } = getGuardSettings();
+    if (!currentGuardEnabled) return;
+
+    const senderId = event.senderID;
+    if (isFlooding(senderId, floodLimit, floodWindowMs)) {
+      const msg = buildFrame("ALERTE ANTI-FLOOD", [
+        "⚡ Rythme trop rapide détecté",
+        `• Limite : ${floodLimit} msg / ${floodWindowMs / 1000}s`,
+        "• Calme un peu l'envoi svp"
+      ]);
+      await api.sendMessage(msg, event.threadID, event.messageID);
     }
   },
 
-  onStart: async function ({ message, args, api }) {
-    syncAutoEnable(api);
-
+  onStart: async function ({ api, event, args }) {
     const settings = getGuardSettings();
-    const sub = String(args[0] || "").toLowerCase().trim();
-    const nowStr = formatTime(Date.now(), settings.timezone);
+    const senderId = String(event.senderID || "");
 
-    if (!sub || sub === "status") {
-      const statusLabel = guardState.enabled ? "🟢 ACTIVÉ" : "🔴 DÉSACTIVÉ";
-      let msg =
-        `🛡️ **STATUT GUARD**\n\n` +
-        `• État : ${statusLabel}\n` +
-        `• Fuseau : ${settings.timezone}\n` +
-        `• Activé le : ${guardState.activatedAt || "Non activé"}\n` +
-        `• Bugs interceptés : ${guardState.crashesCaught}\n` +
-        `• Heure actuelle : ${nowStr}`;
-
-      if (guardState.lastError) {
-        msg +=
-          `\n\n⚠️ **Dernier bug**\n` +
-          `• Source : ${guardState.lastError.source}\n` +
-          `• Heure : ${guardState.lastError.time}\n` +
-          `• Message : ${guardState.lastError.message}`;
-      }
-
-      return message.reply(msg);
-    }
-
-    if (sub === "on" || sub === "enable" || sub === "start") {
-      const maxMsg = Math.max(2, parseInt(args[1], 10) || settings.maxMessages);
-      const windowSec = Math.max(1, parseInt(args[2], 10) || Math.round(settings.windowMs / 1000));
-
-      attachProcessGuards(api);
-      guardState.enabled = true;
-      guardState.activatedAt = nowStr;
-      guardState.maxMsg = maxMsg;
-      guardState.windowMs = windowSec * 1000;
-
-      return message.reply(
-        `🛡️ **GUARD ACTIVÉ**\n\n` +
-          `• Anti-crash : Actif\n` +
-          `• Anti-flood : ${maxMsg} msg / ${windowSec}s\n` +
-          `• Fuseau : ${settings.timezone}\n` +
-          `• Heure : ${nowStr}`
+    if (settings.ownerIds.length > 0 && !settings.ownerIds.includes(senderId)) {
+      return api.sendMessage(
+        "⛔ Commande réservée au créateur du bot.",
+        event.threadID,
+        event.messageID
       );
     }
 
-    if (sub === "off" || sub === "disable" || sub === "stop") {
-      guardState.enabled = false;
-      return message.reply(`⚪ **GUARD DÉSACTIVÉ** (${nowStr})`);
+    const subCommand = (args[0] || "status").toLowerCase();
+    const { zone, formatted } = formatClock(settings.timeZone);
+
+    if (subCommand === "on") {
+      currentGuardEnabled = true;
+      saveGuardEnabled(true);
+      registerErrorHandlers();
+      const msg = buildFrame("ST-BOT GUARD • ON", [
+        "🟢 État : ACTIVÉ",
+        `🌊 Anti-flood : ${settings.floodLimit} msg / ${settings.floodWindowMs / 1000}s`,
+        "🛡️ Anti-crash : Actif",
+        `🐞 Bugs bloqués : ${interceptedBugs}`,
+        `🕒 Fuseau : ${zone}`,
+        `📅 Heure : ${formatted}`
+      ]);
+      return api.sendMessage(msg, event.threadID, event.messageID);
     }
 
-    if (sub === "check") {
-      const hasApi = Boolean(api && typeof api.sendMessage === "function");
-      const uid = typeof api?.getCurrentUserID === "function" ? api.getCurrentUserID() : "Inconnu";
-      return message.reply(
-        `🔍 **DIAGNOSTIC**\n\n` +
-          `• Guard : ${guardState.enabled ? "Actif" : "Inactif"}\n` +
-          `• API : ${hasApi ? "OK" : "Indisponible"}\n` +
-          `• Compte ID : ${uid}\n` +
-          `• Fuseau : ${settings.timezone}\n` +
-          `• Heure : ${nowStr}`
-      );
+    if (subCommand === "off") {
+      currentGuardEnabled = false;
+      saveGuardEnabled(false);
+      const msg = buildFrame("ST-BOT GUARD • OFF", [
+        "🔴 État : DÉSACTIVÉ",
+        `🕒 Fuseau : ${zone}`,
+        `📅 Heure : ${formatted}`
+      ]);
+      return api.sendMessage(msg, event.threadID, event.messageID);
     }
 
-    return message.reply("❌ Paramètre invalide. Utilise : `on`, `off`, `status` ou `check`.");
-  },
-
-  onChat: async function ({ event, message, api }) {
-    syncAutoEnable(api);
-    if (!guardState.enabled) return;
-
-    const settings = getGuardSettings();
-    if (!settings.antiFloodEnabled) return;
-
-    const senderID = String(event?.senderID || "");
-    if (!senderID) return;
-
-    const now = Date.now();
-    const windowMs = guardState.windowMs || settings.windowMs;
-    const maxMsg = guardState.maxMsg || settings.maxMessages;
-
-    const hits = (guardState.userHits.get(senderID) || []).filter((t) => now - t < windowMs);
-    hits.push(now);
-    guardState.userHits.set(senderID, hits);
-
-    if (hits.length === maxMsg + 1) {
-      try {
-        await message.reply("⏳ Doucement ! Trop de messages en peu de temps.");
-      } catch (_) {}
-    }
+    const msg = buildFrame("ST-BOT GUARD • STATUT", [
+      `${currentGuardEnabled ? "🟢" : "🔴"} État : ${currentGuardEnabled ? "ACTIVÉ" : "DÉSACTIVÉ"}`,
+      `🌊 Anti-flood : ${settings.floodLimit} msg / ${settings.floodWindowMs / 1000}s`,
+      `🐞 Bugs bloqués : ${interceptedBugs}`,
+      `🕒 Fuseau : ${zone}`,
+      `📅 Heure : ${formatted}`
+    ]);
+    return api.sendMessage(msg, event.threadID, event.messageID);
   }
 };
-    
+      
