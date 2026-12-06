@@ -28,7 +28,7 @@ module.exports = {
       );
 
     if (!isSlotAdmin && bet > 50000)
-      return api.shareContact("❌ Maximum bet is 1,000,000.", senderID, threadID);
+      return api.shareContact("❌ Maximum bet is 100000000.", senderID, threadID);
 
     const now = Date.now();
     const oneHour = 60 * 60 * 1000;
@@ -94,18 +94,41 @@ module.exports = {
     msg += `👤 Player: ${user.name}\n`;
     msg += `💰 Bet: $${bet.toLocaleString()}\n`;
 
-    if (isJackpot) {
-      msg += `\n🎉 JACKPOT! x5 WIN!\n`;
-      msg += `✅ Won: +$${winAmount.toLocaleString()}\n`;
-    } else if (isWin) {
-      msg += `\n🎊 PAIR! x2 WIN!\n`;
-      msg += `✅ Won: +$${winAmount.toLocaleString()}\n`;
-    } else {
-      msg += `\n💔 No match — Better luck next time!\n`;
-      msg += `❌ Lost: -$${bet.toLocaleString()}\n`;
-    }
+  const JACKPOT_MULTIPLIER = 10; // Augmenté de x5 à x10
+  const PAIR_MULTIPLIER = 2.5;   // Légèrement augmenté ou maintenu à x2
+  const HIGH_BET_THRESHOLD = 10000;
+  const HIGH_BET_BONUS = 2500;    // Prime fixe pour les grosses mises
 
-    msg += `💳 Balance: $${newBalance.toLocaleString()}`;
+if (isJackpot) {
+  const baseWin = bet * JACKPOT_MULTIPLIER;
+  const bonus = bet >= HIGH_BET_THRESHOLD ? HIGH_BET_BONUS : 100; // Prime garantie sur le jackpot
+  const totalWin = baseWin + bonus;
+
+  msg += `\n🎉 MEGA JACKPOT! x${JACKPOT_MULTIPLIER} WIN!\n`;
+  msg += `🎁 Bonus Prime: +$${bonus.toLocaleString()}\n`;
+  msg += `✅ Total Won: +$${totalWin.toLocaleString()}\n`;
+} else if (isWin) {
+  const hasHighBetBonus = bet >= HIGH_BET_THRESHOLD;
+  const bonus = hasHighBetBonus ? HIGH_BET_BONUS : 0;
+  const totalWin = winAmount + bonus;
+
+  msg += `\n🎊 PAIR! x${PAIR_MULTIPLIER} WIN!\n`;
+  if (bonus > 0) {
+    msg += `🎁 High-Roller Bonus: +$${bonus.toLocaleString()}\n`;
+  }
+  msg += `✅ Won: +$${totalWin.toLocaleString()}\n`;
+} else {
+  // Optionnel : petite prime de consolation / cashback (ex. 10% sur les grosses pertes)
+  const cashback = bet >= HIGH_BET_THRESHOLD ? Math.round(bet * 0.1) : 0;
+  const netLoss = bet - cashback;
+
+  msg += `\n💔 No match — Better luck next time!\n`;
+  if (cashback > 0) {
+    msg += `🛡️ Cashback Bonus (10%): +$${cashback.toLocaleString()}\n`;
+  }
+  msg += `❌ Lost: -$${netLoss.toLocaleString()}\n`;
+}
+  msg += `💳 Balance: $${newBalance.toLocaleString()}`;
 
     return api.shareContact(
       msg,
