@@ -1,6 +1,17 @@
 const fs = require("fs-extra");
 const path = require("path");
 
+const recentReplies = new Set();
+
+function isDuplicateEvent(event) {
+  const key = `${event?.messageID || ""}_${event?.senderID || ""}_${event?.threadID || ""}`;
+  if (!event?.messageID) return false;
+  if (recentReplies.has(key)) return true;
+  recentReplies.add(key);
+  setTimeout(() => recentReplies.delete(key), 4000);
+  return false;
+}
+
 module.exports = {
   config: {
     name: "prefix",
@@ -40,6 +51,8 @@ module.exports = {
     message, role, args, commandName,
     event, threadsData, usersData
   }) {
+    if (isDuplicateEvent(event)) return;
+
     const globalPrefix = global.GoatBot.config.prefix;
     const userName =
       await usersData.getName(event.senderID) || "User";
@@ -52,7 +65,7 @@ module.exports = {
           `┃ 💬 This group: ${groupPrefix}\n` +
           `╰━━━━━━━━━━━━━━━━╯\n` +
           `✦ ${footerText}\n` +
-          `⚡ 国︱PEDRI ぐ條`,
+          ` 🌐 国︱PEDRI ぐ條`,
         mentions: [{
           id: event.senderID,
           tag: userName
@@ -175,7 +188,7 @@ module.exports = {
           `┃ 🌍 Global prefix: ${newPrefix}\n` +
           `┃ 👤 Authorized by: ${userName}\n` +
           `╰━━━━━━━━━━━━━━━━━━╯\n` +
-          `⚡ 国︱PEDRI ぐ條`
+          ` 🌐 国︱PEDRI ぐ條`
         );
       } catch (error) {
         return message.reply(
@@ -196,7 +209,7 @@ module.exports = {
         `┃ 💬 New prefix: ${newPrefix}\n` +
         `┃ 👤 Modified by: ${userName}\n` +
         `╰━━━━━━━━━━━━━━━━━━╯\n` +
-        `⚡ 国︱PEDRI ぐ條`
+        ` 🌐 国︱PEDRI ぐ條`
       );
     } catch (error) {
       return message.reply(
@@ -209,7 +222,6 @@ module.exports = {
     event, message, threadsData, usersData
   }) {
     const triggerText = event.body?.toLowerCase().trim();
-
     if (!triggerText) return;
 
     const triggers = [
@@ -219,6 +231,7 @@ module.exports = {
     ];
 
     if (!triggers.includes(triggerText)) return;
+    if (isDuplicateEvent(event)) return;
 
     const userName =
       await usersData.getName(event.senderID) || "User";
@@ -244,4 +257,4 @@ module.exports = {
     });
   }
 };
-      
+        
