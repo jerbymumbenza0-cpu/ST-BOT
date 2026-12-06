@@ -1,577 +1,354 @@
 const axios = require("axios");
-const yts = require("yt-search");
-const fs = require("fs");
+const fs = require("fs-extra");
 const path = require("path");
 const { execFile } = require("child_process");
+const { promisify } = require("util");
 
-const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // ~25 Mo max pour Messenger
-const processedEvents = new Set();
+const execFileAsync = promisify(execFile);
 
-function safeStr(val) {
-  if (val === null || val === undefined) return "";
-  return String(val).trim();
+function nettoyerNomFichier(nom) {
+  return String(nom || "musique")
+    .replace(/[\\/:*?"<>|]/g, "")
+    .replace(/\s+/g, "_")
+    .slice(0, 60);
 }
 
-function unsendSafe(message, messageID) {
-  if (!messageID || typeof message?.unsend !== "function") return;
+function formaterDuree(sec) {
+  const total = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function getCustomAudioApiBase() {
+  const cfgUrl =
+    global.GoatBot?.config?.singApiUrl ||
+    global.config?.singApiUrl ||
+    process.env.SING_API_URL ||
+    "";
+  return String(cfgUrl).trim().replace(/\/+$/, "");
+}
+
+async function rechercherViaApiPerso(requete) {
+  const base = getCustomAudioApiBase();
+  if (!base) return null;
+
   try {
-    message.unsend(messageID);
-  } catch (_) {}
-}
+    const res = await axios.get(`${base}/search`, {
+      params: { q: requete },
+      timeout: 15000
+    });
+    const item = Array.isArray(res.data)
+      ? res.data[0]
+      : res.data?.results?.[0] || res.data?.data?.[0] || res.data;
 
-function removeFileSafe(filePath) {
-  try {
-    if (filePath && fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+    const audioUrl = item?.audioUrl || item?.url || item?.streamUrl || item?.downloadUrl;
+    if (audioUrl) {
+      return {
+        titre: item.title || item.name || requete,
+        artiste: item.artist || item.author || "Artiste inconnu",
+        dureeSec: Number(item.duration || 0),
+        audioUrl,
+        complet: true,
+        source: "Custom API"
+      };
     }
   } catch (_) {}
-}
-
-function resolveStClient() {
-  const utils = global?.utils || {};
-  const candidates = [
-    utils.STBotApis,
-    utils.stbotapis,
-    utils.STBotAPI,
-    utils.stBotApis
-  ];
-
-  for (const Ctor of candidates) {
-    if (typeof Ctor === "function") {
-      try {
-        const instance = new Ctor();
-        if (instance && instance.baseURL) {
-          return safeStr(instance.baseURL).replace(/\/+$/, "");
-        }
-      } catch (_) {}
-    } else if (Ctor && typeof Ctor === "object" && Ctor.baseURL) {
-      return safeStr(Ctor.baseURL).replace(/\/+$/, "");
-    }
-  }
-
-  for (const modName of ["stbotapis", "st-bot-apis"]) {
-    try {
-      const loaded = require(modName);
-      const Ctor = typeof loaded === "function" ? loaded : loaded?.STBotApis;
-      if (typeof Ctor === "function") {
-        const instance = new Ctor();
-        if (instance && instance.baseURL) {
-          return safeStr(instance.baseURL).replace(/\/+$/, "");
-        }
-      }
-    } catch (_) {}
-  }
-
-  return safeStr(process.env.STBOT_API_URL).replace(/\/+$/, "");
-}
-
-function buildAudioApiSources() {
-  const sources = [];
-  const primary = resolveStClient();
-
-  const rawList = [
-    {
-      name: "STBotClient",
-      baseURL: primary,
-      endpoints: ["/st/ytmp3", "/st/ytaudio", "/st/ytviddl", "/ytmp3", "/ytaudio", "/ytviddl"]
-    },
-    {
-      name: "STBotRender",
-      baseURL: "https://stbotapis.onrender.com",
-      endpoints: ["/st/ytmp3", "/st/ytaudio", "/st/ytviddl", "/ytmp3", "/ytaudio", "/ytviddl"]
-    },
-    {
-      name: "CustomAudioApi1",
-      baseURL: safeStr(process.env.YT_AUDIO_API_1 || process.env.YT_API_URL_1),
-      endpoints: ["/ytmp3", "/ytaudio", "/api/ytmp3", "/api/audio", "/download"]
-    },
-    {
-      name: "CustomAudioApi2",
-      baseURL: safeStr(process.env.YT_AUDIO_API_2 || process.env.YT_API_URL_2),
-      endpoints: ["/ytmp3", "/ytaudio", "/api/mp3", "/v1/audio", "/download"]
-    }
-  ];
-
-  for (const src of rawList) {
-    const cleanBase = safeStr(src.baseURL).replace(/\/+$/, "");
-    if (!cleanBase) continue;
-    const exists = sources.some((s) => s.baseURL === cleanBase);
-    if (!exists) {
-      sources.push({
-        name: src.name,
-        baseURL: cleanBase,
-        endpoints: src.endpoints
-      });
-    }
-  }
-
-  return sources;
-}
-
-function isDuplicateEvent(event) {
-  const safeEvent = event && typeof event === "object" ? event : {};
-  const msgId = safeStr(safeEvent.messageID || safeEvent.messageId);
-  const fallbackKey = `${safeStr(safeEvent.threadID)}:${safeStr(safeEvent.senderID)}:${safeStr(safeEvent.body)}:${safeStr(safeEvent.timestamp || "")}`;
-  const key = msgId || fallbackKey;
-
-  if (!key) return false;
-  if (processedEvents.has(key)) return true;
-
-  processedEvents.add(key);
-  if (processedEvents.size > 500) {
-    const oldest = processedEvents.values().next().value;
-    processedEvents.delete(oldest);
-  }
-  return false;
-}
-
-function pickAudioFormat(formats = []) {
-  if (!Array.isArray(formats) || formats.length === 0) return null;
-
-  const candidates = formats.filter((f) => {
-    if (!safeStr(f?.url)) return false;
-    const ext = safeStr(f?.ext).toLowerCase();
-    const type = safeStr(f?.type).toLowerCase();
-    const mime = safeStr(f?.mimeType).toLowerCase();
-    const isVideoOnly =
-      (type === "video" || mime.startsWith("video/")) && !f?.hasAudio;
-
-    if (isVideoOnly) return false;
-    return (
-      type === "audio" ||
-      mime.startsWith("audio/") ||
-      ["mp3", "m4a", "aac", "opus", "ogg", "wav"].includes(ext) ||
-      Boolean(f?.hasAudio)
-    );
-  });
-
-  if (!candidates.length) return null;
-
-  return (
-    candidates.find((f) => safeStr(f?.ext).toLowerCase() === "mp3") ||
-    candidates.find((f) => safeStr(f?.ext).toLowerCase() === "m4a") ||
-    candidates.find((f) => safeStr(f?.type).toLowerCase() === "audio") ||
-    candidates[0]
-  );
-}
-
-function extractAudioUrl(data) {
-  if (!data) return "";
-  if (typeof data === "string") {
-    return /^https?:\/\//i.test(data.trim()) ? data.trim() : "";
-  }
-
-  return safeStr(
-    data?.audio ||
-      data?.mp3 ||
-      data?.m4a ||
-      data?.audioUrl ||
-      data?.downloadUrl ||
-      data?.url ||
-      data?.link ||
-      data?.result?.audio ||
-      data?.result?.mp3 ||
-      data?.result?.audioUrl ||
-      data?.result?.downloadUrl ||
-      data?.result?.url ||
-      data?.data?.audio ||
-      data?.data?.mp3 ||
-      data?.data?.audioUrl ||
-      data?.data?.downloadUrl ||
-      data?.data?.url
-  );
-}
-
-function formatSongCaption(video, extraLine = "") {
-  const title = safeStr(video?.title) || "Sans titre";
-  const artist = safeStr(video?.author?.name) || "Inconnu";
-  const duration = safeStr(video?.timestamp) || "N/A";
-
-  const lines = [
-    `🎤 **${title}**`,
-    `👤 ${artist}`,
-    `⏱ ${duration}`
-  ];
-
-  if (extraLine) {
-    lines.push(extraLine);
-  }
-
-  return lines.join("\n");
-}
-
-function makeCacheFilePath(ext = "mp3") {
-  const cleanExt = safeStr(ext).replace(/[^a-z0-9]/gi, "").toLowerCase() || "mp3";
-  const filePath = path.join(
-    __dirname,
-    "cache",
-    `sing_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${cleanExt}`
-  );
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  return filePath;
-}
-
-async function downloadAudioBufferToCache(downloadUrl, ext = "mp3") {
-  const res = await axios.get(downloadUrl, {
-    responseType: "arraybuffer",
-    timeout: 60000,
-    maxContentLength: Infinity,
-    maxBodyLength: Infinity,
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    }
-  });
-
-  const buffer = Buffer.from(res.data);
-  if (!buffer.length) {
-    throw new Error("Fichier audio téléchargé vide");
-  }
-
-  if (buffer.length > MAX_AUDIO_BYTES) {
-    throw new Error("Fichier audio trop lourd (> 25 Mo)");
-  }
-
-  const filePath = makeCacheFilePath(ext);
-  fs.writeFileSync(filePath, buffer);
-  return filePath;
-}
-
-async function tryAudioApiSource(source, videoUrl) {
-  for (const ep of source.endpoints) {
-    const endpoint = `${source.baseURL}${ep}`;
-    try {
-      let resp;
-      try {
-        resp = await axios.post(
-          endpoint,
-          { url: videoUrl, link: videoUrl, type: "audio" },
-          { timeout: 25000, headers: { "Content-Type": "application/json" } }
-        );
-      } catch (postErr) {
-        const status = postErr?.response?.status;
-        if (status === 404 || status === 405) {
-          resp = await axios.get(endpoint, {
-            params: { url: videoUrl, link: videoUrl, type: "audio" },
-            timeout: 25000
-          });
-        } else {
-          throw postErr;
-        }
-      }
-
-      const payload = resp?.data;
-      if (!payload) continue;
-
-      const formats =
-        (Array.isArray(payload?.formats) && payload.formats) ||
-        (Array.isArray(payload?.result?.formats) && payload.result.formats) ||
-        (Array.isArray(payload?.data?.formats) && payload.data.formats) ||
-        [];
-
-      const selected = pickAudioFormat(formats);
-      let downloadUrl = selected?.url ? safeStr(selected.url) : extractAudioUrl(payload);
-
-      if (selected?.url) {
-        try {
-          const step2 = await axios.post(
-            endpoint,
-            { url: videoUrl, type: "audio", formatUrl: selected.url },
-            { timeout: 25000, headers: { "Content-Type": "application/json" } }
-          );
-          downloadUrl = extractAudioUrl(step2?.data) || downloadUrl;
-        } catch (_) {
-          downloadUrl = safeStr(selected.url);
-        }
-      }
-
-      if (downloadUrl) {
-        const rawExt = safeStr(selected?.ext).toLowerCase();
-        const ext = ["mp3", "m4a", "aac", "opus", "ogg"].includes(rawExt)
-          ? rawExt
-          : "mp3";
-        const filePath = await downloadAudioBufferToCache(downloadUrl, ext);
-        return { filePath, sourceName: `${source.name}${ep}` };
-      }
-    } catch (_) {
-      // Essaie l'endpoint suivant
-    }
-  }
 
   return null;
 }
 
-async function tryAudioYtdlPackage(videoUrl) {
-  for (const pkgName of ["@distube/ytdl-core", "ytdl-core"]) {
-    try {
-      const ytdl = require(pkgName);
-      if (typeof ytdl !== "function" && typeof ytdl?.getInfo !== "function") {
-        continue;
-      }
+async function rechercherJamendo(requete) {
+  // Client ID public de démonstration Jamendo (remplaçable par le tien si besoin)
+  const clientId =
+    global.GoatBot?.config?.jamendoClientId ||
+    process.env.JAMENDO_CLIENT_ID ||
+    "56d30c95";
 
-      const info = await ytdl.getInfo(videoUrl);
-      const format =
-        ytdl.chooseFormat(info.formats, {
-          filter: "audioonly",
-          quality: "highestaudio"
-        }) ||
-        ytdl.chooseFormat(info.formats, {
-          filter: (f) => Boolean(f.hasAudio) && !f.hasVideo
+  try {
+    const url =
+      `https://api.jamendo.com/v3.0/tracks/?client_id=${encodeURIComponent(clientId)}` +
+      `&format=json&limit=5&audioformat=mp32&search=${encodeURIComponent(requete)}`;
+
+    const res = await axios.get(url, { timeout: 12000 });
+    const tracks = res.data?.results || [];
+    const track = tracks.find((t) => t.audio || t.audiodownload) || tracks[0];
+
+    if (track && (track.audio || track.audiodownload)) {
+      return {
+        titre: track.name || requete,
+        artiste: track.artist_name || "Artiste inconnu",
+        dureeSec: Number(track.duration || 0),
+        audioUrl: track.audiodownload || track.audio,
+        complet: true,
+        source: "Jamendo (Complet)"
+      };
+    }
+  } catch (_) {}
+
+  return null;
+}
+
+async function rechercherInternetArchive(requete) {
+  try {
+    // Recherche des éléments audio (y compris sons indé / rares / peu connus)
+    const q = encodeURIComponent(`(${requete}) AND mediatype:audio`);
+    const searchUrl =
+      `https://archive.org/advancedsearch.php?q=${q}` +
+      `&fl[]=identifier,title,creator&rows=5&page=1&output=json`;
+
+    const res = await axios.get(searchUrl, { timeout: 14000 });
+    const docs = res.data?.response?.docs || [];
+
+    for (const doc of docs) {
+      if (!doc.identifier) continue;
+      try {
+        const metaUrl = `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}`;
+        const metaRes = await axios.get(metaUrl, { timeout: 12000 });
+        const files = metaRes.data?.files || [];
+
+        const audioFile = files.find((f) => {
+          const name = String(f.name || "").toLowerCase();
+          return (
+            (name.endsWith(".mp3") || name.endsWith(".ogg") || name.endsWith(".flac") || name.endsWith(".m4a")) &&
+            !name.includes("_preview")
+          );
         });
 
-      if (!format?.url) continue;
+        if (audioFile?.name) {
+          const directUrl = `https://archive.org/download/${encodeURIComponent(doc.identifier)}/${encodeURIComponent(audioFile.name)}`;
+          const rawTitle = Array.isArray(doc.title) ? doc.title[0] : doc.title;
+          const rawCreator = Array.isArray(doc.creator) ? doc.creator[0] : doc.creator;
 
-      const ext = safeStr(format.container).toLowerCase() === "mp4" ? "m4a" : "mp3";
-      const filePath = await downloadAudioBufferToCache(format.url, ext);
-      return { filePath, sourceName: pkgName };
-    } catch (_) {
-      // Essaie le package suivant
+          return {
+            titre: rawTitle || audioFile.name.replace(/\.[^.]+$/, ""),
+            artiste: rawCreator || "Archive Indé / Rare",
+            dureeSec: Number(audioFile.length || 0),
+            audioUrl: directUrl,
+            complet: true,
+            source: "Internet Archive (Complet)"
+          };
+        }
+      } catch (_) {}
     }
-  }
+  } catch (_) {}
 
   return null;
 }
 
-function tryAudioYtDlpCli(videoUrl) {
-  return new Promise((resolve) => {
-    const filePath = makeCacheFilePath("mp3");
-    const args = [
-      "--no-playlist",
-      "--no-warnings",
-      "-f",
-      "bestaudio[ext=m4a]/bestaudio/best[acodec!=none]",
-      "-o",
-      filePath,
-      videoUrl
-    ];
-
-    execFile("yt-dlp", args, { timeout: 60000 }, (err) => {
-      if (err || !fs.existsSync(filePath)) {
-        removeFileSafe(filePath);
-        return resolve(null);
-      }
-
-      try {
-        const stats = fs.statSync(filePath);
-        if (!stats.size || stats.size > MAX_AUDIO_BYTES) {
-          removeFileSafe(filePath);
-          return resolve(null);
-        }
-        return resolve({ filePath, sourceName: "yt-dlp-audio" });
-      } catch (_) {
-        removeFileSafe(filePath);
-        return resolve(null);
-      }
-    });
-  });
-}
-
-async function downloadAudioFromSources(video) {
-  const videoUrl = safeStr(
-    video?.url || (video?.videoId ? `https://www.youtube.com/watch?v=${video.videoId}` : "")
-  );
-  if (!videoUrl) {
-    throw new Error("URL YouTube introuvable");
-  }
-
-  const sources = buildAudioApiSources();
-  for (const src of sources) {
-    const res = await tryAudioApiSource(src, videoUrl);
-    if (res?.filePath) return res;
-  }
-
-  const ytdlRes = await tryAudioYtdlPackage(videoUrl);
-  if (ytdlRes?.filePath) return ytdlRes;
-
-  const cliRes = await tryAudioYtDlpCli(videoUrl);
-  if (cliRes?.filePath) return cliRes;
-
-  throw new Error(
-    "Aucune source audio disponible ou fichier trop lourd (> 25 Mo)."
-  );
-}
-
-async function sendAudioAttachment({ message, video, filePath, extraLine = "" }) {
-  if (!filePath || !fs.existsSync(filePath)) {
-    throw new Error("Fichier audio introuvable avant l'envoi");
-  }
-
-  const stats = fs.statSync(filePath);
-  if (!stats.size || stats.size <= 0) {
-    throw new Error("Fichier audio vide avant l'envoi");
-  }
-
-  const stream = fs.createReadStream(filePath);
+async function rechercherExtraitSecours(requete) {
   try {
-    await message.reply({
-      body: formatSongCaption(video, extraLine),
-      attachment: stream
-    });
-  } finally {
-    if (typeof stream.destroy === "function") {
-      stream.destroy();
+    const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(requete)}&media=music&entity=song&limit=1`;
+    const res = await axios.get(itunesUrl, { timeout: 10000 });
+    const track = res.data?.results?.[0];
+    if (track?.previewUrl) {
+      return {
+        titre: track.trackName || requete,
+        artiste: track.artistName || "Artiste inconnu",
+        dureeSec: Math.round((track.trackTimeMillis || 30000) / 1000),
+        audioUrl: track.previewUrl,
+        complet: false,
+        source: "iTunes (Extrait)"
+      };
     }
+  } catch (_) {}
+
+  return null;
+}
+
+async function tenterYtDlpComplet(requete, outputMp3Path) {
+  try {
+    await execFileAsync(
+      "yt-dlp",
+      [
+        `ytsearch1:${requete}`,
+        "-x",
+        "--audio-format",
+        "mp3",
+        "--audio-quality",
+        "0",
+        "--no-playlist",
+        "-o",
+        outputMp3Path.replace(/\.mp3$/, ".%(ext)s")
+      ],
+      { timeout: 60000 }
+    );
+    return (await fs.pathExists(outputMp3Path)) ? outputMp3Path : null;
+  } catch (_) {
+    return null;
   }
 }
 
-async function runSing({ message, args, event }) {
-  const safeEvent = event && typeof event === "object" ? event : {};
-  if (isDuplicateEvent(safeEvent)) return;
-
-  const safeArgs = Array.isArray(args) ? [...args] : [];
-  let showList = false;
-
-  if (safeStr(safeArgs[0]).toLowerCase() === "-s") {
-    showList = true;
-    safeArgs.shift();
-  }
-
-  const query =
-    safeStr(safeArgs.join(" ")) || safeStr(safeEvent.messageReply?.body);
-  if (!query) {
-    return message.reply(
-      "🎤 **Utilisation de `sing`**\n" +
-        "━━━━━━━━━━━━━━\n" +
-        "• `sing <titre ou artiste>` : télécharge et envoie uniquement l'audio\n" +
-        "• `sing -s <titre>` : affiche une liste de choix (1 à 6)\n" +
-        "• Réponds à un message avec `sing` pour chercher son titre"
-    );
-  }
-
-  const processing = await message.reply(`🌐 Recherche de la chanson (${query})...`);
-
+async function convertirEnMp3(inputPath, outputPath) {
   try {
-    const search = await yts(query);
-    const videos = Array.isArray(search?.videos) ? search.videos : [];
-
-    unsendSafe(message, processing?.messageID);
-
-    if (!videos.length) {
-      return message.reply(`❌ Aucune chanson trouvée pour « ${query} ».`);
-    }
-
-    if (!showList) {
-      const video = videos[0];
-      const dlMsg = await message.reply(`⬇️ Téléchargement de l'audio : ${video.title}`);
-
-      let filePath = "";
-      try {
-        const downloaded = await downloadAudioFromSources(video);
-        filePath = downloaded.filePath;
-        unsendSafe(message, dlMsg?.messageID);
-        await sendAudioAttachment({ message, video, filePath });
-      } catch (dlErr) {
-        unsendSafe(message, dlMsg?.messageID);
-        throw dlErr;
-      } finally {
-        removeFileSafe(filePath);
-      }
-      return;
-    }
-
-    const top = videos.slice(0, 6);
-    let listText = `🔍 Résultats audio pour « ${query} »\n\n`;
-    top.forEach((v, idx) => {
-      listText += `${idx + 1}. ${v.title}\n⏱ ${v.timestamp || "N/A"}\n\n`;
-    });
-    listText += "👉 Réponds à ce message avec un numéro (1 à 6).";
-
-    return message.reply(listText, (err, info) => {
-      if (err || !info?.messageID) return;
-      global.GoatBot?.onReply?.set(info.messageID, {
-        commandName: module.exports.config.name,
-        author: safeEvent.senderID,
-        videos: top
-      });
-    });
-  } catch (err) {
-    console.error("SING AUDIO ERROR:", err?.response?.data || err?.message || err);
-    unsendSafe(message, processing?.messageID);
-    return message.reply(
-      `❌ Impossible de récupérer l'audio : ${err?.message || "erreur"}`
+    await execFileAsync(
+      "ffmpeg",
+      ["-y", "-i", inputPath, "-vn", "-acodec", "libmp3lame", "-q:a", "2", outputPath],
+      { timeout: 45000 }
     );
+    return (await fs.pathExists(outputPath)) ? outputPath : inputPath;
+  } catch (_) {
+    return inputPath;
   }
+}
+
+async function rechercherMusiqueComplete(requete, mp3TargetPath) {
+  // 1. API audio perso si configurée
+  const perso = await rechercherViaApiPerso(requete);
+  if (perso) return { track: perso, alreadyDownloadedPath: null };
+
+  // 2. Jamendo (morceaux complets indépendants)
+  const jamendo = await rechercherJamendo(requete);
+  if (jamendo) return { track: jamendo, alreadyDownloadedPath: null };
+
+  // 3. Internet Archive (très bon pour titres rares, albums complets, sons peu connus)
+  const archive = await rechercherInternetArchive(requete);
+  if (archive) return { track: archive, alreadyDownloadedPath: null };
+
+  // 4. yt-dlp si disponible sur le serveur (permet de récupérer des titres complets introuvables ailleurs)
+  const ytdlpFile = await tenterYtDlpComplet(requete, mp3TargetPath);
+  if (ytdlpFile) {
+    return {
+      track: {
+        titre: requete,
+        artiste: "Audio Complet",
+        dureeSec: 0,
+        audioUrl: null,
+        complet: true,
+        source: "yt-dlp (Complet)"
+      },
+      alreadyDownloadedPath: ytdlpFile
+    };
+  }
+
+  // 5. Secours extrait si aucune version complète n'est accessible
+  const fallback = await rechercherExtraitSecours(requete);
+  return { track: fallback, alreadyDownloadedPath: null };
 }
 
 module.exports = {
   config: {
     name: "sing",
-    aliases: ["chant", "audio"],
-    version: "1.3.0",
+    aliases: ["music", "song", "play"],
+    version: "2.0.0",
     author: "国︱PEDRI ぐ條",
-    countDown: 4,
+    countDown: 5,
     role: 0,
-    noPrefix: true,
-    description: {
-      en: "Search and download a song audio from YouTube",
-      fr: "Chercher et télécharger uniquement l'audio d'une chanson depuis YouTube"
+    shortDescription: {
+      fr: "Recherche et envoie des sons complets (y compris titres peu connus)",
+      en: "Search and send full songs (including rare/obscure tracks)"
     },
-    category: "music",
+    longDescription: {
+      fr: "Recherche un titre même peu connu sur plusieurs sources et envoie l'audio complet",
+      en: "Searches for songs including lesser-known tracks across multiple sources and sends full audio"
+    },
+    category: "media",
     guide: {
-      en: "{pn} <song name> | {pn} -s <song name>",
-      fr: "{pn} <nom de chanson> | {pn} -s <nom de chanson>"
+      fr: "{pn} <titre ou artiste>\nExemple : {pn} son rare indé",
+      en: "{pn} <song or artist>"
     }
   },
 
-  onStart: async function ({ message, args, event, usersData }) {
-    return runSing({ message, args, event, usersData });
-  },
-
-  ST: async function ({ message, args, event, usersData }) {
-    return runSing({ message, args, event, usersData });
-  },
-
-  onChat: async function ({ message, event, usersData }) {
-    const rawBody = safeStr(event?.body);
-    if (!rawBody) return;
-
-    const match = rawBody.match(/^[!/.#?]*sing(?:\s+([\s\S]+))?$/i);
-    if (!match) return;
-
-    const rest = safeStr(match[1] || "");
-    const args = rest ? rest.split(/\s+/) : [];
-    return runSing({ message, args, event, usersData });
-  },
-
-  onReply: async function ({ message, event, Reply, usersData }) {
-    if (!Reply || String(event?.senderID) !== String(Reply.author)) {
-      return message.reply("⚠️ Ce n'est pas ta demande.");
+  onStart: async function ({ args, event, api, message }) {
+    const query = (args || []).join(" ").trim();
+    if (!query) {
+      return message.reply("❌ Indique le nom d'une musique ou d'un artiste.\nExemple : sing Fally Ipupa");
     }
 
-    const choice = parseInt(safeStr(event?.body), 10);
-    if (!Number.isInteger(choice) || choice < 1 || choice > Reply.videos.length) {
-      return message.reply(
-        `❌ Choisis un numéro entre 1 et ${Reply.videos.length}.`
-      );
-    }
+    const { threadID, messageID } = event;
+    const cacheDir = path.join(process.cwd(), "cache");
+    const stamp = `${event.senderID || "user"}_${Date.now()}`;
+    const rawFile = path.join(cacheDir, `sing_raw_${stamp}`);
+    const mp3File = path.join(cacheDir, `sing_${stamp}.mp3`);
 
-    const video = Reply.videos[choice - 1];
-    const userName =
-      usersData && typeof usersData.getName === "function"
-        ? await usersData.getName(event.senderID)
-        : "Utilisateur";
-
-    const dlMsg = await message.reply(`⬇️ Téléchargement de l'audio : ${video.title}`);
-    let filePath = "";
+    let loadingMsg = null;
 
     try {
-      const downloaded = await downloadAudioFromSources(video);
-      filePath = downloaded.filePath;
-      unsendSafe(message, dlMsg?.messageID);
+      await fs.ensureDir(cacheDir);
 
-      await sendAudioAttachment({
-        message,
-        video,
-        filePath,
-        extraLine: `🎧 Demandé par : ${userName}`
-      });
-    } catch (err) {
-      console.error("SING AUDIO ONREPLY ERROR:", err?.response?.data || err?.message || err);
-      unsendSafe(message, dlMsg?.messageID);
-      return message.reply("❌ Erreur lors du téléchargement de l'audio.");
+      loadingMsg = await api.sendMessage(
+        `🔎 Recherche de la musique (${query}) en cours...`,
+        threadID,
+        messageID
+      );
+
+      const { track, alreadyDownloadedPath } = await rechercherMusiqueComplete(query, mp3File);
+
+      if (!track) {
+        if (loadingMsg?.messageID && typeof api.editMessage === "function") {
+          await api.editMessage(`❌ Aucune musique trouvée pour "${query}".`, loadingMsg.messageID).catch(() => {});
+          return;
+        }
+        return message.reply(`❌ Aucune musique trouvée pour "${query}".`);
+      }
+
+      if (loadingMsg?.messageID && typeof api.editMessage === "function") {
+        await api.editMessage(
+          `⏳ Téléchargement de "${track.titre}" (${track.artiste}) en cours...`,
+          loadingMsg.messageID
+        ).catch(() => {});
+      }
+
+      let finalFile = alreadyDownloadedPath;
+
+      if (!finalFile) {
+        if (!track.audioUrl) {
+          throw new Error("Aucun lien audio disponible");
+        }
+
+        const audioRes = await axios.get(track.audioUrl, {
+          responseType: "arraybuffer",
+          timeout: 35000,
+          maxContentLength: 80 * 1024 * 1024,
+          headers: { "User-Agent": "Mozilla/5.0" }
+        });
+
+        const buffer = Buffer.from(audioRes.data);
+        if (!buffer.length || buffer.length < 1000) {
+          throw new Error("Fichier audio vide ou trop court");
+        }
+
+        await fs.writeFile(rawFile, buffer);
+        finalFile = await convertirEnMp3(rawFile, mp3File);
+      }
+
+      const cleanTitle = nettoyerNomFichier(`${track.titre} - ${track.artiste}`);
+      const stream = fs.createReadStream(finalFile);
+      stream.path = `${cleanTitle}.mp3`;
+
+      const dureeTexte = track.dureeSec > 0 ? `\n⏱️ Durée : ${formaterDuree(track.dureeSec)}` : "";
+      const formatTexte = track.complet ? "🎧 Version : Son complet" : "🎧 Version : Extrait (secours)";
+
+      await api.sendMessage(
+        {
+          body:
+            `🎵 **${track.titre}**\n` +
+            `👤 Artiste : ${track.artiste}` +
+            `${dureeTexte}\n` +
+            `${formatTexte}\n` +
+            `📡 Source : ${track.source}`,
+          attachment: stream
+        },
+        threadID,
+        messageID
+      );
+
+      if (loadingMsg?.messageID && typeof api.unsendMessage === "function") {
+        api.unsendMessage(loadingMsg.messageID).catch(() => {});
+      }
+    } catch (error) {
+      console.error("Erreur commande sing :", error?.message || error);
+      if (loadingMsg?.messageID && typeof api.editMessage === "function") {
+        await api.editMessage("❌ Impossible d'envoyer la musique complète pour le moment.", loadingMsg.messageID).catch(() => {});
+      } else {
+        await message.reply("❌ Impossible d'envoyer la musique complète pour le moment.");
+      }
     } finally {
-      removeFileSafe(filePath);
+      setTimeout(() => {
+        fs.remove(rawFile).catch(() => {});
+        fs.remove(mp3File).catch(() => {});
+      }, 3000);
     }
   }
 };
-      
+  
