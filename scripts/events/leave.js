@@ -5,18 +5,9 @@ const { getTime } = global.utils;
 
 const avatarCache = new Map();
 
-const LEAVE_THEMES = {
-	left: {
-		bgStart: "#060514",
-		bgMid: "#150c2e",
-		bgEnd: "#04040f",
-		accent: "#c084fc",
-		ring: "#e879f9",
-		nebulaA: "rgba(192, 132, 252, 0.24)",
-		nebulaB: "rgba(168, 85, 247, 0.16)",
-		starCol: "rgba(243, 232, 255, 0.85)"
-	},
-	removed: {
+const LEAVE_PALETTES = [
+	{
+		name: "Bleu Spatial",
 		bgStart: "#050714",
 		bgMid: "#091c33",
 		bgEnd: "#040610",
@@ -24,20 +15,101 @@ const LEAVE_THEMES = {
 		ring: "#22d3ee",
 		nebulaA: "rgba(56, 189, 248, 0.24)",
 		nebulaB: "rgba(34, 211, 238, 0.16)",
-		starCol: "rgba(186, 230, 253, 0.85)"
+		starCol: "rgba(186, 230, 253, 0.85)",
+		metaCol: "#bae6fd"
+	},
+	{
+		name: "Violet Galactique",
+		bgStart: "#060514",
+		bgMid: "#150c2e",
+		bgEnd: "#04040f",
+		accent: "#c084fc",
+		ring: "#e879f9",
+		nebulaA: "rgba(192, 132, 252, 0.24)",
+		nebulaB: "rgba(168, 85, 247, 0.16)",
+		starCol: "rgba(243, 232, 255, 0.85)",
+		metaCol: "#e9d5ff"
+	},
+	{
+		name: "Emeraude Celeste",
+		bgStart: "#040d12",
+		bgMid: "#082429",
+		bgEnd: "#03080b",
+		accent: "#2dd4bf",
+		ring: "#34d399",
+		nebulaA: "rgba(45, 212, 191, 0.22)",
+		nebulaB: "rgba(59, 130, 246, 0.18)",
+		starCol: "rgba(204, 251, 241, 0.85)",
+		metaCol: "#99f6e4"
+	},
+	{
+		name: "Or & Ambre",
+		bgStart: "#120904",
+		bgMid: "#2b1608",
+		bgEnd: "#090402",
+		accent: "#fbbf24",
+		ring: "#f59e0b",
+		nebulaA: "rgba(251, 191, 36, 0.22)",
+		nebulaB: "rgba(249, 115, 22, 0.16)",
+		starCol: "rgba(254, 243, 199, 0.85)",
+		metaCol: "#fde68a"
 	}
-};
+];
+
+async function fetchBufferFromUrl(url) {
+	if (!url || typeof url !== "string") return null;
+	const res = await fetch(url);
+	if (!res.ok) return null;
+	return Buffer.from(await res.arrayBuffer());
+}
 
 async function getAvatarBuffer(userID, forceFresh = false) {
+	if (!userID) return null;
 	const key = String(userID);
 	if (!forceFresh && avatarCache.has(key)) return avatarCache.get(key);
 	const url = `https://graph.facebook.com/${key}/picture?width=512&height=512&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`;
-	const res = await fetch(url);
-	if (!res.ok) throw new Error("Impossible de charger l'avatar");
-	const buf = Buffer.from(await res.arrayBuffer());
+	const buf = await fetchBufferFromUrl(url);
+	if (!buf) throw new Error("Impossible de charger l'avatar");
 	avatarCache.set(key, buf);
 	setTimeout(() => avatarCache.delete(key), 60000);
 	return buf;
+}
+
+async function getThreadPhotoBuffer(threadID, threadData = null, api = null) {
+	const key = `thread_${String(threadID)}`;
+	if (avatarCache.has(key)) return avatarCache.get(key);
+
+	const candidates = [
+		threadData?.imageSrc,
+		threadData?.threadImage,
+		threadData?.icon,
+		threadData?.data?.imageSrc
+	];
+
+	if (!candidates.some(Boolean) && typeof api?.getThreadInfo === "function") {
+		try {
+			const info = await api.getThreadInfo(threadID);
+			if (info?.imageSrc) candidates.push(info.imageSrc);
+			if (info?.threadImage) candidates.push(info.threadImage);
+		} catch (_) {}
+	}
+
+	for (const url of candidates) {
+		try {
+			const buf = await fetchBufferFromUrl(url);
+			if (buf && buf.length > 0) {
+				avatarCache.set(key, buf);
+				setTimeout(() => avatarCache.delete(key), 60000);
+				return buf;
+			}
+		} catch (_) {}
+	}
+
+	try {
+		return await getAvatarBuffer(threadID, false);
+	} catch (_) {
+		return null;
+	}
 }
 
 function sanitizeText(str, fallback = "") {
@@ -177,6 +249,7 @@ async function generateLeaveCard({
 	removerName,
 	threadID,
 	threadName,
+	threadPhotoBuf,
 	timeString
 }) {
 	const w = 960;
@@ -184,13 +257,16 @@ async function generateLeaveCard({
 	const cacheDir = path.join(__dirname, "cache");
 	if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
 
-	const theme = isRemoved ? LEAVE_THEMES.removed : LEAVE_THEMES.left;
+	const theme = LEAVE_PALETTES[Math.floor(Math.random() * LEAVE_PALETTES.length)];
 
 	let threadImg = null;
 	let userImg = null;
 	let removerImg = null;
 
-	try { threadImg = await loadImage(await getAvatarBuffer(threadID, false)); } catch (_) {}
+	try {
+		const gBuf = threadPhotoBuf || await getAvatarBuffer(threadID, false);
+		if (gBuf) threadImg = await loadImage(gBuf);
+	} catch (_) {}
 	try { userImg = await loadImage(await getAvatarBuffer(userID, true)); } catch (_) {}
 	if (isRemoved && removerID) {
 		try { removerImg = await loadImage(await getAvatarBuffer(removerID, false)); } catch (_) {}
@@ -206,7 +282,7 @@ async function generateLeaveCard({
 	const cleanRemover = sanitizeText(removerName, "Admin");
 	const cleanTime = sanitizeText(timeString, "00:00");
 
-	// En-tête haut gauche : avatar groupe + nom du groupe + statut (sans l'heure en haut)
+	// En-tête haut gauche : photo du groupe + nom du groupe + statut (sans l'heure en haut)
 	drawCircleAvatar(ctx, threadImg, 78, 76, 30, theme.accent, 3);
 
 	ctx.textAlign = "left";
@@ -214,9 +290,15 @@ async function generateLeaveCard({
 	const fittedGroupTop = fitSingleLine(ctx, cleanGroup, 760, "bold 20px Sans");
 	ctx.fillText(fittedGroupTop, 120, 66);
 
-	const fittedRemoverShort = fitSingleLine(ctx, cleanRemover, 220, "bold 15px Sans");
+	const maxNameW = Math.floor((w - 280) / 2);
+	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 32px Sans");
+	const userShort = fitSingleLine(ctx, cleanUser, maxNameW, "20px Sans");
+	const removerShort = fitSingleLine(ctx, cleanRemover, maxNameW, "20px Sans");
+
 	ctx.fillStyle = theme.accent;
-	const topStatusText = isRemoved ? `REMOVED BY ${fittedRemoverShort}` : "LEFT THE GROUP";
+	const topStatusText = isRemoved
+		? `REMOVED BY ${fitSingleLine(ctx, cleanRemover, 240, "bold 15px Sans")}`
+		: "LEFT THE GROUP";
 	ctx.fillText(fitSingleLine(ctx, topStatusText, 760, "bold 15px Sans"), 120, 90);
 
 	// Avatar central du membre
@@ -227,20 +309,19 @@ async function generateLeaveCard({
 	// Nom du membre
 	ctx.textAlign = "center";
 	ctx.fillStyle = "#ffffff";
-	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 32px Sans");
 	ctx.fillText(fittedUser, w / 2, centerY + centerR + 34);
 
-	// Phrase principale (sans heure à la fin de "le groupe")
+	// Phrase principale sans l'heure à la fin de "le groupe"
 	ctx.fillStyle = "#e2e8f0";
 	const descRaw = isRemoved
-		? `${fittedUser} a été retiré du groupe par ${fitSingleLine(ctx, cleanRemover, 210, "20px Sans")}`
-		: `${fittedUser} a quitté le groupe`;
+		? `${userShort} a été retiré du groupe par ${removerShort}`
+		: `${userShort} a quitté le groupe`;
 	ctx.fillText(fitSingleLine(ctx, descRaw, 860, "20px Sans"), w / 2, centerY + centerR + 70);
 
-	// Ligne du bas : statut + "Heure : 19:02"
-	ctx.fillStyle = isRemoved ? "#bae6fd" : "#e9d5ff";
+	// Ligne du bas : statut + "Heure : ..."
+	ctx.fillStyle = theme.metaCol;
 	const metaRaw = isRemoved
-		? `Statut : Retiré par ${fitSingleLine(ctx, cleanRemover, 230, "16px Sans")}  •  Heure : ${cleanTime}`
+		? `Statut : Retiré par ${fitSingleLine(ctx, cleanRemover, 240, "16px Sans")}  •  Heure : ${cleanTime}`
 		: `Statut : A quitté le groupe  •  Heure : ${cleanTime}`;
 	ctx.fillText(fitSingleLine(ctx, metaRaw, 880, "16px Sans"), w / 2, centerY + centerR + 102);
 
@@ -277,11 +358,11 @@ async function generateLeaveCard({
 	const filePath = path.join(cacheDir, `leave_${isRemoved ? "rem" : "left"}_${userID}_${Date.now()}.png`);
 	fs.writeFileSync(filePath, canvas.toBuffer("image/png"));
 	return filePath;
-			}
-			module.exports = {
+}
+	module.exports = {
 	config: {
 		name: "leave",
-		version: "3.1.0",
+		version: "3.2.0",
 		author: "PEDRI",
 		category: "events"
 	},
@@ -297,12 +378,17 @@ async function generateLeaveCard({
 			const threadData = await threadsData?.get?.(threadID).catch(() => ({})) || {};
 			if (threadData?.settings?.sendLeaveMessage === false) return;
 
-			let threadName = threadData?.threadName || "";
-			if (!threadName && typeof api.getThreadInfo === "function") {
-				const tInfo = await api.getThreadInfo(threadID).catch(() => null);
-				threadName = tInfo?.threadName || "";
+			let threadInfo = null;
+			if (!threadData?.threadName || !threadData?.imageSrc || !threadData?.threadImage) {
+				if (typeof api.getThreadInfo === "function") {
+					threadInfo = await api.getThreadInfo(threadID).catch(() => null);
+				}
 			}
-			const safeGroup = sanitizeText(threadName, "Groupe").slice(0, 60);
+
+			const mergedThread = { ...threadInfo, ...threadData };
+			const rawThreadName = mergedThread.threadName || mergedThread.name || "Groupe";
+			const safeGroup = sanitizeText(rawThreadName, "Groupe");
+			const threadPhotoBuf = await getThreadPhotoBuffer(threadID, mergedThread, api).catch(() => null);
 
 			let userName = "";
 			try {
@@ -325,7 +411,7 @@ async function generateLeaveCard({
 					removerName = rInfo?.[String(author)]?.name || String(author);
 				}
 			}
-			const safeRemover = sanitizeText(removerName, "Admin").slice(0, 36);
+			const safeRemover = sanitizeText(removerName, "Admin");
 
 			const timeString = typeof getTime === "function"
 				? getTime("HH:mm")
@@ -341,6 +427,7 @@ async function generateLeaveCard({
 					removerName: safeRemover,
 					threadID,
 					threadName: safeGroup,
+					threadPhotoBuf,
 					timeString
 				});
 			} catch (err) {
@@ -348,8 +435,8 @@ async function generateLeaveCard({
 			}
 
 			const bodyText = isRemoved
-				? `${safeUser} a été retiré du groupe par ${safeRemover} • Heure : ${timeString}`
-				: `${safeUser} a quitté le groupe • Heure : ${timeString}`;
+				? `${safeUser} a été retiré du groupe par ${safeRemover}  •  Heure : ${timeString}`
+				: `${safeUser} a quitté le groupe  •  Heure : ${timeString}`;
 
 			if (imgPath) {
 				await message.send({
@@ -363,3 +450,4 @@ async function generateLeaveCard({
 		};
 	}
 };
+					 
