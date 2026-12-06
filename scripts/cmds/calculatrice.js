@@ -2,7 +2,7 @@ module.exports = {
   config: {
     name: "calculatrice",
     aliases: ["calc", "math"],
-    version: "1.1.0",
+    version: "1.2.0",
     author: "国︱PEDRI ぐ條",
     countDown: 2,
     role: 0,
@@ -16,33 +16,41 @@ module.exports = {
     },
     category: "utility",
     guide: {
-      fr: "{pn} <expression>\nExemples :\n• {pn} 25+25\n• {pn} 100*5\n• {pn} 100/4\n• {pn} 50%\n• {pn} (20+10)*3",
+      fr: "{pn} <expression>\nExemples :\n• {pn} 25+25\n• {pn} 100×5\n• {pn} 100÷4\n• {pn} 50%\n• {pn} (20+10)×3",
       en: "{pn} <expression>"
     }
   },
 
   onStart: async function ({ args, message }) {
-    const input = (args || []).join("").replace(/\s/g, "");
+    const rawInput = (args || []).join("").replace(/\s+/g, "");
 
-    if (!input) {
+    if (!rawInput) {
       return message.reply(
         `╭━━〔 🧮 CALCULATRICE 〕━━╮
 ┃
 ┃ 📌 Exemples :
 ┃ /calc 25+25
-┃ /calc 100*5
-┃ /calc 100/4
+┃ /calc 100×5
+┃ /calc 100÷4
 ┃ /calc 50%
-┃ /calc (20+10)*3
+┃ /calc (20+10)×3
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯`
       );
     }
 
-    try {
-      const tokens = input.match(/\d+(?:\.\d*)?|\.\d+|[()+\-*/%]/g);
+    const normalizedInput = rawInput
+      .replace(/[×xX*]/g, "*")
+      .replace(/[÷/]/g, "/");
 
-      if (!tokens || tokens.join("") !== input) {
+    const displayExpression = normalizedInput
+      .replace(/\*/g, "×")
+      .replace(/\//g, "÷");
+
+    try {
+      const tokens = normalizedInput.match(/\d+(?:\.\d*)?|\.\d+|[()+\-*/%]/g);
+
+      if (!tokens || tokens.join("") !== normalizedInput) {
         throw new Error("Expression invalide");
       }
 
@@ -135,7 +143,7 @@ module.exports = {
       return message.reply(
         `╭━━〔 🧮 CALCULATRICE 〕━━╮
 ┃
-┃ ✏️ Calcul : ${input}
+┃ ✏️ Calcul : ${displayExpression}
 ┃
 ┃ ✅ Résultat : ${answer}
 ┃
@@ -152,4 +160,4 @@ Exemple : /calc 25+25`
     }
   }
 };
-      
+            
