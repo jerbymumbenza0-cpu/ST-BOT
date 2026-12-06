@@ -5,6 +5,29 @@ const { getTime } = global.utils;
 
 const avatarCache = new Map();
 
+const LEAVE_THEMES = {
+	left: {
+		bgStart: "#060514",
+		bgMid: "#150c2e",
+		bgEnd: "#04040f",
+		accent: "#c084fc",
+		ring: "#e879f9",
+		nebulaA: "rgba(192, 132, 252, 0.24)",
+		nebulaB: "rgba(168, 85, 247, 0.16)",
+		starCol: "rgba(243, 232, 255, 0.85)"
+	},
+	removed: {
+		bgStart: "#050714",
+		bgMid: "#091c33",
+		bgEnd: "#040610",
+		accent: "#38bdf8",
+		ring: "#22d3ee",
+		nebulaA: "rgba(56, 189, 248, 0.24)",
+		nebulaB: "rgba(34, 211, 238, 0.16)",
+		starCol: "rgba(186, 230, 253, 0.85)"
+	}
+};
+
 async function getAvatarBuffer(userID, forceFresh = false) {
 	const key = String(userID);
 	if (!forceFresh && avatarCache.has(key)) return avatarCache.get(key);
@@ -17,16 +40,22 @@ async function getAvatarBuffer(userID, forceFresh = false) {
 	return buf;
 }
 
-// Supprime caractères fantaisies/impossibles, emojis et caractères de contrôle
 function sanitizeText(str, fallback = "") {
-	const raw = String(str ?? "").normalize("NFKC");
-	const cleaned = raw
-		.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, "")
-		.replace(/[\u{1D400}-\u{1D7FF}\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FEFF}\u200B-\u200D]/gu, "")
-		.replace(/[^\x20-\x7E\u00C0-\u024F\u0400-\u04FF]/g, "")
-		.replace(/\s+/g, " ")
-		.trim();
-	return cleaned || fallback;
+	const raw = String(str ?? "");
+	const rawNormalized = raw.replace(/\s+/g, " ").trim();
+	if (!rawNormalized) return fallback;
+
+	try {
+		const normalized = raw.normalize("NFKC");
+		const cleaned = normalized
+			.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, "")
+			.replace(/[\u{1D400}-\u{1D7FF}\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FEFF}\u200B-\u200D]/gu, "")
+			.replace(/\s+/g, " ")
+			.trim();
+		return cleaned || rawNormalized || fallback;
+	} catch (_) {
+		return rawNormalized || fallback;
+	}
 }
 
 function fitSingleLine(ctx, text, maxWidth, fontSpec) {
@@ -42,7 +71,85 @@ function fitSingleLine(ctx, text, maxWidth, fontSpec) {
 	return "...";
 }
 
+function drawRoundRect(ctx, x, y, w, h, r) {
+	ctx.beginPath();
+	ctx.roundRect(x, y, w, h, r);
+}
+
+function drawDecoratedBackdrop(ctx, w, h, theme) {
+	const bg = ctx.createLinearGradient(0, 0, w, h);
+	bg.addColorStop(0, theme.bgStart);
+	bg.addColorStop(0.5, theme.bgMid);
+	bg.addColorStop(1, theme.bgEnd);
+	ctx.fillStyle = bg;
+	ctx.fillRect(0, 0, w, h);
+
+	const g1 = ctx.createRadialGradient(w * 0.22, h * 0.28, 12, w * 0.22, h * 0.28, 280);
+	g1.addColorStop(0, theme.nebulaA);
+	g1.addColorStop(1, "rgba(0, 0, 0, 0)");
+	ctx.fillStyle = g1;
+	ctx.fillRect(0, 0, w, h);
+
+	const g2 = ctx.createRadialGradient(w * 0.78, h * 0.72, 12, w * 0.78, h * 0.72, 300);
+	g2.addColorStop(0, theme.nebulaB);
+	g2.addColorStop(1, "rgba(0, 0, 0, 0)");
+	ctx.fillStyle = g2;
+	ctx.fillRect(0, 0, w, h);
+
+	const nodes = [
+		[48, 150], [92, 174], [134, 146],
+		[w - 134, 148], [w - 90, 176], [w - 48, 152],
+		[56, h - 125], [104, h - 150],
+		[w - 108, h - 150], [w - 56, h - 125]
+	];
+	const edges = [[0, 1], [1, 2], [3, 4], [4, 5], [6, 7], [8, 9]];
+
+	ctx.save();
+	ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+	ctx.lineWidth = 1.2;
+	for (const [a, b] of edges) {
+		ctx.beginPath();
+		ctx.moveTo(nodes[a][0], nodes[a][1]);
+		ctx.lineTo(nodes[b][0], nodes[b][1]);
+		ctx.stroke();
+	}
+	for (const [nx, ny] of nodes) {
+		ctx.fillStyle = theme.accent;
+		ctx.beginPath();
+		ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
+		ctx.fill();
+	}
+
+	for (let i = 0; i < 64; i++) {
+		const sx = ((i * 73 + 29) % (w - 64)) + 32;
+		const sy = ((i * 47 + 23) % (h - 64)) + 32;
+		const sr = i % 4 === 0 ? 1.8 : 1.1;
+		ctx.fillStyle = i % 5 === 0 ? theme.starCol : "rgba(255, 255, 255, 0.55)";
+		ctx.beginPath();
+		ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+		ctx.fill();
+	}
+	ctx.restore();
+
+	ctx.strokeStyle = theme.accent;
+	ctx.lineWidth = 3;
+	drawRoundRect(ctx, 20, 20, w - 40, h - 40, 28);
+	ctx.stroke();
+
+	ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+	ctx.lineWidth = 1.2;
+	drawRoundRect(ctx, 28, 28, w - 56, h - 56, 22);
+	ctx.stroke();
+}
+
 function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, borderWidth = 3) {
+	ctx.save();
+	ctx.beginPath();
+	ctx.arc(cx, cy, radius + 5, 0, Math.PI * 2);
+	ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+	ctx.fill();
+	ctx.restore();
+
 	ctx.save();
 	ctx.beginPath();
 	ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -62,11 +169,6 @@ function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, borderWidth = 3
 	ctx.stroke();
 }
 
-function drawRoundRect(ctx, x, y, w, h, r) {
-	ctx.beginPath();
-	ctx.roundRect(x, y, w, h, r);
-}
-
 async function generateLeaveCard({
 	isRemoved,
 	userID,
@@ -82,6 +184,8 @@ async function generateLeaveCard({
 	const cacheDir = path.join(__dirname, "cache");
 	if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
 
+	const theme = isRemoved ? LEAVE_THEMES.removed : LEAVE_THEMES.left;
+
 	let threadImg = null;
 	let userImg = null;
 	let removerImg = null;
@@ -95,71 +199,50 @@ async function generateLeaveCard({
 	const canvas = createCanvas(w, h);
 	const ctx = canvas.getContext("2d");
 
-	const accent = isRemoved ? "#38bdf8" : "#a855f7";
-	const ringColor = isRemoved ? "#22d3ee" : "#d946ef";
-
-	const bg = ctx.createLinearGradient(0, 0, w, h);
-	if (isRemoved) {
-		bg.addColorStop(0, "#05121d");
-		bg.addColorStop(0.5, "#0b2438");
-		bg.addColorStop(1, "#040d14");
-	} else {
-		bg.addColorStop(0, "#070716");
-		bg.addColorStop(0.5, "#170e2e");
-		bg.addColorStop(1, "#050510");
-	}
-	ctx.fillStyle = bg;
-	ctx.fillRect(0, 0, w, h);
-
-	ctx.strokeStyle = accent;
-	ctx.lineWidth = 3;
-	drawRoundRect(ctx, 20, 20, w - 40, h - 40, 28);
-	ctx.stroke();
+	drawDecoratedBackdrop(ctx, w, h, theme);
 
 	const cleanGroup = sanitizeText(threadName, "Groupe");
 	const cleanUser = sanitizeText(displayName, "Membre");
 	const cleanRemover = sanitizeText(removerName, "Admin");
 	const cleanTime = sanitizeText(timeString, "00:00");
 
-	// En-tête haut gauche : avatar groupe + nom du groupe (uniquement ici) + statut
-	drawCircleAvatar(ctx, threadImg, 78, 78, 32, accent, 3);
+	// En-tête haut gauche : avatar groupe + nom du groupe + statut (sans l'heure en haut)
+	drawCircleAvatar(ctx, threadImg, 78, 76, 30, theme.accent, 3);
 
 	ctx.textAlign = "left";
 	ctx.fillStyle = "#ffffff";
 	const fittedGroupTop = fitSingleLine(ctx, cleanGroup, 760, "bold 20px Sans");
-	ctx.fillText(fittedGroupTop, 122, 68);
+	ctx.fillText(fittedGroupTop, 120, 66);
 
 	const fittedRemoverShort = fitSingleLine(ctx, cleanRemover, 220, "bold 15px Sans");
-	ctx.fillStyle = accent;
-	const topStatusText = isRemoved
-		? `REMOVED BY ${fittedRemoverShort}  •  ${cleanTime}`
-		: `LEFT THE GROUP  •  ${cleanTime}`;
-	ctx.fillText(fitSingleLine(ctx, topStatusText, 760, "bold 15px Sans"), 122, 92);
+	ctx.fillStyle = theme.accent;
+	const topStatusText = isRemoved ? `REMOVED BY ${fittedRemoverShort}` : "LEFT THE GROUP";
+	ctx.fillText(fitSingleLine(ctx, topStatusText, 760, "bold 15px Sans"), 120, 90);
 
 	// Avatar central du membre
-	const centerY = isRemoved ? 182 : 186;
-	const centerR = isRemoved ? 54 : 56;
-	drawCircleAvatar(ctx, userImg, w / 2, centerY, centerR, ringColor, 4);
+	const centerY = isRemoved ? 176 : 182;
+	const centerR = isRemoved ? 50 : 54;
+	drawCircleAvatar(ctx, userImg, w / 2, centerY, centerR, theme.ring, 4);
 
 	// Nom du membre
 	ctx.textAlign = "center";
 	ctx.fillStyle = "#ffffff";
-	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 34px Sans");
+	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 32px Sans");
 	ctx.fillText(fittedUser, w / 2, centerY + centerR + 34);
 
-	// Phrase principale (sans répéter le nom du groupe)
+	// Phrase principale (sans heure à la fin de "le groupe")
 	ctx.fillStyle = "#e2e8f0";
 	const descRaw = isRemoved
-		? `${fittedUser} a été retiré du groupe par ${fitSingleLine(ctx, cleanRemover, 210, "20px Sans")} à (${cleanTime})`
-		: `${fittedUser} a quitté le groupe à (${cleanTime})`;
-	ctx.fillText(fitSingleLine(ctx, descRaw, 860, "20px Sans"), w / 2, centerY + centerR + 72);
+		? `${fittedUser} a été retiré du groupe par ${fitSingleLine(ctx, cleanRemover, 210, "20px Sans")}`
+		: `${fittedUser} a quitté le groupe`;
+	ctx.fillText(fitSingleLine(ctx, descRaw, 860, "20px Sans"), w / 2, centerY + centerR + 70);
 
-	// Ligne méta du bas (sans le nom du groupe qui sort en bas)
-	ctx.fillStyle = isRemoved ? "#bae6fd" : "#c4b5fd";
+	// Ligne du bas : statut + "Heure : 19:02"
+	ctx.fillStyle = isRemoved ? "#bae6fd" : "#e9d5ff";
 	const metaRaw = isRemoved
-		? `Statut : Retiré par ${fitSingleLine(ctx, cleanRemover, 230, "16px Sans")}  •  Heure : (${cleanTime})`
-		: `Statut : A quitté le groupe  •  Heure : (${cleanTime})`;
-	ctx.fillText(fitSingleLine(ctx, metaRaw, 880, "16px Sans"), w / 2, centerY + centerR + 104);
+		? `Statut : Retiré par ${fitSingleLine(ctx, cleanRemover, 230, "16px Sans")}  •  Heure : ${cleanTime}`
+		: `Statut : A quitté le groupe  •  Heure : ${cleanTime}`;
+	ctx.fillText(fitSingleLine(ctx, metaRaw, 880, "16px Sans"), w / 2, centerY + centerR + 102);
 
 	// Encart "SUPPRIME PAR" en bas à droite sur la carte membre retiré
 	if (isRemoved) {
@@ -168,18 +251,18 @@ async function generateLeaveCard({
 		const boxX = w - boxW - 40;
 		const boxY = h - boxH - 32;
 
-		ctx.fillStyle = "rgba(8, 20, 34, 0.85)";
+		ctx.fillStyle = "rgba(8, 20, 34, 0.86)";
 		drawRoundRect(ctx, boxX, boxY, boxW, boxH, 14);
 		ctx.fill();
-		ctx.strokeStyle = accent;
+		ctx.strokeStyle = theme.accent;
 		ctx.lineWidth = 2;
 		drawRoundRect(ctx, boxX, boxY, boxW, boxH, 14);
 		ctx.stroke();
 
-		drawCircleAvatar(ctx, removerImg, boxX + 28, boxY + boxH / 2, 18, accent, 2);
+		drawCircleAvatar(ctx, removerImg, boxX + 28, boxY + boxH / 2, 18, theme.accent, 2);
 
 		ctx.textAlign = "left";
-		ctx.fillStyle = accent;
+		ctx.fillStyle = theme.accent;
 		ctx.font = "bold 11px Sans";
 		ctx.fillText("SUPPRIME PAR", boxX + 54, boxY + 19);
 
@@ -194,11 +277,11 @@ async function generateLeaveCard({
 	const filePath = path.join(cacheDir, `leave_${isRemoved ? "rem" : "left"}_${userID}_${Date.now()}.png`);
 	fs.writeFileSync(filePath, canvas.toBuffer("image/png"));
 	return filePath;
-}
-module.exports = {
+			}
+			module.exports = {
 	config: {
 		name: "leave",
-		version: "2.5.0",
+		version: "3.1.0",
 		author: "PEDRI",
 		category: "events"
 	},
@@ -265,8 +348,8 @@ module.exports = {
 			}
 
 			const bodyText = isRemoved
-				? `${safeUser} a été retiré du groupe par ${safeRemover} à (${timeString})`
-				: `${safeUser} a quitté le groupe à (${timeString})`;
+				? `${safeUser} a été retiré du groupe par ${safeRemover} • Heure : ${timeString}`
+				: `${safeUser} a quitté le groupe • Heure : ${timeString}`;
 
 			if (imgPath) {
 				await message.send({
@@ -280,4 +363,3 @@ module.exports = {
 		};
 	}
 };
-				
