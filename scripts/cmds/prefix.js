@@ -1,4 +1,3 @@
-
 const fs = require("fs-extra");
 const path = require("path");
 
@@ -45,16 +44,15 @@ module.exports = {
     const userName =
       await usersData.getName(event.senderID) || "User";
 
-    const replyInfo = async (title, groupPrefix) => {
+    const sendPrefixCard = async (groupPrefix, footerText) => {
       return message.reply({
         body:
-          `╭━━━〔 SYSTEM PREFIX 〕━━━╮\n` +
-          `┃ 👤 User: ${userName}\n` +
+          `╭━━━〔 MY PREFIX 〕━━━╮\n` +
           `┃ 🌍 Global: ${globalPrefix}\n` +
-          `┃ 💬 Group: ${groupPrefix}\n` +
-          `╰━━━━━━━━━━━━━━━━━━╯\n` +
-          `✦ ${title}\n` +
-          `⚡ Powered by 国︱PEDRI ぐ條`,
+          `┃ 💬 This group: ${groupPrefix}\n` +
+          `╰━━━━━━━━━━━━━━━━╯\n` +
+          `✦ ${footerText}\n` +
+          `⚡ 国︱PEDRI ぐ條`,
         mentions: [{
           id: event.senderID,
           tag: userName
@@ -67,18 +65,18 @@ module.exports = {
         await threadsData.get(event.threadID, "data.prefix")
         || globalPrefix;
 
-      return replyInfo(
-        `Use ${groupPrefix}help to explore my commands.`,
-        groupPrefix
+      return sendPrefixCard(
+        groupPrefix,
+        `Need commands? Type ${groupPrefix}help`
       );
     }
 
     if (args[0] === "reset") {
       await threadsData.set(event.threadID, null, "data.prefix");
 
-      return replyInfo(
-        "The group prefix has returned to its default value.",
-        globalPrefix
+      return sendPrefixCard(
+        globalPrefix,
+        "The group prefix has returned to its default value."
       );
     }
 
@@ -94,9 +92,9 @@ module.exports = {
           await threadsData.get(threadID, "data.prefix")
           || globalPrefix;
 
-        return replyInfo(
-          "Prefix cache successfully reloaded.",
-          refreshed
+        return sendPrefixCard(
+          refreshed,
+          "Prefix cache successfully reloaded."
         );
       } catch (error) {
         return message.reply(
@@ -238,7 +236,7 @@ module.exports = {
         `┃ 💬 This group: ${groupPrefix}\n` +
         `╰━━━━━━━━━━━━━━━━╯\n` +
         `✦ Need commands? Type ${groupPrefix}help\n` +
-        `⚡ 国︱PEDRI ぐ條`,
+        ` 🌐 国︱PEDRI ぐ條`,
       mentions: [{
         id: event.senderID,
         tag: userName
@@ -246,3 +244,4 @@ module.exports = {
     });
   }
 };
+      
