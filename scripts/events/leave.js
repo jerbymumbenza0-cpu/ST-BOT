@@ -121,7 +121,7 @@ async function generateLeaveCard({
 	const cleanRemover = sanitizeText(removerName, "Admin");
 	const cleanTime = sanitizeText(timeString, "00:00");
 
-	// En-tête haut gauche : avatar groupe + nom du groupe (géré si long) + statut
+	// En-tête haut gauche : avatar groupe + nom du groupe (uniquement ici) + statut
 	drawCircleAvatar(ctx, threadImg, 78, 78, 32, accent, 3);
 
 	ctx.textAlign = "left";
@@ -129,9 +129,10 @@ async function generateLeaveCard({
 	const fittedGroupTop = fitSingleLine(ctx, cleanGroup, 760, "bold 20px Sans");
 	ctx.fillText(fittedGroupTop, 122, 68);
 
+	const fittedRemoverShort = fitSingleLine(ctx, cleanRemover, 220, "bold 15px Sans");
 	ctx.fillStyle = accent;
 	const topStatusText = isRemoved
-		? `REMOVED BY ${fitSingleLine(ctx, cleanRemover, 240, "bold 15px Sans")}  •  ${cleanTime}`
+		? `REMOVED BY ${fittedRemoverShort}  •  ${cleanTime}`
 		: `LEFT THE GROUP  •  ${cleanTime}`;
 	ctx.fillText(fitSingleLine(ctx, topStatusText, 760, "bold 15px Sans"), 122, 92);
 
@@ -146,21 +147,21 @@ async function generateLeaveCard({
 	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 34px Sans");
 	ctx.fillText(fittedUser, w / 2, centerY + centerR + 34);
 
-	// Phrase principale
+	// Phrase principale (sans répéter le nom du groupe)
 	ctx.fillStyle = "#e2e8f0";
 	const descRaw = isRemoved
-		? `${fittedUser} was removed from ${fittedGroupTop} by ${fitSingleLine(ctx, cleanRemover, 190, "20px Sans")} at ${cleanTime}.`
-		: `${fittedUser} left ${fittedGroupTop} at ${cleanTime}.`;
+		? `${fittedUser} a été retiré du groupe par ${fitSingleLine(ctx, cleanRemover, 210, "20px Sans")} à (${cleanTime})`
+		: `${fittedUser} a quitté le groupe à (${cleanTime})`;
 	ctx.fillText(fitSingleLine(ctx, descRaw, 860, "20px Sans"), w / 2, centerY + centerR + 72);
 
-	// Ligne méta : Statut + Groupe + Heure
+	// Ligne méta du bas (sans le nom du groupe qui sort en bas)
 	ctx.fillStyle = isRemoved ? "#bae6fd" : "#c4b5fd";
 	const metaRaw = isRemoved
-		? `Statut : Removed by ${fitSingleLine(ctx, cleanRemover, 165, "16px Sans")}  •  Groupe : ${fitSingleLine(ctx, cleanGroup, 260, "16px Sans")}  •  Heure : ${cleanTime}`
-		: `Statut : Left the group  •  Groupe : ${fitSingleLine(ctx, cleanGroup, 420, "16px Sans")}  •  Heure : ${cleanTime}`;
+		? `Statut : Retiré par ${fitSingleLine(ctx, cleanRemover, 230, "16px Sans")}  •  Heure : (${cleanTime})`
+		: `Statut : A quitté le groupe  •  Heure : (${cleanTime})`;
 	ctx.fillText(fitSingleLine(ctx, metaRaw, 880, "16px Sans"), w / 2, centerY + centerR + 104);
 
-	// Encart "SUPPRIME PAR" en bas à droite sur la 2e carte (nom raccourci si long)
+	// Encart "SUPPRIME PAR" en bas à droite sur la carte membre retiré
 	if (isRemoved) {
 		const boxW = 304;
 		const boxH = 52;
@@ -193,11 +194,11 @@ async function generateLeaveCard({
 	const filePath = path.join(cacheDir, `leave_${isRemoved ? "rem" : "left"}_${userID}_${Date.now()}.png`);
 	fs.writeFileSync(filePath, canvas.toBuffer("image/png"));
 	return filePath;
-				  }
-					 module.exports = {
+}
+module.exports = {
 	config: {
 		name: "leave",
-		version: "2.2.0",
+		version: "2.5.0",
 		author: "PEDRI",
 		category: "events"
 	},
@@ -218,12 +219,7 @@ async function generateLeaveCard({
 				const tInfo = await api.getThreadInfo(threadID).catch(() => null);
 				threadName = tInfo?.threadName || "";
 			}
-			const safeGroup = fitSingleLine(
-				createCanvas(10, 10).getContext("2d"),
-				threadName || "Groupe",
-				60,
-				"14px Sans"
-			) || sanitizeText(threadName, "Groupe").slice(0, 45);
+			const safeGroup = sanitizeText(threadName, "Groupe").slice(0, 60);
 
 			let userName = "";
 			try {
@@ -246,7 +242,7 @@ async function generateLeaveCard({
 					removerName = rInfo?.[String(author)]?.name || String(author);
 				}
 			}
-			const safeRemover = sanitizeText(removerName, "Admin").slice(0, 32);
+			const safeRemover = sanitizeText(removerName, "Admin").slice(0, 36);
 
 			const timeString = typeof getTime === "function"
 				? getTime("HH:mm")
@@ -269,8 +265,8 @@ async function generateLeaveCard({
 			}
 
 			const bodyText = isRemoved
-				? `${safeUser} a été retiré de ${safeGroup} par ${safeRemover} (${timeString}).`
-				: `${safeUser} a quitté ${safeGroup} (${timeString}).`;
+				? `${safeUser} a été retiré du groupe par ${safeRemover} à (${timeString})`
+				: `${safeUser} a quitté le groupe à (${timeString})`;
 
 			if (imgPath) {
 				await message.send({
@@ -284,3 +280,4 @@ async function generateLeaveCard({
 		};
 	}
 };
+				
