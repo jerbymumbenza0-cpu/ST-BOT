@@ -3,45 +3,70 @@ const path = require("path");
 const { createCanvas, loadImage } = require("canvas");
 const { getTime } = global.utils;
 
-let GifEncoder = null;
-try { GifEncoder = require("gifencoder"); } catch (_) {}
-
 if (!global.temp.welcomeEvent) global.temp.welcomeEvent = {};
 
 const CREATOR_ID = "61593634815551";
 const CREATOR_FALLBACK = "Pedri";
 const BOT_NAME = "MR ULTIMATUM";
 
-// Stock de 3 couleurs pour la carte de bienvenue d'un membre
 const WELCOME_PALETTES = [
-	{ name: "Cyan Électrique", r: 34, g: 211, b: 238 },
-	{ name: "Rose Néon", r: 255, g: 77, b: 166 },
-	{ name: "Violet Plasma", r: 168, g: 85, b: 247 }
-];
-
-// 2 marques galactiques (variantes) pour l'arrivée du bot
-const BOT_GALAXY_MARQUES = [
 	{
-		name: "Galaxie 01 • Or & Cyan",
-		bgStart: "#050514",
-		bgMid: "#0c0f2e",
-		bgEnd: "#040410",
-		primary: { r: 251, g: 191, b: 36 },
-		secondary: { r: 56, g: 189, b: 248 },
-		third: { r: 168, g: 85, b: 247 },
-		botRing: "#38bdf8",
-		badge: "GALAXIE 01"
+		name: "Cyan Spatial",
+		bgStart: "#050714",
+		bgMid: "#091c33",
+		bgEnd: "#040610",
+		accent: "#38bdf8",
+		ring: "#22d3ee",
+		nebulaA: "rgba(56, 189, 248, 0.24)",
+		nebulaB: "rgba(168, 85, 247, 0.18)",
+		starCol: "rgba(186, 230, 253, 0.85)"
 	},
 	{
-		name: "Galaxie 02 • Cyan & Rose",
+		name: "Violet Galactique",
+		bgStart: "#060514",
+		bgMid: "#150c2e",
+		bgEnd: "#04040f",
+		accent: "#c084fc",
+		ring: "#e879f9",
+		nebulaA: "rgba(192, 132, 252, 0.24)",
+		nebulaB: "rgba(56, 189, 248, 0.16)",
+		starCol: "rgba(243, 232, 255, 0.85)"
+	},
+	{
+		name: "Emeraude Celeste",
+		bgStart: "#040d12",
+		bgMid: "#082429",
+		bgEnd: "#03080b",
+		accent: "#2dd4bf",
+		ring: "#34d399",
+		nebulaA: "rgba(45, 212, 191, 0.22)",
+		nebulaB: "rgba(59, 130, 246, 0.18)",
+		starCol: "rgba(204, 251, 241, 0.85)"
+	}
+];
+
+const BOT_GALAXY_MARQUES = [
+	{
+		badge: "GALAXIE 01",
 		bgStart: "#050514",
-		bgMid: "#150b30",
+		bgMid: "#0c1030",
 		bgEnd: "#040410",
-		primary: { r: 34, g: 211, b: 238 },
-		secondary: { r: 244, g: 114, b: 182 },
-		third: { r: 139, g: 92, b: 246 },
+		primary: "#fbbf24",
+		secondary: "#38bdf8",
+		botRing: "#38bdf8",
+		nebulaA: "rgba(251, 191, 36, 0.20)",
+		nebulaB: "rgba(56, 189, 248, 0.22)"
+	},
+	{
+		badge: "GALAXIE 02",
+		bgStart: "#050514",
+		bgMid: "#160b32",
+		bgEnd: "#040410",
+		primary: "#22d3ee",
+		secondary: "#f472b6",
 		botRing: "#f472b6",
-		badge: "GALAXIE 02"
+		nebulaA: "rgba(34, 211, 238, 0.20)",
+		nebulaB: "rgba(244, 114, 182, 0.22)"
 	}
 ];
 
@@ -59,59 +84,126 @@ async function getAvatarBuffer(userID, forceFresh = false) {
 	return buf;
 }
 
-function cleanCanvasText(str, fallback = "") {
-	const raw = String(str ?? "").trim();
-	if (!raw) return fallback;
-	const cleaned = raw.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FEFF}]/gu, "").replace(/\s+/g, " ").trim();
-	return cleaned || fallback;
-}
+function sanitizeText(str, fallback = "") {
+	const raw = String(str ?? "");
+	const rawNormalized = raw.replace(/\s+/g, " ").trim();
+	if (!rawNormalized) return fallback;
 
-async function getCreatorName(usersData, api) {
 	try {
-		const n = await usersData?.getName?.(CREATOR_ID);
-		if (n && n !== "Unknown" && !String(n).startsWith("User ")) return String(n).trim();
-	} catch (_) {}
-	try {
-		const info = await api?.getUserInfo?.(CREATOR_ID);
-		if (info?.[CREATOR_ID]?.name) return String(info[CREATOR_ID].name).trim();
-	} catch (_) {}
-	return CREATOR_FALLBACK;
-}
-
-const pickRandomWelcomePalette = () => WELCOME_PALETTES[Math.floor(Math.random() * WELCOME_PALETTES.length)];
-const pickRandomGalaxyMarque = () => BOT_GALAXY_MARQUES[Math.floor(Math.random() * BOT_GALAXY_MARQUES.length)];
-const rgbStr = ({ r, g, b }, a = 1) => `rgba(${r}, ${g}, ${b}, ${a})`;
-
-function fitSingleLine(ctx, text, maxWidth, startSize, minSize, weight = "") {
-	const clean = String(text || "").trim();
-	let size = startSize;
-	ctx.font = `${weight ? `${weight} ` : ""}${size}px Sans`;
-	while (size > minSize && ctx.measureText(clean).width > maxWidth) {
-		size -= 2;
-		ctx.font = `${weight ? `${weight} ` : ""}${size}px Sans`;
+		const normalized = raw.normalize("NFKC");
+		const cleaned = normalized
+			.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, "")
+			.replace(/[\u{1D400}-\u{1D7FF}\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FEFF}\u200B-\u200D]/gu, "")
+			.replace(/\s+/g, " ")
+			.trim();
+		return cleaned || rawNormalized || fallback;
+	} catch (_) {
+		return rawNormalized || fallback;
 	}
-	let out = clean;
-	while (out.length > 1 && ctx.measureText(out).width > maxWidth) out = `${out.slice(0, -2)}…`;
-	return out;
 }
 
-function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, glowColor, borderWidth = 3) {
-	ctx.save();
-	ctx.shadowColor = glowColor;
-	ctx.shadowBlur = 12;
+function fitSingleLine(ctx, text, maxWidth, fontSpec) {
+	ctx.font = fontSpec;
+	let out = sanitizeText(text, "");
+	if (!out) return "";
+	if (ctx.measureText(out).width <= maxWidth) return out;
+	while (out.length > 1) {
+		out = out.slice(0, -1).trimEnd();
+		const candidate = `${out}...`;
+		if (ctx.measureText(candidate).width <= maxWidth) return candidate;
+	}
+	return "...";
+}
+
+function drawRoundRect(ctx, x, y, w, h, r) {
 	ctx.beginPath();
-	ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-	ctx.strokeStyle = borderColor;
-	ctx.lineWidth = borderWidth;
+	ctx.roundRect(x, y, w, h, r);
+}
+
+function drawDecoratedBackdrop(ctx, w, h, { bgStart, bgMid, bgEnd, nebulaA, nebulaB, starCol, accent }) {
+	const bg = ctx.createLinearGradient(0, 0, w, h);
+	bg.addColorStop(0, bgStart);
+	bg.addColorStop(0.5, bgMid);
+	bg.addColorStop(1, bgEnd);
+	ctx.fillStyle = bg;
+	ctx.fillRect(0, 0, w, h);
+
+	const g1 = ctx.createRadialGradient(w * 0.22, h * 0.28, 12, w * 0.22, h * 0.28, 280);
+	g1.addColorStop(0, nebulaA);
+	g1.addColorStop(1, "rgba(0, 0, 0, 0)");
+	ctx.fillStyle = g1;
+	ctx.fillRect(0, 0, w, h);
+
+	const g2 = ctx.createRadialGradient(w * 0.78, h * 0.72, 12, w * 0.78, h * 0.72, 300);
+	g2.addColorStop(0, nebulaB);
+	g2.addColorStop(1, "rgba(0, 0, 0, 0)");
+	ctx.fillStyle = g2;
+	ctx.fillRect(0, 0, w, h);
+
+	const nodes = [
+		[48, 150], [92, 174], [134, 146],
+		[w - 134, 148], [w - 90, 176], [w - 48, 152],
+		[56, h - 125], [104, h - 150],
+		[w - 108, h - 150], [w - 56, h - 125]
+	];
+	const edges = [[0, 1], [1, 2], [3, 4], [4, 5], [6, 7], [8, 9]];
+
+	ctx.save();
+	ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+	ctx.lineWidth = 1.2;
+	for (const [a, b] of edges) {
+		ctx.beginPath();
+		ctx.moveTo(nodes[a][0], nodes[a][1]);
+		ctx.lineTo(nodes[b][0], nodes[b][1]);
+		ctx.stroke();
+	}
+	for (const [nx, ny] of nodes) {
+		ctx.fillStyle = accent;
+		ctx.beginPath();
+		ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
+		ctx.fill();
+	}
+
+	for (let i = 0; i < 64; i++) {
+		const sx = ((i * 73 + 29) % (w - 64)) + 32;
+		const sy = ((i * 47 + 23) % (h - 64)) + 32;
+		const sr = i % 4 === 0 ? 1.8 : 1.1;
+		ctx.fillStyle = i % 5 === 0 ? starCol : "rgba(255, 255, 255, 0.55)";
+		ctx.beginPath();
+		ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+		ctx.fill();
+	}
+	ctx.restore();
+
+	ctx.strokeStyle = accent;
+	ctx.lineWidth = 3;
+	drawRoundRect(ctx, 20, 20, w - 40, h - 40, 28);
 	ctx.stroke();
+
+	ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+	ctx.lineWidth = 1.2;
+	drawRoundRect(ctx, 28, 28, w - 56, h - 56, 22);
+	ctx.stroke();
+}
+
+function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, borderWidth = 3) {
+	ctx.save();
+	ctx.beginPath();
+	ctx.arc(cx, cy, radius + 5, 0, Math.PI * 2);
+	ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+	ctx.fill();
 	ctx.restore();
 
 	ctx.save();
 	ctx.beginPath();
 	ctx.arc(cx, cy, radius, 0, Math.PI * 2);
 	ctx.clip();
-	if (img) ctx.drawImage(img, cx - radius, cy - radius, radius * 2, radius * 2);
-	else { ctx.fillStyle = "#1e293b"; ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2); }
+	if (img) {
+		ctx.drawImage(img, cx - radius, cy - radius, radius * 2, radius * 2);
+	} else {
+		ctx.fillStyle = "#1e293b";
+		ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+	}
 	ctx.restore();
 
 	ctx.beginPath();
@@ -119,313 +211,185 @@ function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, glowColor, bord
 	ctx.strokeStyle = borderColor;
 	ctx.lineWidth = borderWidth;
 	ctx.stroke();
-			}
-					function drawGalacticBackdrop(ctx, w, h, marque, phase) {
-	const pulse = 0.65 + 0.35 * Math.sin(phase * Math.PI * 2);
-
-	const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, w * 0.85);
-	bg.addColorStop(0, marque.bgMid);
-	bg.addColorStop(0.55, marque.bgStart);
-	bg.addColorStop(1, marque.bgEnd);
-	ctx.fillStyle = bg;
-	ctx.fillRect(0, 0, w, h);
-
-	const nebA = ctx.createRadialGradient(w * 0.22, h * 0.38, 10, w * 0.22, h * 0.38, 220);
-	nebA.addColorStop(0, rgbStr(marque.third, (0.34 * pulse).toFixed(2)));
-	nebA.addColorStop(1, rgbStr(marque.third, 0));
-	ctx.fillStyle = nebA;
-	ctx.fillRect(0, 0, w, h);
-
-	const nebB = ctx.createRadialGradient(w * 0.78, h * 0.65, 10, w * 0.78, h * 0.65, 225);
-	nebB.addColorStop(0, rgbStr(marque.primary, (0.28 * pulse).toFixed(2)));
-	nebB.addColorStop(1, rgbStr(marque.primary, 0));
-	ctx.fillStyle = nebB;
-	ctx.fillRect(0, 0, w, h);
-
-	const nebC = ctx.createRadialGradient(w * 0.52, h * 0.25, 10, w * 0.52, h * 0.25, 195);
-	nebC.addColorStop(0, rgbStr(marque.secondary, (0.25 * pulse).toFixed(2)));
-	nebC.addColorStop(1, rgbStr(marque.secondary, 0));
-	ctx.fillStyle = nebC;
-	ctx.fillRect(0, 0, w, h);
-
-	const pts = [
-		[36, 52], [82, 74], [128, 54], [172, 82],
-		[305, 52], [356, 72], [404, 48], [444, 76],
-		[42, 178], [94, 156], [142, 192],
-		[325, 174], [378, 154], [434, 188]
-	];
-	const links = [
-		[0, 1], [1, 2], [2, 3],
-		[4, 5], [5, 6], [6, 7],
-		[8, 9], [9, 10],
-		[11, 12], [12, 13]
-	];
-
-	ctx.save();
-	ctx.strokeStyle = rgbStr(marque.secondary, (0.38 + 0.16 * pulse).toFixed(2));
-	ctx.lineWidth = 1.2;
-	for (const [a, b] of links) {
-		ctx.beginPath();
-		ctx.moveTo(pts[a][0], pts[a][1]);
-		ctx.lineTo(pts[b][0], pts[b][1]);
-		ctx.stroke();
-	}
-
-	pts.forEach(([px, py], idx) => {
-		ctx.fillStyle = idx % 2 === 0 ? rgbStr(marque.primary, 0.95) : "rgba(255, 255, 255, 0.95)";
-		ctx.beginPath();
-		ctx.arc(px, py, 2.2, 0, Math.PI * 2);
-		ctx.fill();
-	});
-
-	for (let i = 0; i < 72; i++) {
-		const sx = ((i * 59 + 19) % (w - 20)) + 10;
-		const sy = ((i * 41 + 13) % (h - 20)) + 10;
-		const rad = i % 3 === 0 ? 1.8 : 1.0;
-		const alpha = (0.35 + 0.65 * Math.abs(Math.sin(phase * Math.PI * 2 + i))).toFixed(2);
-		ctx.fillStyle = i % 4 === 0 ? rgbStr(marque.primary, alpha) : `rgba(255, 255, 255, ${alpha})`;
-		ctx.beginPath();
-		ctx.arc(sx, sy, rad, 0, Math.PI * 2);
-		ctx.fill();
-	}
-	ctx.restore();
 }
 
-function renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, threadName, marque, phase) {
-	const pulse = 0.65 + 0.35 * Math.sin(phase * Math.PI * 2);
-	drawGalacticBackdrop(ctx, w, h, marque, phase);
-
-	ctx.save();
-	ctx.shadowColor = rgbStr(marque.primary, 0.85);
-	ctx.shadowBlur = 8 + pulse * 4;
-	ctx.strokeStyle = rgbStr(marque.primary, 0.92);
-	ctx.lineWidth = 2.5;
-	ctx.strokeRect(10, 10, w - 20, h - 20);
-	ctx.restore();
-
-	ctx.textAlign = "left";
-	ctx.fillStyle = rgbStr(marque.primary, 1);
-	ctx.font = "bold 9px Sans";
-	ctx.fillText(cleanCanvasText(marque.badge, "GALAXIE"), 20, 27);
-
-	ctx.fillStyle = "#ffffff";
-	ctx.fillText(
-		fitSingleLine(ctx, `GROUPE : ${cleanCanvasText(threadName, "GROUPE")}`, w - 135, 11, 9, "bold"),
-		84,
-		27
-	);
-
-	const devCx = w / 2;
-	const devCy = 102;
-	const devR = 30;
-
-	ctx.textAlign = "center";
-	ctx.save();
-	ctx.shadowColor = rgbStr(marque.primary, 0.9);
-	ctx.shadowBlur = 8 + pulse * 4;
-	ctx.fillStyle = rgbStr(marque.primary, 1);
-	ctx.font = "bold 12px Sans";
-	ctx.fillText("DEVELOPED BY", devCx, 50);
-	ctx.restore();
-
-	drawCircleAvatar(ctx, devImg, devCx, devCy, devR, rgbStr(marque.primary, 1), rgbStr(marque.secondary, pulse.toFixed(2)), 3);
-
-	ctx.textAlign = "center";
-	ctx.save();
-	ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
-	ctx.shadowBlur = 6;
-	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitSingleLine(ctx, cleanCanvasText(creatorName, CREATOR_FALLBACK), w - 80, 18, 13, "bold"), devCx, devCy + devR + 18);
-
-	ctx.fillStyle = "#e2e8f0";
-	ctx.font = "11px Sans";
-	ctx.fillText("createur officiel", devCx, devCy + devR + 33);
-	ctx.restore();
-
-	const boxW = 166;
-	const boxH = 38;
-	const boxX = w - boxW - 18;
-	const boxY = h - boxH - 16;
-
-	ctx.fillStyle = "rgba(6, 9, 20, 0.78)";
-	ctx.beginPath();
-	ctx.roundRect(boxX, boxY, boxW, boxH, 10);
-	ctx.fill();
-	ctx.strokeStyle = marque.botRing;
-	ctx.lineWidth = 1.5;
-	ctx.beginPath();
-	ctx.roundRect(boxX, boxY, boxW, boxH, 10);
-	ctx.stroke();
-
-	const botCx = boxX + 20;
-	const botCy = boxY + boxH / 2;
-	drawCircleAvatar(ctx, botImg, botCx, botCy, 13, marque.botRing, `rgba(255, 255, 255, ${(0.45 * pulse).toFixed(2)})`, 2);
-
-	ctx.textAlign = "left";
-	ctx.fillStyle = marque.botRing;
-	ctx.font = "bold 9px Sans";
-	ctx.fillText("BOT", botCx + 18, boxY + 13);
-
-	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitSingleLine(ctx, cleanCanvasText(botName, "MR ULTIMATUM"), boxW - 44, 12, 9, "bold"), botCx + 18, boxY + 27);
+async function getCreatorName(usersData, api) {
+	try {
+		const n = await usersData?.getName?.(CREATOR_ID);
+		if (n && n !== "Unknown" && !String(n).startsWith("User ")) return sanitizeText(n, CREATOR_FALLBACK);
+	} catch (_) {}
+	try {
+		const info = await api?.getUserInfo?.(CREATOR_ID);
+		if (info?.[CREATOR_ID]?.name) return sanitizeText(info[CREATOR_ID].name, CREATOR_FALLBACK);
+	} catch (_) {}
+	return CREATOR_FALLBACK;
 }
 
-async function generateCreatorAnimated({ botID, creatorID, creatorName, botName, threadName }) {
-	const w = 480, h = 225;
+async function generateCreatorPng({ botID, creatorID, creatorName, botName, threadName }) {
+	const w = 960;
+	const h = 440;
 	const cacheDir = path.join(__dirname, "cache");
 	if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
-	const marque = pickRandomGalaxyMarque();
+	const marque = BOT_GALAXY_MARQUES[Math.floor(Math.random() * BOT_GALAXY_MARQUES.length)];
 
-	let botImg = null, devImg = null;
+	let botImg = null;
+	let devImg = null;
 	try { botImg = await loadImage(await getAvatarBuffer(botID, false)); } catch (_) {}
 	try { devImg = await loadImage(await getAvatarBuffer(creatorID, false)); } catch (_) {}
 
 	const canvas = createCanvas(w, h);
 	const ctx = canvas.getContext("2d");
 
-	if (!GifEncoder) {
-		renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, threadName, marque, 0.25);
-		const pngPath = path.join(cacheDir, `creator_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
-		fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
-		return pngPath;
-	}
-
-	const gifPath = path.join(cacheDir, `creator_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.gif`);
-	const encoder = new GifEncoder(w, h);
-	const outStream = fs.createWriteStream(gifPath);
-	encoder.createReadStream().pipe(outStream);
-	encoder.start();
-	encoder.setRepeat(0);
-	encoder.setDelay(110);
-	encoder.setQuality(20);
-
-	const frames = 5;
-	for (let f = 0; f < frames; f++) {
-		renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, threadName, marque, f / frames);
-		encoder.addFrame(ctx);
-	}
-	encoder.finish();
-
-	await new Promise((resolve, reject) => {
-		outStream.on("finish", resolve);
-		outStream.on("error", reject);
+	drawDecoratedBackdrop(ctx, w, h, {
+		bgStart: marque.bgStart,
+		bgMid: marque.bgMid,
+		bgEnd: marque.bgEnd,
+		nebulaA: marque.nebulaA,
+		nebulaB: marque.nebulaB,
+		starCol: "rgba(255, 255, 255, 0.85)",
+		accent: marque.primary
 	});
-	return gifPath;
-						  }
-		function renderWelcomeFrame(ctx, w, h, img, accent, { displayName, threadName, memberNumber, totalMembers, totalAdmins, addedByName, timeString }, phase) {
-	const pulse = 0.6 + 0.3 * Math.sin(phase * Math.PI * 2);
-	const grad = ctx.createLinearGradient(0, 0, w, h);
-	grad.addColorStop(0, "#080b12");
-	grad.addColorStop(0.55, rgbStr(accent, 0.16));
-	grad.addColorStop(1, "#06090f");
-	ctx.fillStyle = grad;
-	ctx.fillRect(0, 0, w, h);
 
-	const avSize = 112, avX = 32, avY = (h - avSize) / 2;
-	const avCx = avX + avSize / 2, avCy = avY + avSize / 2;
+	ctx.fillStyle = "rgba(10, 14, 28, 0.78)";
+	drawRoundRect(ctx, 44, 44, 116, 28, 8);
+	ctx.fill();
+	ctx.strokeStyle = marque.primary;
+	ctx.lineWidth = 1.5;
+	drawRoundRect(ctx, 44, 44, 116, 28, 8);
+	ctx.stroke();
 
-	const glow = ctx.createRadialGradient(avCx, avCy, 8, avCx, avCy, 86 + pulse * 10);
-	glow.addColorStop(0, rgbStr(accent, (0.34 * pulse).toFixed(2)));
-	glow.addColorStop(1, rgbStr(accent, 0));
-	ctx.fillStyle = glow;
-	ctx.fillRect(0, 0, 210, h);
-
-	for (let i = 0; i < 12; i++) {
-		const px = ((i * 47 + phase * 65) % (w - 24)) + 12;
-		const py = h - (((i * 31 + phase * h * 1.15) % (h - 14)) + 7);
-		const alpha = 0.22 + 0.58 * Math.abs(Math.sin(phase * Math.PI * 2 + i));
-		ctx.fillStyle = i % 3 === 0 ? `rgba(255, 255, 255, ${alpha.toFixed(2)})` : rgbStr(accent, alpha.toFixed(2));
-		ctx.beginPath(); ctx.arc(px, py, 1.4 + (i % 2), 0, Math.PI * 2); ctx.fill();
-	}
-
-	ctx.save();
-	ctx.shadowColor = rgbStr(accent, 0.85);
-	ctx.shadowBlur = 7 + pulse * 4;
-	ctx.strokeStyle = rgbStr(accent, 0.92);
-	ctx.lineWidth = 3;
-	ctx.strokeRect(10, 10, w - 20, h - 20);
-	ctx.restore();
-
-	drawCircleAvatar(ctx, img, avCx, avCy, avSize / 2, "#ffffff", rgbStr(accent, pulse.toFixed(2)), 3);
-
-	const tx = 164, panelW = w - tx - 18, panelH = h - 28;
-	ctx.fillStyle = "rgba(6, 10, 18, 0.75)";
-	ctx.fillRect(tx - 6, 14, panelW + 6, panelH);
-
-	const maxW = w - tx - 22;
-	ctx.textAlign = "right";
-	ctx.fillStyle = "#e2e8f0";
+	ctx.textAlign = "center";
+	ctx.fillStyle = marque.primary;
 	ctx.font = "bold 12px Sans";
-	ctx.fillText(cleanCanvasText(timeString, "00:00"), w - 22, 34);
+	ctx.fillText(sanitizeText(marque.badge, "GALAXIE"), 102, 62);
 
 	ctx.textAlign = "left";
-	ctx.save();
-	ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-	ctx.shadowBlur = 4;
-	ctx.fillStyle = rgbStr(accent, 1);
-	ctx.font = "bold 20px Sans";
-	ctx.fillText("BIENVENUE", tx, 38);
-	ctx.restore();
-
-	ctx.save();
-	ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
-	ctx.shadowBlur = 4;
 	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitSingleLine(ctx, cleanCanvasText(displayName, "Nouveau membre"), maxW, 21, 14, "bold"), tx, 68);
+	ctx.fillText(
+		fitSingleLine(ctx, `GROUPE : ${sanitizeText(threadName, "Groupe")}`, 720, "bold 18px Sans"),
+		174,
+		64
+	);
 
-	ctx.fillStyle = "#f8fafc";
-	ctx.fillText(fitSingleLine(ctx, `Groupe : ${cleanCanvasText(threadName, "Groupe")}`, maxW, 13, 11), tx, 98);
+	ctx.textAlign = "center";
+	ctx.fillStyle = marque.primary;
+	ctx.font = "bold 16px Sans";
+	ctx.fillText("DEVELOPED BY", w / 2, 108);
 
-	ctx.fillStyle = rgbStr(accent, 1);
-	ctx.fillText(fitSingleLine(ctx, `Ajouté par : ${cleanCanvasText(addedByName, "Inconnu")}`, maxW, 13, 11), tx, 125);
+	drawCircleAvatar(ctx, devImg, w / 2, 176, 52, marque.primary, 4);
 
-	ctx.fillStyle = "#e2e8f0";
-	ctx.font = "12px Sans";
-	ctx.fillText(fitSingleLine(ctx, `Membre #${memberNumber} • Total : ${totalMembers} • Admins : ${totalAdmins}`, maxW, 12, 10), tx, 154);
-	ctx.restore();
-}
+	ctx.fillStyle = "#ffffff";
+	ctx.fillText(fitSingleLine(ctx, sanitizeText(creatorName, CREATOR_FALLBACK), 760, "bold 30px Sans"), w / 2, 262);
 
-async function generateWelcomeImage({ userID, displayName, threadName, memberNumber, totalMembers, totalAdmins, addedByName, timeString }) {
-	const w = 480, h = 190;
+	ctx.fillStyle = "#cbd5e1";
+	ctx.font = "18px Sans";
+	ctx.fillText("createur officiel", w / 2, 292);
+
+	const boxW = 304;
+	const boxH = 54;
+	const boxX = w - boxW - 40;
+	const boxY = h - boxH - 32;
+
+	ctx.fillStyle = "rgba(8, 12, 24, 0.86)";
+	drawRoundRect(ctx, boxX, boxY, boxW, boxH, 14);
+	ctx.fill();
+	ctx.strokeStyle = marque.botRing;
+	ctx.lineWidth = 2;
+	drawRoundRect(ctx, boxX, boxY, boxW, boxH, 14);
+	ctx.stroke();
+
+	drawCircleAvatar(ctx, botImg, boxX + 28, boxY + boxH / 2, 18, marque.botRing, 2);
+
+	ctx.textAlign = "left";
+	ctx.fillStyle = marque.botRing;
+	ctx.font = "bold 11px Sans";
+	ctx.fillText("BOT", boxX + 54, boxY + 20);
+
+	ctx.fillStyle = "#ffffff";
+	ctx.fillText(fitSingleLine(ctx, sanitizeText(botName, BOT_NAME), boxW - 68, "bold 17px Sans"), boxX + 54, boxY + 40);
+
+	const pngPath = path.join(cacheDir, `creator_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
+	fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
+	return pngPath;
+										}
+		async function generateWelcomePng({
+	userID,
+	displayName,
+	threadID,
+	threadName,
+	memberNumber,
+	totalMembers,
+	totalAdmins,
+	addedByName,
+	timeString
+}) {
+	const w = 960;
+	const h = 440;
 	const cacheDir = path.join(__dirname, "cache");
 	if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
 
-	let img = null;
-	try { img = await loadImage(await getAvatarBuffer(userID, true)); } catch (_) {}
+	const palette = WELCOME_PALETTES[Math.floor(Math.random() * WELCOME_PALETTES.length)];
 
-	const accent = pickRandomWelcomePalette();
+	let threadImg = null;
+	let userImg = null;
+	try { threadImg = await loadImage(await getAvatarBuffer(threadID, false)); } catch (_) {}
+	try { userImg = await loadImage(await getAvatarBuffer(userID, true)); } catch (_) {}
+
 	const canvas = createCanvas(w, h);
 	const ctx = canvas.getContext("2d");
-	const payload = { displayName, threadName, memberNumber, totalMembers, totalAdmins, addedByName, timeString };
 
-	if (!GifEncoder) {
-		renderWelcomeFrame(ctx, w, h, img, accent, payload, 0.25);
-		const pngPath = path.join(cacheDir, `welcome_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
-		fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
-		return pngPath;
-	}
-
-	const gifPath = path.join(cacheDir, `welcome_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.gif`);
-	const encoder = new GifEncoder(w, h);
-	const outStream = fs.createWriteStream(gifPath);
-	encoder.createReadStream().pipe(outStream);
-	encoder.start();
-	encoder.setRepeat(0);
-	encoder.setDelay(110);
-	encoder.setQuality(20);
-
-	const frames = 5;
-	for (let f = 0; f < frames; f++) {
-		renderWelcomeFrame(ctx, w, h, img, accent, payload, f / frames);
-		encoder.addFrame(ctx);
-	}
-	encoder.finish();
-
-	await new Promise((resolve, reject) => {
-		outStream.on("finish", resolve);
-		outStream.on("error", reject);
+	drawDecoratedBackdrop(ctx, w, h, {
+		bgStart: palette.bgStart,
+		bgMid: palette.bgMid,
+		bgEnd: palette.bgEnd,
+		nebulaA: palette.nebulaA,
+		nebulaB: palette.nebulaB,
+		starCol: palette.starCol,
+		accent: palette.accent
 	});
-	return gifPath;
+
+	const cleanGroup = sanitizeText(threadName, "Groupe");
+	const cleanUser = sanitizeText(displayName, "Nouveau membre");
+	const cleanAddedBy = sanitizeText(addedByName, "Inconnu");
+	const cleanTime = sanitizeText(timeString, "00:00");
+
+	drawCircleAvatar(ctx, threadImg, 78, 76, 30, palette.accent, 3);
+
+	ctx.textAlign = "left";
+	ctx.fillStyle = "#ffffff";
+	const fittedGroupTop = fitSingleLine(ctx, cleanGroup, 760, "bold 20px Sans");
+	ctx.fillText(fittedGroupTop, 120, 66);
+
+	ctx.fillStyle = palette.accent;
+	ctx.fillText("WELCOME", 120, 90);
+
+	drawCircleAvatar(ctx, userImg, w / 2, 162, 48, palette.ring, 4);
+
+	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 30px Sans");
+	ctx.textAlign = "center";
+	ctx.fillStyle = "#ffffff";
+	ctx.fillText(fittedUser, w / 2, 240);
+
+	const addedShort = fitSingleLine(ctx, cleanAddedBy, 220, "bold 18px Sans");
+	const belowNameMsg = `${fittedUser} a rejoint le groupe (ajoute par ${addedShort})`;
+	ctx.fillStyle = "#e2e8f0";
+	ctx.fillText(fitSingleLine(ctx, belowNameMsg, w - 96, "bold 18px Sans"), w / 2, 274);
+
+	ctx.fillStyle = "rgba(8, 12, 24, 0.72)";
+	drawRoundRect(ctx, 48, 314, w - 96, 46, 12);
+	ctx.fill();
+	ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+	ctx.lineWidth = 1.2;
+	drawRoundRect(ctx, 48, 314, w - 96, 46, 12);
+	ctx.stroke();
+
+	const bottomGroupStats = `Membre #${memberNumber}  •  Total : ${totalMembers}  •  Admins : ${totalAdmins}  •  Heure : ${cleanTime}`;
+	ctx.fillStyle = "#ffffff";
+	ctx.fillText(fitSingleLine(ctx, bottomGroupStats, w - 128, "bold 17px Sans"), w / 2, 343);
+
+	const pngPath = path.join(cacheDir, `welcome_${userID}_${Date.now()}.png`);
+	fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
+	return pngPath;
 }
 
 function buildStylishIntroMessage(prefix) {
@@ -459,7 +423,7 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 
 	let mediaPath = null;
 	try {
-		mediaPath = await generateCreatorAnimated({ botID, creatorID: CREATOR_ID, creatorName, botName, threadName });
+		mediaPath = await generateCreatorPng({ botID, creatorID: CREATOR_ID, creatorName, botName, threadName });
 	} catch (err) {
 		console.error("Creator card error:", err.message);
 	}
@@ -468,9 +432,9 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 		await api.sendMessage({ attachment: fs.createReadStream(mediaPath) }, threadID);
 		setTimeout(() => fs.existsSync(mediaPath) && fs.unlinkSync(mediaPath), 6000);
 	}
-										  }
-										module.exports = {
-	config: { name: "welcome", version: "4.6.0", author: "MR ULTIMATUM", category: "events" },
+}
+module.exports = {
+	config: { name: "welcome", version: "5.3.0", author: "MR ULTIMATUM", category: "events" },
 	langs: { fr: { welcomeMessage: "Bot opérationnel." } },
 	onStart: async ({ threadsData, message, event, api, usersData }) => {
 		if (event.logMessageType != "log:subscribe") return;
@@ -540,12 +504,12 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 					if (Array.isArray(info?.adminIDs)) totalAdmins = info.adminIDs.length;
 				}
 
-				let addedByName = "Unknown";
+				let addedByName = "Inconnu";
 				if (event.author) {
-					addedByName = await usersData.getName(event.author).catch(() => "Unknown");
+					addedByName = await usersData.getName(event.author).catch(() => "Inconnu");
 					if (!addedByName || addedByName === "Unknown") {
 						const uInfo = await api.getUserInfo(event.author).catch(() => null);
-						addedByName = uInfo?.[event.author]?.name || "Unknown";
+						addedByName = uInfo?.[event.author]?.name || "Inconnu";
 					}
 				}
 
@@ -564,16 +528,21 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 				for (let i = 0; i < validUsers.length; i++) {
 					const user = validUsers[i];
 					const pos = membersList.indexOf(user.userFbId) + 1;
-					const imgPath = await generateWelcomeImage({
-						userID: user.userFbId, displayName: user.fullName,
-						threadName: threadData.threadName || "",
+					const safeUserName = sanitizeText(user.fullName, "Nouveau membre");
+					const imgPath = await generateWelcomePng({
+						userID: user.userFbId,
+						displayName: safeUserName,
+						threadID,
+						threadName: threadData.threadName || "Groupe",
 						memberNumber: pos > 0 ? pos : totalMembers,
-						totalMembers, totalAdmins, addedByName, timeString
+						totalMembers,
+						totalAdmins,
+						addedByName,
+						timeString
 					});
 
 					await message.send({
-						body: `Bienvenue ${user.fullName} dans ${threadData.threadName || "le groupe"} !`,
-						mentions: [{ tag: user.fullName, id: user.userFbId }],
+						body: `Bienvenue ${safeUserName} dans le groupe.`,
 						attachment: fs.createReadStream(imgPath)
 					});
 
@@ -584,4 +553,4 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 		};
 	}
 };
-								
+					 
