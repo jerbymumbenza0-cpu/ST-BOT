@@ -80,37 +80,73 @@ function pickAudioFormat(formats = []) {
   );
 }
 
+async function tryStApiEndpoints(baseURL, videoUrl) {
+  const endpoints = ["/st/ytviddl", "/st/ytmp3", "/st/ytaudio", "/ytviddl"];
+
+  for (const ep of endpoints) {
+    try {
+      const res = await axios.post(
+        `${baseURL}${ep}`,
+        { url: videoUrl },
+        { timeout: 25000, headers: { "Content-Type": "application/json" } }
+      );
+
+      if (res?.data) {
+        let downloadUrl = safeStr(
+          res.data?.downloadUrl || res.data?.url || res.data?.audio || res.data?.mp3
+        );
+        const formats = Array.isArray(res.data?.formats) ? res.data.formats : [];
+        const selected = pickAudioFormat(formats);
+
+        if (selected?.url) {
+          try {
+            const step2 = await axios.post(
+              `${baseURL}${ep}`,
+              { url: videoUrl, formatUrl: selected.url },
+              { timeout: 25000, headers: { "Content-Type": "application/json" } }
+            );
+            downloadUrl =
+              safeStr(step2?.data?.downloadUrl || step2?.data?.url) ||
+              downloadUrl ||
+              safeStr(selected.url);
+          } catch (_) {
+            downloadUrl = downloadUrl || safeStr(selected.url);
+          }
+        }
+
+        if (downloadUrl) {
+          return {
+            downloadUrl,
+            ext: safeStr(selected?.ext).toLowerCase() === "m4a" ? "m4a" : "mp3"
+          };
+        }
+      }
+    } catch (err) {
+      const status = err?.response?.status;
+      // Si ce n'est pas une 404, on relance l'erreur
+      if (status && status !== 404) {
+        throw err;
+      }
+    }
+  }
+
+  return null;
+}
+
 async function downloadAudioToCache({ stapi, video }) {
   if (!stapi || !stapi.baseURL) {
     throw new Error("URL de l'API de téléchargement indisponible");
   }
 
-  const step1 = await axios.post(
-    `${stapi.baseURL}/st/ytviddl`,
-    { url: video.url },
-    { timeout: 25000, headers: { "Content-Type": "application/json" } }
-  );
+  const result = await tryStApiEndpoints(stapi.baseURL, video.url);
 
-  const formats = Array.isArray(step1?.data?.formats) ? step1.data.formats : [];
-  const selected = pickAudioFormat(formats);
-
-  let downloadUrl = safeStr(step1?.data?.downloadUrl || step1?.data?.url);
-
-  if (selected?.url) {
-    const step2 = await axios.post(
-      `${stapi.baseURL}/st/ytviddl`,
-      { url: video.url, formatUrl: selected.url },
-      { timeout: 25000, headers: { "Content-Type": "application/json" } }
+  if (!result?.downloadUrl) {
+    throw new Error(
+      "Endpoint API introuvable (404). Vérifie la mise à jour de STBotApis ou l'URL de l'API."
     );
-    downloadUrl =
-      safeStr(step2?.data?.downloadUrl || step2?.data?.url) || downloadUrl;
   }
 
-  if (!downloadUrl) {
-    throw new Error("Lien de téléchargement audio introuvable");
-  }
-
-  const audioRes = await axios.get(downloadUrl, {
+  const audioRes = await axios.get(result.downloadUrl, {
     responseType: "arraybuffer",
     timeout: 45000,
     headers: { "User-Agent": "Mozilla/5.0" }
@@ -121,11 +157,10 @@ async function downloadAudioToCache({ stapi, video }) {
     throw new Error("Fichier audio vide");
   }
 
-  const ext = safeStr(selected?.ext).toLowerCase() === "m4a" ? "m4a" : "mp3";
   const filePath = path.join(
     __dirname,
     "cache",
-    `audio_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`
+    `audio_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${result.ext || "mp3"}`
   );
 
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -286,4 +321,4 @@ module.exports = {
     }
   }
 };
-      
+          
