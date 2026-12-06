@@ -4,13 +4,14 @@ const BOT_NAME = "VEXA AI";
 const API_ENDPOINT = "https://vexa-ai.pages.dev/query";
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 Mo max par image
 const MAX_IMAGES = 3;
-const MAX_HISTORY_TURNS = 10; // Nombre de tours conservés dans le fil
-const REPLY_SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const MAX_HISTORY_TURNS = 12; // Nombre de tours conservés dans le fil
+const REPLY_SESSION_TTL_MS = 60 * 60 * 1000; // 1 heure
 
 const replySessions = new Map();
 const botMessageOwners = new Map(); // botMessageID -> { ownerKey, sessionKey, updatedAt }
-const vexaMessageIds = new Map(); // Uniquement les IDs des messages envoyés par la commande vexa
-const processedEvents = new Set(); // Anti-doublon onChat / onStart
+const vexaMessageIds = new Map(); // IDs des messages envoyés par la commande vexa
+const activeThreadByOwner = new Map(); // ownerKey -> sessionKey
+const processedEvents = new Set(); // Anti-doublon onChat / onStart / onReply
 
 function safeString(value) {
   if (value === null || value === undefined) return "";
@@ -36,8 +37,7 @@ function isValidHttpUrl(rawUrl) {
     return false;
   }
 }
-
-function extractImageAttachments(event) {
+  function extractImageAttachments(event) {
   const safeEvent = event && typeof event === "object" ? event : {};
   const ownAtt = Array.isArray(safeEvent.attachments) ? safeEvent.attachments : [];
   const replyAtt =
@@ -158,9 +158,8 @@ async function downloadImagesAsPayload(imageAttachments = []) {
   }
 
   return { downloaded, skippedTooLarge };
-}
-
-function extractAnswerFromResponseData(rawData) {
+    }
+      function extractAnswerFromResponseData(rawData) {
   if (typeof rawData === "string") {
     return safeString(rawData);
   }
@@ -193,11 +192,13 @@ function polishResponseText(rawText) {
   if (!text) return "";
 
   return text
+    .replace(/^(assistant|vexa\s*ai)\s*:\s*/i, "")
     .replace(/\r\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
-  function cleanupExpiredSessions() {
+
+function cleanupExpiredSessions() {
   const now = Date.now();
   for (const [key, session] of replySessions.entries()) {
     if (!session || now - session.updatedAt > REPLY_SESSION_TTL_MS) {
@@ -212,6 +213,11 @@ function polishResponseText(rawText) {
   for (const [msgId, updatedAt] of vexaMessageIds.entries()) {
     if (!updatedAt || now - updatedAt > REPLY_SESSION_TTL_MS) {
       vexaMessageIds.delete(msgId);
+    }
+  }
+  for (const [ownerKey, sessionKey] of activeThreadByOwner.entries()) {
+    if (!sessionKey || !replySessions.has(sessionKey)) {
+      activeThreadByOwner.delete(ownerKey);
     }
   }
 }
@@ -229,29 +235,41 @@ function isReplyToVexaMessage(event) {
     safeEvent.messageReply?.messageID || safeEvent.messageReply?.messageId
   );
   if (!replyTargetId) return false;
-  return vexaMessageIds.has(replyTargetId);
+  return vexaMessageIds.has(replyTargetId) || botMessageOwners.has(replyTargetId);
 }
 
 function findSessionForEvent(event) {
   cleanupExpiredSessions();
   const safeEvent = event && typeof event === "object" ? event : {};
+  const threadId = safeString(safeEvent.threadID);
+  const senderId = safeString(safeEvent.senderID);
+  const ownerKey = threadId && senderId ? `${threadId}:${senderId}` : "";
+
   const replyTargetId = safeString(
     safeEvent.messageReply?.messageID || safeEvent.messageReply?.messageId
   );
 
-  if (!replyTargetId || !vexaMessageIds.has(replyTargetId)) {
-    return null;
+  if (replyTargetId) {
+    const direct = replySessions.get(replyTargetId);
+    if (direct) return direct;
+
+    const ownerMeta = botMessageOwners.get(replyTargetId);
+    if (ownerMeta?.sessionKey && replySessions.has(ownerMeta.sessionKey)) {
+      return replySessions.get(ownerMeta.sessionKey);
+    }
+    if (ownerMeta?.ownerKey && replySessions.has(ownerMeta.ownerKey)) {
+      return replySessions.get(ownerMeta.ownerKey);
+    }
   }
 
-  const direct = replySessions.get(replyTargetId);
-  if (direct) return direct;
-
-  const ownerMeta = botMessageOwners.get(replyTargetId);
-  if (ownerMeta?.sessionKey && replySessions.has(ownerMeta.sessionKey)) {
-    return replySessions.get(ownerMeta.sessionKey);
-  }
-  if (ownerMeta?.ownerKey && replySessions.has(ownerMeta.ownerKey)) {
-    return replySessions.get(ownerMeta.ownerKey);
+  if (ownerKey) {
+    const activeKey = activeThreadByOwner.get(ownerKey);
+    if (activeKey && replySessions.has(activeKey)) {
+      return replySessions.get(activeKey);
+    }
+    if (replySessions.has(ownerKey)) {
+      return replySessions.get(ownerKey);
+    }
   }
 
   return null;
@@ -262,11 +280,16 @@ function saveSession(sessionKey, sessionData) {
   const trimmedHistory = Array.isArray(sessionData.history)
     ? sessionData.history.slice(-MAX_HISTORY_TURNS)
     : [];
-  replySessions.set(sessionKey, {
+  const nextSession = {
     ...sessionData,
     history: trimmedHistory,
     updatedAt: Date.now()
-  });
+  };
+  replySessions.set(sessionKey, nextSession);
+  if (nextSession.ownerKey) {
+    replySessions.set(nextSession.ownerKey, nextSession);
+    activeThreadByOwner.set(nextSession.ownerKey, sessionKey);
+  }
 }
 
 function registerBotMessage(botMsgId, ownerKey, sessionKey) {
@@ -296,19 +319,25 @@ function clearSession(sessionKey, event) {
   const safeEvent = event && typeof event === "object" ? event : {};
   const threadId = safeString(safeEvent.threadID);
   const senderId = safeString(safeEvent.senderID);
+  const ownerKey = threadId && senderId ? `${threadId}:${senderId}` : "";
   const replyTargetId = safeString(
     safeEvent.messageReply?.messageID || safeEvent.messageReply?.messageId
   );
   const msgId = extractMessageId(null, safeEvent);
 
-  if (threadId && senderId) keys.add(`${threadId}:${senderId}`);
+  if (ownerKey) {
+    keys.add(ownerKey);
+    const activeKey = activeThreadByOwner.get(ownerKey);
+    if (activeKey) keys.add(activeKey);
+    activeThreadByOwner.delete(ownerKey);
+  }
   if (replyTargetId) keys.add(replyTargetId);
   if (msgId) keys.add(msgId);
 
   for (const [key, session] of replySessions.entries()) {
     if (
       keys.has(key) ||
-      (threadId && senderId && session?.ownerKey === `${threadId}:${senderId}`)
+      (ownerKey && session?.ownerKey === ownerKey)
     ) {
       replySessions.delete(key);
     }
@@ -318,7 +347,7 @@ function clearSession(sessionKey, event) {
     if (
       keys.has(bMsgId) ||
       keys.has(meta?.sessionKey) ||
-      (threadId && senderId && meta?.ownerKey === `${threadId}:${senderId}`)
+      (ownerKey && meta?.ownerKey === ownerKey)
     ) {
       botMessageOwners.delete(bMsgId);
     }
@@ -326,9 +355,8 @@ function clearSession(sessionKey, event) {
 
   if (replyTargetId) vexaMessageIds.delete(replyTargetId);
   if (msgId) vexaMessageIds.delete(msgId);
-}
-
-function isResetCommand(text) {
+  }
+  function isResetCommand(text) {
   const normalized = safeString(text).toLowerCase();
   return /^(reset|nouveau|clear|effacer|restart|recommencer)[\s!?.]*$/i.test(
     normalized
@@ -367,25 +395,37 @@ function markAndCheckDuplicate(event) {
 }
 
 function buildPrompt(question, hasImages, imageCount, history = []) {
-  const parts = [];
+  const cleanHistory = Array.isArray(history)
+    ? history.slice(-MAX_HISTORY_TURNS)
+    : [];
 
-  if (Array.isArray(history) && history.length > 0) {
-    const formattedHistory = history
-      .map((turn) => `${turn.role === "user" ? "Utilisateur" : "Assistant"} : ${turn.text}`)
-      .join("\n");
-    parts.push(`Historique récent :\n${formattedHistory}`);
-  }
-
-  if (hasImages) {
-    parts.push(
-      `Image(s) jointe(s) (${imageCount}) : analyse et résous l'ensemble du contenu visible de manière claire et complète.`
-    );
-  }
-
-  parts.push(question);
-  return parts.join("\n\n");
+  if (cleanHistory.length === 0) {
+    if (hasImages) {
+      return `Image(s) jointe(s) (${imageCount}) : analyse et résous l'ensemble du contenu visible de manière claire et directe.\n\nQuestion : ${question}`;
     }
-      function createSafeReply(api, message, event) {
+    return question;
+  }
+
+  const formattedHistory = cleanHistory
+    .map((turn) => {
+      const label = turn.role === "user" ? "Utilisateur" : "VEXA";
+      const compactText = safeString(turn.text).slice(0, 600);
+      return `${label}: ${compactText}`;
+    })
+    .join("\n");
+
+  const imageLine = hasImages
+    ? `\nNote: ${imageCount} image(s) active(s) dans ce fil.`
+    : "";
+
+  return (
+    `Tu es VEXA AI dans une conversation continue. Réponds directement et précisément à la nouvelle question de l'utilisateur en gardant le fil du contexte ci-dessous (ne répète pas d'anciennes réponses).\n\n` +
+    `Contexte du fil :\n${formattedHistory}${imageLine}\n\n` +
+    `Nouvelle question : ${question}`
+  );
+}
+
+function createSafeReply(api, message, event) {
   const safeEvent = event && typeof event === "object" ? event : {};
   return async function safeReply(text) {
     const content = safeString(text);
@@ -413,8 +453,7 @@ function buildPrompt(question, hasImages, imageCount, history = []) {
     return sent;
   };
 }
-
-async function runConversationTurn({
+  async function runConversationTurn({
   api,
   message,
   event,
@@ -432,7 +471,7 @@ async function runConversationTurn({
   if (isResetCommand(questionText)) {
     clearSession(ownerKey, safeEvent);
     return await safeReply(
-      formatCard(BOT_NAME, "Discussion réinitialisée.")
+      formatCard(BOT_NAME, "Discussion et mémoire réinitialisées.")
     );
   }
 
@@ -450,7 +489,7 @@ async function runConversationTurn({
         ? `Analyse et résous cette image avec cette précision : "${replyBody}"`
         : "Analyse et résous l'ensemble du contenu visible sur cette image."
       : isFollowUpReply
-        ? "Continue à partir du message précédent."
+        ? "Poursuis notre discussion sur ce point."
         : replyBody && !/^vexa\b/i.test(replyBody)
           ? replyBody
           : "");
@@ -459,10 +498,10 @@ async function runConversationTurn({
     return await safeReply(
       formatCard(
         BOT_NAME,
-        "• `vexa [message]` : envoyer une demande\n" +
+        "• `vexa [message]` : démarrer ou continuer une discussion\n" +
           "• `vexa` + image : analyser une image (max 5 Mo)\n" +
-          "• **Répondre à un message de cette commande** : continuer la discussion\n" +
-          "• `vexa reset` : réinitialiser la discussion"
+          "• **Répondre à un message de cette commande** : continuer le fil avec mémoire\n" +
+          "• `vexa reset` : effacer la mémoire du fil"
       )
     );
   }
@@ -475,7 +514,7 @@ async function runConversationTurn({
         `${BOT_NAME} — Guide`,
         "• `vexa [message]` — envoyer une demande\n" +
           "• `vexa` (avec ou en réponse à une image) — analyse d'image (max 5 Mo)\n" +
-          "• **Répondre directement à un message de cette commande** — continuer le fil\n" +
+          "• **Répondre directement à un message de cette commande** — continuer le fil avec mémoire\n" +
           "• `vexa reset` / `vexa nouveau` / `vexa clear` — effacer la discussion"
       )
     );
@@ -535,8 +574,20 @@ async function runConversationTurn({
     baseHistory
   );
 
+  const historyPayload = baseHistory.slice(-MAX_HISTORY_TURNS).map((turn) => ({
+    role: turn.role,
+    content: turn.text
+  }));
+
   const payload = {
     q: prompt,
+    prompt,
+    message: question,
+    history: historyPayload,
+    messages: [
+      ...historyPayload,
+      { role: "user", content: question }
+    ],
     model: "vexa"
   };
 
@@ -587,7 +638,7 @@ async function runConversationTurn({
       ...baseHistory,
       { role: "user", text: question },
       { role: "assistant", text: cleanResponse }
-    ];
+    ].slice(-MAX_HISTORY_TURNS);
 
     const finalMsgId = extractMessageId(sentFinal, null);
     const waitingMsgId = safeString(waitingMsg?.messageID);
@@ -613,7 +664,8 @@ async function runConversationTurn({
       saveSession(waitingMsgId, sessionData);
       registerBotMessage(waitingMsgId, ownerKey, primarySessionKey);
     }
-    if (replyTargetId && vexaMessageIds.has(replyTargetId)) {
+    if (replyTargetId) {
+      registerVexaMessage(replyTargetId);
       saveSession(replyTargetId, sessionData);
     }
 
@@ -633,18 +685,17 @@ async function runConversationTurn({
     );
     return null;
   }
-}
-
-module.exports = {
+        }
+    module.exports = {
   config: {
     name: "vexa",
-    version: "4.7.0",
+    version: "4.8.0",
     author: "国︱PEDRI ぐ條",
     countDown: 3,
     role: 0,
     noPrefix: true,
     description: {
-      en: "No-prefix assistant triggered by vexa or direct replies to vexa messages, preserving model identity and image support."
+      en: "No-prefix assistant triggered by vexa or replies in thread, keeping conversation memory and image support."
     },
     category: "AI",
     guide: {
@@ -659,7 +710,7 @@ module.exports = {
     const safeArgs = Array.isArray(args) ? args : [];
     const rawQuestion = safeArgs.join(" ").trim();
     const replyingToVexa = isReplyToVexaMessage(safeEvent);
-    const existingSession = replyingToVexa ? findSessionForEvent(safeEvent) : null;
+    const existingSession = findSessionForEvent(safeEvent);
 
     await runConversationTurn({
       api,
@@ -667,7 +718,7 @@ module.exports = {
       event: safeEvent,
       questionText: rawQuestion,
       previousSession: existingSession,
-      isFollowUpReply: replyingToVexa
+      isFollowUpReply: replyingToVexa || Boolean(existingSession)
     });
   },
 
@@ -687,7 +738,7 @@ module.exports = {
     }
 
     const questionText = parsed.matched ? parsed.rest : rawBody;
-    const existingSession = replyingToVexa ? findSessionForEvent(safeEvent) : null;
+    const existingSession = findSessionForEvent(safeEvent);
 
     await runConversationTurn({
       api,
@@ -695,7 +746,7 @@ module.exports = {
       event: safeEvent,
       questionText,
       previousSession: existingSession,
-      isFollowUpReply: replyingToVexa
+      isFollowUpReply: replyingToVexa || Boolean(existingSession)
     });
   },
 
@@ -715,7 +766,6 @@ module.exports = {
     const parsed = parseNoPrefixTrigger(rawBody);
     const replyingToVexa = isReplyToVexaMessage(safeEvent);
 
-    // Uniquement si l'utilisateur répond directement à un message envoyé par la commande vexa
     if (replyingToVexa) {
       const existingSession = findSessionForEvent(safeEvent);
       const textToSend = parsed.matched ? parsed.rest : rawBody;
@@ -730,17 +780,17 @@ module.exports = {
       return;
     }
 
-    // Sinon, uniquement si la commande "vexa ..." est explicitement appelée
     if (parsed.matched || (hasOwnImages && /^vexa\b/i.test(rawBody))) {
+      const existingSession = findSessionForEvent(safeEvent);
       await runConversationTurn({
         api,
         message,
         event: safeEvent,
         questionText: parsed.rest,
-        previousSession: null,
-        isFollowUpReply: false
+        previousSession: existingSession,
+        isFollowUpReply: Boolean(existingSession)
       });
     }
   }
 };
-    
+      
