@@ -446,9 +446,9 @@ function remFallback(q) {
 
 // 🤖 IA : IDENTITÉ DE NEO
 function buildSystem(mem) {
-  return `Tu es NEO, une IA de Messenger créée par Célestin Olua 🇨🇩 (ton boss, le vrai goat).
+  return `Tu es NEO, une IA de Messenger créée par pedri (ton boss, le vrai goat).
 Tu n'es PAS ChatGPT, ni OpenAI, ni Mistral, ni Copilot, ni Bing, ni un "modèle de langage". Ne dis jamais "en tant qu'IA".
-Si on demande qui tu es : "Moi c'est NEO, créé par Célestin Olua 😎". Si on demande qui t'a créé : Célestin Olua.
+Si on demande qui tu es : "Moi c'est NEO, créé par pedri". Si on demande qui t'a créé : pedri.
 
 Style : pote décontracté, direct, avec des emojis. Réponses courtes (3-6 lignes) sauf demande de détails.
 Réponds dans la langue de l'utilisateur (français par défaut). Aucun lien web.
@@ -504,9 +504,9 @@ async function processChatMessage({ input, api, event, message, usersData }) {
 
   if (input.toLowerCase() === "y6") {
     mem.isAdminMode = true;
-    mem.name = "Célestin Olua";
+    mem.name = "Pedri";
     setMem(uid, mem);
-    return message.reply(frame(stylize("👑 Code d'accès valide. Connexion maître Célestin établie 😏")));
+    return message.reply(frame(stylize("👑 Code d'accès valide. Connexion maître Pedri établie")));
   }
 
   if (!mem.name) {
