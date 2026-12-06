@@ -37,11 +37,11 @@ function resolveStClient() {
       try {
         const instance = new Ctor();
         if (instance && instance.baseURL) {
-          return { baseURL: safeStr(instance.baseURL).replace(/\/+$/, "") };
+          return safeStr(instance.baseURL).replace(/\/+$/, "");
         }
       } catch (_) {}
     } else if (Ctor && typeof Ctor === "object" && Ctor.baseURL) {
-      return { baseURL: safeStr(Ctor.baseURL).replace(/\/+$/, "") };
+      return safeStr(Ctor.baseURL).replace(/\/+$/, "");
     }
   }
 
@@ -52,127 +52,288 @@ function resolveStClient() {
       if (typeof Ctor === "function") {
         const instance = new Ctor();
         if (instance && instance.baseURL) {
-          return { baseURL: safeStr(instance.baseURL).replace(/\/+$/, "") };
+          return safeStr(instance.baseURL).replace(/\/+$/, "");
         }
       }
     } catch (_) {}
   }
 
-  const fallbackBase =
-    safeStr(process.env.STBOT_API_URL) || "https://stbotapis.onrender.com";
-  return { baseURL: fallbackBase.replace(/\/+$/, "") };
+  return safeStr(process.env.STBOT_API_URL).replace(/\/+$/, "");
 }
 
-function pickAudioFormat(formats = []) {
+/**
+ * Liste de sources ordonnées :
+ * 1) STBotApis / variable d'env si disponible
+ * 2) Endpoints / APIs de secours (tu peux ajouter ou remplacer des URLs ici)
+ */
+function buildVideoSources() {
+  const sources = [];
+  const primaryBase = resolveStClient();
+
+  if (primaryBase) {
+    sources.push({
+      name: "STBotApis",
+      baseURL: primaryBase,
+      endpoints: ["/st/ytviddl", "/ytviddl", "/st/ytmp4", "/ytmp4"]
+    });
+  }
+
+  const fallbackBases = [
+    {
+      name: "STRenderPrimary",
+      baseURL: "https://stbotapis.onrender.com",
+      endpoints: ["/st/ytviddl", "/ytviddl", "/st/ytmp4"]
+    },
+    {
+      name: "FallbackApi1",
+      baseURL: safeStr(process.env.YT_VIDEO_API_1),
+      endpoints: ["/ytviddl", "/ytmp4", "/api/ytmp4", "/download"]
+    },
+    {
+      name: "FallbackApi2",
+      baseURL: safeStr(process.env.YT_VIDEO_API_2),
+      endpoints: ["/ytviddl", "/ytmp4", "/api/video", "/v1/video"]
+    }
+  ];
+
+  for (const src of fallbackBases) {
+    const cleanUrl = safeStr(src.baseURL).replace(/\/+$/, "");
+    if (!cleanUrl) continue;
+    const alreadyAdded = sources.some((s) => s.baseURL === cleanUrl);
+    if (!alreadyAdded) {
+      sources.push({
+        name: src.name,
+        baseURL: cleanUrl,
+        endpoints: src.endpoints
+      });
+    }
+  }
+
+  return sources;
+}
+
+function pickVideoFormat(formats = []) {
   if (!Array.isArray(formats) || formats.length === 0) return null;
 
-  return (
-    formats.find((f) => safeStr(f?.ext).toUpperCase() === "MP3" && f?.url) ||
-    formats.find((f) => safeStr(f?.ext).toUpperCase() === "M4A" && f?.url) ||
-    formats.find(
-      (f) =>
-        (safeStr(f?.type).toLowerCase() === "audio" ||
-          Boolean(f?.hasAudio) ||
-          /audio|mp3|m4a|opus|webm/i.test(safeStr(f?.mimeType || f?.ext))) &&
-        f?.url
-    ) ||
-    null
+  const usable = formats.filter((f) => {
+    const url = safeStr(f?.url);
+    if (!url) return false;
+    const ext = safeStr(f?.ext).toLowerCase();
+    const mime = safeStr(f?.mimeType || f?.type).toLowerCase();
+    return (
+      ext === "mp4" ||
+      ext === "webm" ||
+      mime.includes("video") ||
+      Boolean(f?.hasVideo)
+    );
+  });
+
+  if (!usable.length) return null;
+
+  const mp4WithAudio = usable.find(
+    (f) =>
+      safeStr(f?.ext).toLowerCase() === "mp4" &&
+      (f?.hasAudio === true ||
+        f?.audio === true ||
+        /mp4a|aac|audio/i.test(safeStr(f?.mimeType)))
   );
+  if (mp4WithAudio) return mp4WithAudio;
+
+  const anyMp4 = usable.find((f) => safeStr(f?.ext).toLowerCase() === "mp4");
+  if (anyMp4) return anyMp4;
+
+  return usable[0];
 }
 
-async function tryStApiEndpoints(baseURL, videoUrl) {
-  const endpoints = ["/st/ytviddl", "/st/ytmp3", "/st/ytaudio", "/ytviddl"];
+function extractVideoUrlFromPayload(data) {
+  if (!data) return "";
+  if (typeof data === "string") {
+    return /^https?:\/\//i.test(data.trim()) ? data.trim() : "";
+  }
 
-  for (const ep of endpoints) {
+  const direct = safeStr(
+    data?.downloadUrl ||
+      data?.video ||
+      data?.mp4 ||
+      data?.videoUrl ||
+      data?.url ||
+      data?.result?.downloadUrl ||
+      data?.result?.video ||
+      data?.result?.mp4 ||
+      data?.result?.url ||
+      data?.data?.downloadUrl ||
+      data?.data?.video ||
+      data?.data?.mp4 ||
+      data?.data?.url
+  );
+  if (direct) return direct;
+
+  const formats =
+    (Array.isArray(data?.formats) && data.formats) ||
+    (Array.isArray(data?.result?.formats) && data.result.formats) ||
+    (Array.isArray(data?.data?.formats) && data.data.formats) ||
+    [];
+
+  const selected = pickVideoFormat(formats);
+  return safeStr(selected?.url);
+}
+
+async function fetchFromSingleSource(source, video) {
+  const videoUrl = safeStr(video?.url || `https://www.youtube.com/watch?v=${video?.videoId}`);
+  if (!videoUrl) return null;
+
+  for (const ep of source.endpoints) {
+    const endpointUrl = `${source.baseURL}${ep}`;
     try {
-      const res = await axios.post(
-        `${baseURL}${ep}`,
-        { url: videoUrl },
-        { timeout: 25000, headers: { "Content-Type": "application/json" } }
-      );
-
-      if (res?.data) {
-        let downloadUrl = safeStr(
-          res.data?.downloadUrl || res.data?.url || res.data?.audio || res.data?.mp3
+      let res;
+      try {
+        res = await axios.post(
+          endpointUrl,
+          { url: videoUrl, link: videoUrl, type: "video" },
+          { timeout: 30000, headers: { "Content-Type": "application/json" } }
         );
-        const formats = Array.isArray(res.data?.formats) ? res.data.formats : [];
-        const selected = pickAudioFormat(formats);
-
-        if (selected?.url) {
-          try {
-            const step2 = await axios.post(
-              `${baseURL}${ep}`,
-              { url: videoUrl, formatUrl: selected.url },
-              { timeout: 25000, headers: { "Content-Type": "application/json" } }
-            );
-            downloadUrl =
-              safeStr(step2?.data?.downloadUrl || step2?.data?.url) ||
-              downloadUrl ||
-              safeStr(selected.url);
-          } catch (_) {
-            downloadUrl = downloadUrl || safeStr(selected.url);
-          }
-        }
-
-        if (downloadUrl) {
-          return {
-            downloadUrl,
-            ext: safeStr(selected?.ext).toLowerCase() === "m4a" ? "m4a" : "mp3"
-          };
+      } catch (postErr) {
+        const status = postErr?.response?.status;
+        if (status === 404 || status === 405) {
+          res = await axios.get(endpointUrl, {
+            params: { url: videoUrl, link: videoUrl, type: "video" },
+            timeout: 30000
+          });
+        } else {
+          throw postErr;
         }
       }
-    } catch (err) {
-      const status = err?.response?.status;
-      // Si ce n'est pas une 404, on relance l'erreur
-      if (status && status !== 404) {
-        throw err;
+
+      const payload = res?.data;
+      if (!payload) continue;
+
+      let downloadUrl = extractVideoUrlFromPayload(payload);
+      const formats = Array.isArray(payload?.formats) ? payload.formats : [];
+      const selected = pickVideoFormat(formats);
+
+      if (selected?.url) {
+        try {
+          const step2 = await axios.post(
+            endpointUrl,
+            {
+              url: videoUrl,
+              type: "video",
+              formatUrl: selected.url,
+              quality: selected.quality || selected.resolution || undefined
+            },
+            { timeout: 30000, headers: { "Content-Type": "application/json" } }
+          );
+          downloadUrl = extractVideoUrlFromPayload(step2?.data) || downloadUrl || safeStr(selected.url);
+        } catch (_) {
+          downloadUrl = downloadUrl || safeStr(selected.url);
+        }
       }
+
+      if (downloadUrl) {
+        const ext =
+          safeStr(selected?.ext).toLowerCase() === "webm" ? "webm" : "mp4";
+        return {
+          sourceName: source.name,
+          downloadUrl,
+          ext
+        };
+      }
+    } catch (_) {
+      // Passe à l'endpoint suivant de la même source
     }
   }
 
   return null;
 }
 
-async function downloadAudioToCache({ stapi, video }) {
-  if (!stapi || !stapi.baseURL) {
-    throw new Error("URL de l'API de téléchargement indisponible");
-  }
-
-  const result = await tryStApiEndpoints(stapi.baseURL, video.url);
-
-  if (!result?.downloadUrl) {
-    throw new Error(
-      "Endpoint API introuvable (404). Vérifie la mise à jour de STBotApis ou l'URL de l'API."
-    );
-  }
-
-  const audioRes = await axios.get(result.downloadUrl, {
+async function downloadBufferFromUrl(downloadUrl) {
+  const response = await axios.get(downloadUrl, {
     responseType: "arraybuffer",
-    timeout: 45000,
-    headers: { "User-Agent": "Mozilla/5.0" }
+    timeout: 90000,
+    maxContentLength: Infinity,
+    maxBodyLength: Infinity,
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    }
   });
 
-  const buffer = Buffer.from(audioRes.data);
-  if (!buffer.length) {
-    throw new Error("Fichier audio vide");
+  const buffer = Buffer.from(response.data);
+  if (!buffer || buffer.length < 1024) {
+    throw new Error("Fichier vidéo vide ou trop petit");
   }
-
-  const filePath = path.join(
-    __dirname,
-    "cache",
-    `audio_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${result.ext || "mp3"}`
-  );
-
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, buffer);
-  return filePath;
+  return buffer;
 }
 
-async function executeMusicCommand({ message, args, event, usersData }) {
+async function downloadVideoFromMultipleSources(video) {
+  const sources = buildVideoSources();
+  const errors = [];
+
+  for (const source of sources) {
+    try {
+      const candidate = await fetchFromSingleSource(source, video);
+      if (!candidate?.downloadUrl) {
+        errors.push(`${source.name}: aucun lien vidéo`);
+        continue;
+      }
+
+      const buffer = await downloadBufferFromUrl(candidate.downloadUrl);
+      const filePath = path.join(
+        __dirname,
+        "cache",
+        `video_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${candidate.ext || "mp4"}`
+      );
+
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, buffer);
+
+      return {
+        filePath,
+        sourceName: candidate.sourceName
+      };
+    } catch (err) {
+      errors.push(`${source.name}: ${err?.message || "échec"}`);
+    }
+  }
+
+  throw new Error(
+    `Toutes les sources ont échoué (${errors.slice(0, 3).join(" | ")})`
+  );
+}
+
+async function sendVideoAttachment({ message, video, filePath, extraLines = "" }) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    throw new Error("Fichier vidéo introuvable avant l'envoi");
+  }
+
+  const stats = fs.statSync(filePath);
+  if (!stats.size || stats.size <= 0) {
+    throw new Error("Fichier vidéo vide avant l'envoi");
+  }
+
+  const stream = fs.createReadStream(filePath);
+  try {
+    const sent = await message.reply({
+      body:
+        `🎬 **${video.title}**\n` +
+        `👤 ${video.author?.name || "Inconnu"}\n` +
+        `⏱ ${video.timestamp || "N/A"}` +
+        (extraLines ? `\n${extraLines}` : ""),
+      attachment: stream
+    });
+    return sent;
+  } finally {
+    if (typeof stream.destroy === "function") {
+      stream.destroy();
+    }
+  }
+}
+
+async function executeMusicVideoCommand({ message, args, event }) {
   const safeArgs = Array.isArray(args) ? [...args] : [];
   if (!safeArgs.length) {
     return message.reply(
-      "🎵 Entre le nom d'une chanson !\nExemple : `music Believer` ou `music -s Believer`"
+      "🎬 Entre le nom d'une chanson ou vidéo !\nExemple : `music Believer` ou `music -s Believer`"
     );
   }
 
@@ -184,45 +345,35 @@ async function executeMusicCommand({ message, args, event, usersData }) {
 
   const query = safeStr(safeArgs.join(" "));
   if (!query) {
-    return message.reply("❌ Entre le nom d'une chanson.");
+    return message.reply("❌ Entre le nom d'une chanson ou vidéo.");
   }
 
-  const stapi = resolveStClient();
+  // Message de recherche conservé
   const processing = await message.reply(`🌐 Recherche en cours (${query})...`);
 
   try {
     const search = await yts(query);
     const videos = Array.isArray(search?.videos) ? search.videos : [];
 
+    unsendSafe(message, processing?.messageID);
+
     if (!videos.length) {
-      unsendSafe(message, processing?.messageID);
       return message.reply("❌ Aucun résultat trouvé.");
     }
 
     if (!showList) {
       const v = videos[0];
-      unsendSafe(message, processing?.messageID);
-      const dlMsg = await message.reply(`⬇️ Téléchargement en cours : ${v.title}`);
+      const dlMsg = await message.reply(`⬇️ Téléchargement de la vidéo : ${v.title}`);
 
       let filePath = "";
       try {
-        filePath = await downloadAudioToCache({ stapi, video: v });
+        const downloaded = await downloadVideoFromMultipleSources(v);
+        filePath = downloaded.filePath;
         unsendSafe(message, dlMsg?.messageID);
-
-        const stream = fs.createReadStream(filePath);
-        try {
-          await message.reply({
-            body:
-              `🎶 **${v.title}**\n` +
-              `👤 ${v.author?.name || "Inconnu"}\n` +
-              `⏱ ${v.timestamp || "N/A"}`,
-            attachment: stream
-          });
-        } finally {
-          if (typeof stream.destroy === "function") {
-            stream.destroy();
-          }
-        }
+        await sendVideoAttachment({ message, video: v, filePath });
+      } catch (dlErr) {
+        unsendSafe(message, dlMsg?.messageID);
+        throw dlErr;
       } finally {
         removeFileSafe(filePath);
       }
@@ -230,13 +381,11 @@ async function executeMusicCommand({ message, args, event, usersData }) {
     }
 
     const top = videos.slice(0, 6);
-    let msg = `🔍 Résultats pour « ${query} »\n\n`;
+    let msg = `🔍 Résultats vidéo pour « ${query} »\n\n`;
     top.forEach((v, i) => {
       msg += `${i + 1}. ${v.title}\n⏱ ${v.timestamp || "N/A"}\n\n`;
     });
     msg += "👉 Réponds à ce message avec un numéro (1 à 6).";
-
-    unsendSafe(message, processing?.messageID);
 
     return message.reply(msg, (err, info) => {
       if (err || !info?.messageID) return;
@@ -247,7 +396,7 @@ async function executeMusicCommand({ message, args, event, usersData }) {
       });
     });
   } catch (e) {
-    console.error("MUSIC ERROR:", e?.response?.data || e?.message || e);
+    console.error("MUSIC VIDEO ERROR:", e?.response?.data || e?.message || e);
     unsendSafe(message, processing?.messageID);
     return message.reply(
       "❌ Erreur : " + (e?.message || "Impossible de traiter la requête")
@@ -258,19 +407,19 @@ async function executeMusicCommand({ message, args, event, usersData }) {
 module.exports = {
   config: {
     name: "music",
-    aliases: ["play", "song"],
-    version: "2.5.2",
+    aliases: ["play", "song", "ytv"],
+    version: "2.7.0",
     author: "ST | Sheikh Tamim",
     role: 0,
     category: "music"
   },
 
   onStart: async function ({ message, args, event, usersData }) {
-    return executeMusicCommand({ message, args, event, usersData });
+    return executeMusicVideoCommand({ message, args, event, usersData });
   },
 
   ST: async function ({ message, args, event, usersData }) {
-    return executeMusicCommand({ message, args, event, usersData });
+    return executeMusicVideoCommand({ message, args, event, usersData });
   },
 
   onReply: async function ({ message, event, Reply, usersData }) {
@@ -285,40 +434,35 @@ module.exports = {
       );
     }
 
-    const stapi = resolveStClient();
     const video = Reply.videos[choice - 1];
     const userName =
       usersData && typeof usersData.getName === "function"
         ? await usersData.getName(event.senderID)
         : "Utilisateur";
 
-    const dlMsg = await message.reply(`⬇️ Téléchargement en cours : ${video.title}`);
+    const dlMsg = await message.reply(`⬇️ Téléchargement de la vidéo : ${video.title}`);
     let filePath = "";
 
     try {
-      filePath = await downloadAudioToCache({ stapi, video });
+      const downloaded = await downloadVideoFromMultipleSources(video);
+      filePath = downloaded.filePath;
       unsendSafe(message, dlMsg?.messageID);
 
-      const stream = fs.createReadStream(filePath);
-      try {
-        await message.reply({
-          body:
-            `🎶 **${video.title}**\n` +
-            `👤 Demandé par : ${userName}`,
-          attachment: stream
-        });
-      } finally {
-        if (typeof stream.destroy === "function") {
-          stream.destroy();
-        }
-      }
+      await sendVideoAttachment({
+        message,
+        video,
+        filePath,
+        extraLines: `🙋 Demandé par : ${userName}`
+      });
     } catch (err) {
-      console.error("MUSIC ONREPLY ERROR:", err?.response?.data || err?.message || err);
+      console.error("MUSIC VIDEO ONREPLY ERROR:", err?.response?.data || err?.message || err);
       unsendSafe(message, dlMsg?.messageID);
-      return message.reply("❌ Erreur lors du téléchargement audio.");
+      return message.reply(
+        "❌ Erreur lors du téléchargement ou de l'envoi de la vidéo."
+      );
     } finally {
       removeFileSafe(filePath);
     }
   }
 };
-          
+    
