@@ -12,27 +12,36 @@ const CREATOR_ID = "61593634815551";
 const CREATOR_FALLBACK = "Pedri";
 const BOT_NAME = "MR ULTIMATUM";
 
+// Stock de 3 couleurs pour la carte de bienvenue d'un membre
 const WELCOME_PALETTES = [
-	{ name: "Rose Néon", r: 255, g: 77, b: 166 },
 	{ name: "Cyan Électrique", r: 34, g: 211, b: 238 },
-	{ name: "Violet Plasma", r: 168, g: 85, b: 247 },
-	{ name: "Vert Menthe Néon", r: 52, g: 211, b: 153 },
-	{ name: "Or Solaire", r: 251, g: 191, b: 36 },
-	{ name: "Corail Lumineux", r: 251, g: 113, b: 133 }
+	{ name: "Rose Néon", r: 255, g: 77, b: 166 },
+	{ name: "Violet Plasma", r: 168, g: 85, b: 247 }
 ];
 
-const CREATOR_THEMES = [
+// 2 marques galactiques (variantes) pour l'arrivée du bot
+const BOT_GALAXY_MARQUES = [
 	{
-		name: "Magenta & Or",
-		bgStart: "#1b091c", bgMid: "#110a1e", bgEnd: "#070811",
-		primary: { r: 255, g: 42, b: 133 }, secondary: { r: 251, g: 191, b: 36 },
-		botRing: "#38bdf8"
+		name: "Galaxie 01 • Or & Cyan",
+		bgStart: "#050514",
+		bgMid: "#0c0f2e",
+		bgEnd: "#040410",
+		primary: { r: 251, g: 191, b: 36 },
+		secondary: { r: 56, g: 189, b: 248 },
+		third: { r: 168, g: 85, b: 247 },
+		botRing: "#38bdf8",
+		badge: "GALAXIE 01"
 	},
 	{
-		name: "Cyan Laser & Violet",
-		bgStart: "#071b24", bgMid: "#120c26", bgEnd: "#05070e",
-		primary: { r: 0, g: 245, b: 212 }, secondary: { r: 168, g: 85, b: 247 },
-		botRing: "#fbbf24"
+		name: "Galaxie 02 • Cyan & Rose",
+		bgStart: "#050514",
+		bgMid: "#150b30",
+		bgEnd: "#040410",
+		primary: { r: 34, g: 211, b: 238 },
+		secondary: { r: 244, g: 114, b: 182 },
+		third: { r: 139, g: 92, b: 246 },
+		botRing: "#f472b6",
+		badge: "GALAXIE 02"
 	}
 ];
 
@@ -70,7 +79,7 @@ async function getCreatorName(usersData, api) {
 }
 
 const pickRandomWelcomePalette = () => WELCOME_PALETTES[Math.floor(Math.random() * WELCOME_PALETTES.length)];
-const pickRandomCreatorTheme = () => CREATOR_THEMES[Math.floor(Math.random() * CREATOR_THEMES.length)];
+const pickRandomGalaxyMarque = () => BOT_GALAXY_MARQUES[Math.floor(Math.random() * BOT_GALAXY_MARQUES.length)];
 const rgbStr = ({ r, g, b }, a = 1) => `rgba(${r}, ${g}, ${b}, ${a})`;
 
 function fitSingleLine(ctx, text, maxWidth, startSize, minSize, weight = "") {
@@ -110,120 +119,162 @@ function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, glowColor, bord
 	ctx.strokeStyle = borderColor;
 	ctx.lineWidth = borderWidth;
 	ctx.stroke();
-}
-
-function renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, theme, phase) {
+			}
+					function drawGalacticBackdrop(ctx, w, h, marque, phase) {
 	const pulse = 0.65 + 0.35 * Math.sin(phase * Math.PI * 2);
-	const bg = ctx.createRadialGradient(w * 0.5, h * 0.55, 15, w * 0.5, h * 0.5, w * 0.78);
-	bg.addColorStop(0, theme.bgStart);
-	bg.addColorStop(0.55, theme.bgMid);
-	bg.addColorStop(1, theme.bgEnd);
+
+	const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, w * 0.85);
+	bg.addColorStop(0, marque.bgMid);
+	bg.addColorStop(0.55, marque.bgStart);
+	bg.addColorStop(1, marque.bgEnd);
 	ctx.fillStyle = bg;
 	ctx.fillRect(0, 0, w, h);
 
-	const leftGlowX = 55 + Math.sin(phase * Math.PI * 2) * 18;
-	const rightGlowX = w - 55 - Math.sin(phase * Math.PI * 2) * 18;
+	const nebA = ctx.createRadialGradient(w * 0.22, h * 0.38, 10, w * 0.22, h * 0.38, 220);
+	nebA.addColorStop(0, rgbStr(marque.third, (0.34 * pulse).toFixed(2)));
+	nebA.addColorStop(1, rgbStr(marque.third, 0));
+	ctx.fillStyle = nebA;
+	ctx.fillRect(0, 0, w, h);
 
-	const leftGlow = ctx.createRadialGradient(leftGlowX, h * 0.52, 6, leftGlowX, h * 0.52, 95);
-	leftGlow.addColorStop(0, rgbStr(theme.primary, (0.28 * pulse).toFixed(2)));
-	leftGlow.addColorStop(1, rgbStr(theme.primary, 0));
-	ctx.fillStyle = leftGlow;
-	ctx.fillRect(0, 0, w * 0.45, h);
+	const nebB = ctx.createRadialGradient(w * 0.78, h * 0.65, 10, w * 0.78, h * 0.65, 225);
+	nebB.addColorStop(0, rgbStr(marque.primary, (0.28 * pulse).toFixed(2)));
+	nebB.addColorStop(1, rgbStr(marque.primary, 0));
+	ctx.fillStyle = nebB;
+	ctx.fillRect(0, 0, w, h);
 
-	const rightGlow = ctx.createRadialGradient(rightGlowX, h * 0.52, 6, rightGlowX, h * 0.52, 95);
-	rightGlow.addColorStop(0, rgbStr(theme.secondary, (0.28 * pulse).toFixed(2)));
-	rightGlow.addColorStop(1, rgbStr(theme.secondary, 0));
-	ctx.fillStyle = rightGlow;
-	ctx.fillRect(w * 0.55, 0, w * 0.45, h);
+	const nebC = ctx.createRadialGradient(w * 0.52, h * 0.25, 10, w * 0.52, h * 0.25, 195);
+	nebC.addColorStop(0, rgbStr(marque.secondary, (0.25 * pulse).toFixed(2)));
+	nebC.addColorStop(1, rgbStr(marque.secondary, 0));
+	ctx.fillStyle = nebC;
+	ctx.fillRect(0, 0, w, h);
 
-	for (let s = 0; s < 4; s++) {
-		const yPos = ((s * 62 + phase * h * 1.25) % (h + 30)) - 15;
-		const barAlpha = 0.16 + 0.24 * Math.abs(Math.sin(phase * Math.PI * 2 + s));
-		ctx.strokeStyle = rgbStr(theme.primary, barAlpha.toFixed(2));
-		ctx.lineWidth = 2;
-		ctx.beginPath(); ctx.moveTo(14, yPos); ctx.lineTo(54, yPos - 10); ctx.stroke();
-		ctx.strokeStyle = rgbStr(theme.secondary, barAlpha.toFixed(2));
-		ctx.beginPath(); ctx.moveTo(w - 14, yPos); ctx.lineTo(w - 54, yPos - 10); ctx.stroke();
-	}
-
-	for (let i = 0; i < 18; i++) {
-		const px = ((i * 53 + phase * 85) % (w - 20)) + 10;
-		const py = h - (((i * 37 + phase * h * 1.2) % (h - 16)) + 8);
-		const alpha = 0.25 + 0.7 * Math.abs(Math.sin(phase * Math.PI * 2 + i));
-		ctx.fillStyle = i % 2 === 0 ? rgbStr(theme.primary, alpha.toFixed(2)) : rgbStr(theme.secondary, alpha.toFixed(2));
-		ctx.beginPath(); ctx.arc(px, py, 1.6, 0, Math.PI * 2); ctx.fill();
-	}
-
-	const devCx = w / 2, devCy = 148, devR = 43;
+	const pts = [
+		[36, 52], [82, 74], [128, 54], [172, 82],
+		[305, 52], [356, 72], [404, 48], [444, 76],
+		[42, 178], [94, 156], [142, 192],
+		[325, 174], [378, 154], [434, 188]
+	];
+	const links = [
+		[0, 1], [1, 2], [2, 3],
+		[4, 5], [5, 6], [6, 7],
+		[8, 9], [9, 10],
+		[11, 12], [12, 13]
+	];
 
 	ctx.save();
-	for (let rIdx = 0; rIdx < 6; rIdx++) {
-		const rayAngle = (rIdx * Math.PI) / 3 + phase * 0.35;
-		const x2 = devCx + Math.cos(rayAngle) * 145;
-		const y2 = devCy + Math.sin(rayAngle) * 105;
-		const rayGrad = ctx.createLinearGradient(devCx, devCy, x2, y2);
-		rayGrad.addColorStop(0, rIdx % 2 === 0 ? rgbStr(theme.secondary, (0.2 * pulse).toFixed(2)) : rgbStr(theme.primary, (0.18 * pulse).toFixed(2)));
-		rayGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-		ctx.strokeStyle = rayGrad;
-		ctx.lineWidth = 2;
-		ctx.beginPath(); ctx.moveTo(devCx, devCy); ctx.lineTo(x2, y2); ctx.stroke();
+	ctx.strokeStyle = rgbStr(marque.secondary, (0.38 + 0.16 * pulse).toFixed(2));
+	ctx.lineWidth = 1.2;
+	for (const [a, b] of links) {
+		ctx.beginPath();
+		ctx.moveTo(pts[a][0], pts[a][1]);
+		ctx.lineTo(pts[b][0], pts[b][1]);
+		ctx.stroke();
+	}
+
+	pts.forEach(([px, py], idx) => {
+		ctx.fillStyle = idx % 2 === 0 ? rgbStr(marque.primary, 0.95) : "rgba(255, 255, 255, 0.95)";
+		ctx.beginPath();
+		ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+		ctx.fill();
+	});
+
+	for (let i = 0; i < 72; i++) {
+		const sx = ((i * 59 + 19) % (w - 20)) + 10;
+		const sy = ((i * 41 + 13) % (h - 20)) + 10;
+		const rad = i % 3 === 0 ? 1.8 : 1.0;
+		const alpha = (0.35 + 0.65 * Math.abs(Math.sin(phase * Math.PI * 2 + i))).toFixed(2);
+		ctx.fillStyle = i % 4 === 0 ? rgbStr(marque.primary, alpha) : `rgba(255, 255, 255, ${alpha})`;
+		ctx.beginPath();
+		ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+		ctx.fill();
 	}
 	ctx.restore();
+}
 
-	const waveRadius = devR + 8 + ((phase * 58) % 58);
-	const waveAlpha = Math.max(0, 0.32 * (1 - ((phase * 58) % 58) / 58));
-	ctx.strokeStyle = rgbStr(theme.secondary, waveAlpha.toFixed(2));
-	ctx.lineWidth = 1.5;
-	ctx.beginPath(); ctx.arc(devCx, devCy, waveRadius, 0, Math.PI * 2); ctx.stroke();
+function renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, threadName, marque, phase) {
+	const pulse = 0.65 + 0.35 * Math.sin(phase * Math.PI * 2);
+	drawGalacticBackdrop(ctx, w, h, marque, phase);
 
-	for (let r = 1; r <= 2; r++) {
-		const ringRadius = devR + r * 14 + pulse * 4;
-		ctx.strokeStyle = r === 1 ? rgbStr(theme.secondary, (0.24 * pulse).toFixed(2)) : rgbStr(theme.primary, (0.2 * pulse).toFixed(2));
-		ctx.lineWidth = 1.5;
-		ctx.beginPath(); ctx.arc(devCx, devCy, ringRadius, 0, Math.PI * 2); ctx.stroke();
-	}
-
-	for (let i = 0; i < 12; i++) {
-		const angle = phase * Math.PI * 2 + (i * Math.PI) / 6;
-		const dist = 66 + (i % 3) * 26;
-		const px = devCx + Math.cos(angle) * dist;
-		const py = devCy + Math.sin(angle) * (dist * 0.72);
-		const alpha = 0.25 + 0.7 * Math.abs(Math.sin(phase * Math.PI * 2 + i));
-		ctx.fillStyle = i % 2 === 0 ? rgbStr(theme.secondary, alpha.toFixed(2)) : rgbStr(theme.primary, alpha.toFixed(2));
-		ctx.beginPath(); ctx.arc(px, py, 1.6, 0, Math.PI * 2); ctx.fill();
-	}
-
-	const topCx = 40, topCy = 36, topR = 18;
-	drawCircleAvatar(ctx, botImg, topCx, topCy, topR, theme.botRing, `rgba(255, 255, 255, ${(0.45 * pulse).toFixed(2)})`, 2);
+	ctx.save();
+	ctx.shadowColor = rgbStr(marque.primary, 0.85);
+	ctx.shadowBlur = 8 + pulse * 4;
+	ctx.strokeStyle = rgbStr(marque.primary, 0.92);
+	ctx.lineWidth = 2.5;
+	ctx.strokeRect(10, 10, w - 20, h - 20);
+	ctx.restore();
 
 	ctx.textAlign = "left";
+	ctx.fillStyle = rgbStr(marque.primary, 1);
+	ctx.font = "bold 9px Sans";
+	ctx.fillText(cleanCanvasText(marque.badge, "GALAXIE"), 20, 27);
+
 	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitSingleLine(ctx, cleanCanvasText(botName, "MR ULTIMATUM"), 190, 15, 11, "bold"), topCx + topR + 10, topCy + 5);
+	ctx.fillText(
+		fitSingleLine(ctx, `GROUPE : ${cleanCanvasText(threadName, "GROUPE")}`, w - 135, 11, 9, "bold"),
+		84,
+		27
+	);
+
+	const devCx = w / 2;
+	const devCy = 102;
+	const devR = 30;
 
 	ctx.textAlign = "center";
 	ctx.save();
-	ctx.shadowColor = rgbStr(theme.secondary, 0.9);
-	ctx.shadowBlur = 9 + pulse * 5;
-	ctx.fillStyle = rgbStr(theme.secondary, 1);
-	ctx.font = "bold 17px Sans";
-	ctx.fillText("DEVELOPED BY", w / 2, 78);
+	ctx.shadowColor = rgbStr(marque.primary, 0.9);
+	ctx.shadowBlur = 8 + pulse * 4;
+	ctx.fillStyle = rgbStr(marque.primary, 1);
+	ctx.font = "bold 12px Sans";
+	ctx.fillText("DEVELOPED BY", devCx, 50);
 	ctx.restore();
 
-	drawCircleAvatar(ctx, devImg, devCx, devCy, devR, rgbStr(theme.secondary, 1), rgbStr(theme.primary, pulse.toFixed(2)), 3);
+	drawCircleAvatar(ctx, devImg, devCx, devCy, devR, rgbStr(marque.primary, 1), rgbStr(marque.secondary, pulse.toFixed(2)), 3);
 
 	ctx.textAlign = "center";
 	ctx.save();
 	ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
 	ctx.shadowBlur = 6;
 	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitSingleLine(ctx, cleanCanvasText(creatorName, CREATOR_FALLBACK), w - 60, 19, 13, "bold"), w / 2, devCy + devR + 25);
+	ctx.fillText(fitSingleLine(ctx, cleanCanvasText(creatorName, CREATOR_FALLBACK), w - 80, 18, 13, "bold"), devCx, devCy + devR + 18);
+
+	ctx.fillStyle = "#e2e8f0";
+	ctx.font = "11px Sans";
+	ctx.fillText("createur officiel", devCx, devCy + devR + 33);
 	ctx.restore();
+
+	const boxW = 166;
+	const boxH = 38;
+	const boxX = w - boxW - 18;
+	const boxY = h - boxH - 16;
+
+	ctx.fillStyle = "rgba(6, 9, 20, 0.78)";
+	ctx.beginPath();
+	ctx.roundRect(boxX, boxY, boxW, boxH, 10);
+	ctx.fill();
+	ctx.strokeStyle = marque.botRing;
+	ctx.lineWidth = 1.5;
+	ctx.beginPath();
+	ctx.roundRect(boxX, boxY, boxW, boxH, 10);
+	ctx.stroke();
+
+	const botCx = boxX + 20;
+	const botCy = boxY + boxH / 2;
+	drawCircleAvatar(ctx, botImg, botCx, botCy, 13, marque.botRing, `rgba(255, 255, 255, ${(0.45 * pulse).toFixed(2)})`, 2);
+
+	ctx.textAlign = "left";
+	ctx.fillStyle = marque.botRing;
+	ctx.font = "bold 9px Sans";
+	ctx.fillText("BOT", botCx + 18, boxY + 13);
+
+	ctx.fillStyle = "#ffffff";
+	ctx.fillText(fitSingleLine(ctx, cleanCanvasText(botName, "MR ULTIMATUM"), boxW - 44, 12, 9, "bold"), botCx + 18, boxY + 27);
 }
-	async function generateCreatorAnimated({ botID, creatorID, creatorName, botName }) {
+
+async function generateCreatorAnimated({ botID, creatorID, creatorName, botName, threadName }) {
 	const w = 480, h = 225;
 	const cacheDir = path.join(__dirname, "cache");
 	if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
-	const theme = pickRandomCreatorTheme();
+	const marque = pickRandomGalaxyMarque();
 
 	let botImg = null, devImg = null;
 	try { botImg = await loadImage(await getAvatarBuffer(botID, false)); } catch (_) {}
@@ -233,7 +284,7 @@ function renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, the
 	const ctx = canvas.getContext("2d");
 
 	if (!GifEncoder) {
-		renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, theme, 0.25);
+		renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, threadName, marque, 0.25);
 		const pngPath = path.join(cacheDir, `creator_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
 		fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
 		return pngPath;
@@ -250,7 +301,7 @@ function renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, the
 
 	const frames = 5;
 	for (let f = 0; f < frames; f++) {
-		renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, theme, f / frames);
+		renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, threadName, marque, f / frames);
 		encoder.addFrame(ctx);
 	}
 	encoder.finish();
@@ -260,9 +311,8 @@ function renderCreatorFrame(ctx, w, h, botImg, devImg, creatorName, botName, the
 		outStream.on("error", reject);
 	});
 	return gifPath;
-}
-
-function renderWelcomeFrame(ctx, w, h, img, accent, { displayName, threadName, memberNumber, totalMembers, totalAdmins, addedByName, timeString }, phase) {
+						  }
+		function renderWelcomeFrame(ctx, w, h, img, accent, { displayName, threadName, memberNumber, totalMembers, totalAdmins, addedByName, timeString }, phase) {
 	const pulse = 0.6 + 0.3 * Math.sin(phase * Math.PI * 2);
 	const grad = ctx.createLinearGradient(0, 0, w, h);
 	grad.addColorStop(0, "#080b12");
@@ -381,6 +431,7 @@ async function generateWelcomeImage({ userID, displayName, threadName, memberNum
 function buildStylishIntroMessage(prefix) {
 	return [
 		"★════════════════★",
+		"  MERCI DE M'AVOIR AJOUTÉ",
 		"  BOT OPÉRATIONNEL",
 		"★════════════════★",
 		"",
@@ -390,15 +441,25 @@ function buildStylishIntroMessage(prefix) {
 	].join("\n");
 }
 
-async function sendBotAddedSequence(api, usersData, threadID, prefix) {
+async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefix) {
 	await api.sendMessage(buildStylishIntroMessage(prefix), threadID);
 	const creatorName = await getCreatorName(usersData, api);
 	const botID = api.getCurrentUserID();
 	const botName = BOT_NAME || global.GoatBot?.config?.nickNameBot || "MR ULTIMATUM";
+	let threadName = "GROUPE";
+	try {
+		const tData = await threadsData?.get?.(threadID);
+		if (tData?.threadName) {
+			threadName = tData.threadName;
+		} else if (typeof api.getThreadInfo === "function") {
+			const info = await api.getThreadInfo(threadID).catch(() => null);
+			if (info?.threadName) threadName = info.threadName;
+		}
+	} catch (_) {}
 
 	let mediaPath = null;
 	try {
-		mediaPath = await generateCreatorAnimated({ botID, creatorID: CREATOR_ID, creatorName, botName });
+		mediaPath = await generateCreatorAnimated({ botID, creatorID: CREATOR_ID, creatorName, botName, threadName });
 	} catch (err) {
 		console.error("Creator card error:", err.message);
 	}
@@ -407,10 +468,9 @@ async function sendBotAddedSequence(api, usersData, threadID, prefix) {
 		await api.sendMessage({ attachment: fs.createReadStream(mediaPath) }, threadID);
 		setTimeout(() => fs.existsSync(mediaPath) && fs.unlinkSync(mediaPath), 6000);
 	}
-}
-
-module.exports = {
-	config: { name: "welcome", version: "4.3.0", author: "MR ULTIMATUM", category: "events" },
+										  }
+										module.exports = {
+	config: { name: "welcome", version: "4.6.0", author: "MR ULTIMATUM", category: "events" },
 	langs: { fr: { welcomeMessage: "Bot opérationnel." } },
 	onStart: async ({ threadsData, message, event, api, usersData }) => {
 		if (event.logMessageType != "log:subscribe") return;
@@ -451,7 +511,7 @@ module.exports = {
 					}
 				}
 
-				setTimeout(() => sendBotAddedSequence(api, usersData, threadID, prefix).catch(console.error), 250);
+				setTimeout(() => sendBotAddedSequence(api, usersData, threadsData, threadID, prefix).catch(console.error), 250);
 				return null;
 			}
 
@@ -524,3 +584,4 @@ module.exports = {
 		};
 	}
 };
+								
