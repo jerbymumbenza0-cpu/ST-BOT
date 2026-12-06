@@ -3,410 +3,284 @@ const path = require("path");
 const { createCanvas, loadImage } = require("canvas");
 const { getTime } = global.utils;
 
-// Stock de 4 palettes harmonieuses pour le tirage aléatoire
-const LEAVE_PALETTES = [
-	{
-		name: "Cyan Électrique & Émeraude",
-		accent: { r: 56, g: 189, b: 248 },
-		secondary: { r: 52, g: 211, b: 153 },
-		bgA: "#081422",
-		bgB: "#060911"
-	},
-	{
-		name: "Violet Néon & Rose Magenta",
-		accent: { r: 168, g: 85, b: 247 },
-		secondary: { r: 244, g: 114, b: 182 },
-		bgA: "#150a24",
-		bgB: "#070a14"
-	},
-	{
-		name: "Corail Rouge & Or Ambré",
-		accent: { r: 244, g: 63, b: 94 },
-		secondary: { r: 251, g: 191, b: 36 },
-		bgA: "#180910",
-		bgB: "#080b14"
-	},
-	{
-		name: "Orange Vif & Jaune Doré",
-		accent: { r: 249, g: 115, b: 22 },
-		secondary: { r: 250, g: 204, b: 21 },
-		bgA: "#1c0e06",
-		bgB: "#070a12"
-	}
-];
+const avatarCache = new Map();
 
-const imageBufferCache = new Map();
-
-async function resolveUserName(usersData, api, userID) {
-	if (!userID) return "Unknown User";
-	let name = await usersData.getName(userID);
-	if (!name || name === `User ${userID}` || /^User \d+$/.test(name)) {
-		try {
-			const info = await api.getUserInfo(userID);
-			const userInfo = info && (info[userID] || info[String(userID)]);
-			if (userInfo && userInfo.name) {
-				name = userInfo.name;
-			}
-		} catch (e) {
-			// Garde le nom par défaut si l'API échoue
-		}
-	}
-	return name || `User ${userID}`;
-}
-
-async function fetchImageBuffer(url, cacheKey) {
-	if (!url) return null;
-	if (cacheKey && imageBufferCache.has(cacheKey)) {
-		return imageBufferCache.get(cacheKey);
-	}
-
+async function getAvatarBuffer(userID, forceFresh = false) {
+	const key = String(userID);
+	if (!forceFresh && avatarCache.has(key)) return avatarCache.get(key);
+	const url = `https://graph.facebook.com/${key}/picture?width=512&height=512&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`;
 	const res = await fetch(url);
-	if (!res.ok) throw new Error(`Échec chargement image (${res.status})`);
-	const arrayBuffer = await res.arrayBuffer();
-	const buf = Buffer.from(arrayBuffer);
-
-	if (cacheKey) {
-		imageBufferCache.set(cacheKey, buf);
-		setTimeout(() => imageBufferCache.delete(cacheKey), 60000);
-	}
+	if (!res.ok) throw new Error("Impossible de charger l'avatar");
+	const buf = Buffer.from(await res.arrayBuffer());
+	avatarCache.set(key, buf);
+	setTimeout(() => avatarCache.delete(key), 60000);
 	return buf;
 }
 
-async function getUserAvatarImage(userID) {
-	if (!userID) return null;
-	try {
-		const url = `https://graph.facebook.com/${String(userID)}/picture?width=512&height=512&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`;
-		const buf = await fetchImageBuffer(url, `avatar_${String(userID)}`);
-		return buf ? await loadImage(buf) : null;
-	} catch (_) {
-		return null;
-	}
+// Supprime caractères fantaisies/impossibles, emojis et caractères de contrôle
+function sanitizeText(str, fallback = "") {
+	const raw = String(str ?? "").normalize("NFKC");
+	const cleaned = raw
+		.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, "")
+		.replace(/[\u{1D400}-\u{1D7FF}\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FEFF}\u200B-\u200D]/gu, "")
+		.replace(/[^\x20-\x7E\u00C0-\u024F\u0400-\u04FF]/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+	return cleaned || fallback;
 }
 
-async function getThreadAvatarImage(api, threadData, threadID) {
-	const candidateUrl =
-		threadData?.imageSrc ||
-		threadData?.threadImage ||
-		threadData?.avatar ||
-		null;
-
-	if (candidateUrl) {
-		try {
-			const buf = await fetchImageBuffer(candidateUrl, `thread_${String(threadID)}`);
-			if (buf) return await loadImage(buf);
-		} catch (_) {}
+function fitSingleLine(ctx, text, maxWidth, fontSpec) {
+	ctx.font = fontSpec;
+	let out = sanitizeText(text, "");
+	if (!out) return "";
+	if (ctx.measureText(out).width <= maxWidth) return out;
+	while (out.length > 1) {
+		out = out.slice(0, -1).trimEnd();
+		const candidate = `${out}...`;
+		if (ctx.measureText(candidate).width <= maxWidth) return candidate;
 	}
-
-	if (api && typeof api.getThreadInfo === "function") {
-		try {
-			const info = await api.getThreadInfo(threadID);
-			const infoUrl = info?.imageSrc || info?.threadImage || null;
-			if (infoUrl) {
-				const buf = await fetchImageBuffer(infoUrl, `thread_${String(threadID)}`);
-				if (buf) return await loadImage(buf);
-			}
-		} catch (_) {}
-	}
-
-	return null;
+	return "...";
 }
 
-function pickRandomPalette() {
-	return LEAVE_PALETTES[Math.floor(Math.random() * LEAVE_PALETTES.length)];
-}
-
-function rgba({ r, g, b }, alpha = 1) {
-	return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-function fitSingleLine(ctx, text, maxWidth, startSize, minSize, weight = "bold") {
-	const clean = String(text || "").trim();
-	const prefix = weight ? `${weight} ` : "";
-	let size = startSize;
-	ctx.font = `${prefix}${size}px Sans`;
-	while (size > minSize && ctx.measureText(clean).width > maxWidth) {
-		size -= 1;
-		ctx.font = `${prefix}${size}px Sans`;
-	}
-	let out = clean;
-	while (out.length > 1 && ctx.measureText(out).width > maxWidth) {
-		out = out.slice(0, -1);
-	}
-	if (out !== clean) out = `${out.slice(0, -1)}…`;
-	return out;
-}
-
-function drawCircleImage(ctx, img, cx, cy, radius, borderColor, fallbackLabel) {
-	const size = radius * 2;
-	const x = cx - radius;
-	const y = cy - radius;
-
+function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, borderWidth = 3) {
 	ctx.save();
 	ctx.beginPath();
 	ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-	ctx.closePath();
 	ctx.clip();
-
 	if (img) {
-		ctx.drawImage(img, x, y, size, size);
+		ctx.drawImage(img, cx - radius, cy - radius, radius * 2, radius * 2);
 	} else {
 		ctx.fillStyle = "#1e293b";
-		ctx.fillRect(x, y, size, size);
-		ctx.fillStyle = "#e2e8f0";
-		ctx.font = `bold ${Math.max(12, Math.floor(radius * 0.55))}px Sans`;
-		ctx.textAlign = "center";
-		ctx.textBaseline = "middle";
-		ctx.fillText(fallbackLabel || "?", cx, cy + 1);
+		ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
 	}
 	ctx.restore();
 
 	ctx.beginPath();
 	ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-	ctx.strokeStyle = borderColor || "#ffffff";
-	ctx.lineWidth = 3;
+	ctx.strokeStyle = borderColor;
+	ctx.lineWidth = borderWidth;
 	ctx.stroke();
 }
 
-async function generateLeaveImage({
-	userID,
-	userName,
-	threadID,
-	threadData,
-	threadName,
-	statusText,
-	explanationText,
-	timeText,
+function drawRoundRect(ctx, x, y, w, h, r) {
+	ctx.beginPath();
+	ctx.roundRect(x, y, w, h, r);
+}
+
+async function generateLeaveCard({
 	isRemoved,
-	authorID,
-	authorName
+	userID,
+	displayName,
+	removerID,
+	removerName,
+	threadID,
+	threadName,
+	timeString
 }) {
-	const width = 920;
-	const height = 420;
+	const w = 960;
+	const h = 440;
 	const cacheDir = path.join(__dirname, "cache");
 	if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
 
-	const palette = pickRandomPalette();
+	let threadImg = null;
+	let userImg = null;
+	let removerImg = null;
 
-	const [memberAvatar, threadAvatar, removerAvatar] = await Promise.all([
-		getUserAvatarImage(userID),
-		getThreadAvatarImage(null, threadData, threadID),
-		isRemoved ? getUserAvatarImage(authorID) : Promise.resolve(null)
-	]);
-
-	const canvas = createCanvas(width, height);
-	const ctx = canvas.getContext("2d");
-
-	// Fond dégradé
-	const bgGradient = ctx.createLinearGradient(0, 0, width, height);
-	bgGradient.addColorStop(0, palette.bgA);
-	bgGradient.addColorStop(0.55, rgba(palette.accent, 0.14));
-	bgGradient.addColorStop(1, palette.bgB);
-	ctx.fillStyle = bgGradient;
-	ctx.fillRect(0, 0, width, height);
-
-	// Carte principale
-	ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-	ctx.beginPath();
-	ctx.roundRect(18, 18, width - 36, height - 36, 24);
-	ctx.fill();
-
-	ctx.strokeStyle = rgba(palette.accent, 0.92);
-	ctx.lineWidth = 3;
-	ctx.beginPath();
-	ctx.roundRect(18, 18, width - 36, height - 36, 24);
-	ctx.stroke();
-
-	// 1. En haut : photo du groupe + nom du groupe
-	const grpRadius = 30;
-	const grpCx = 74;
-	const grpCy = 68;
-	drawCircleImage(ctx, threadAvatar, grpCx, grpCy, grpRadius, rgba(palette.secondary, 0.95), "GRP");
-
-	ctx.textAlign = "left";
-	ctx.textBaseline = "top";
-	const grpLabel = fitSingleLine(ctx, threadName || "Groupe", width - 210, 22, 15, "bold");
-	ctx.fillStyle = "#ffffff";
-	ctx.font = "bold 22px Sans";
-	ctx.fillText(grpLabel, 116, 44);
-
-	ctx.fillStyle = rgba(palette.secondary, 1);
-	ctx.font = "bold 13px Sans";
-	ctx.fillText(`${statusText.toUpperCase()} • ${timeText}`, 116, 73);
-
-	// 2. Au milieu : photo de profil du membre + informations & explication
-	const centerX = width / 2;
-	const memberRadius = 56;
-	const memberCy = 166;
-
-	ctx.save();
-	ctx.shadowColor = rgba(palette.accent, 0.75);
-	ctx.shadowBlur = 14;
-	drawCircleImage(ctx, memberAvatar, centerX, memberCy, memberRadius, rgba(palette.accent, 1), "MB");
-	ctx.restore();
-
-	ctx.textAlign = "center";
-	ctx.textBaseline = "top";
-
-	const memberTitle = fitSingleLine(ctx, userName || "Membre", width - 120, 25, 16, "bold");
-	ctx.fillStyle = "#ffffff";
-	ctx.font = "bold 25px Sans";
-	ctx.fillText(memberTitle, centerX, 234);
-
-	const expLine = fitSingleLine(ctx, explanationText || statusText, width - 140, 16, 12, "");
-	ctx.fillStyle = "#e2e8f0";
-	ctx.font = "16px Sans";
-	ctx.fillText(expLine, centerX, 268);
-
-	const metaLine = fitSingleLine(
-		ctx,
-		`Statut : ${statusText}  •  Groupe : ${threadName || "Groupe"}  •  Heure : ${timeText}`,
-		width - 120,
-		13,
-		11,
-		"bold"
-	);
-	ctx.fillStyle = "#94a3b8";
-	ctx.font = "bold 13px Sans";
-	ctx.fillText(metaLine, centerX, 298);
-
-	// 3. Si supprimé : bloc de l'autre côté (en bas à droite) avec photo + nom de la personne qui a supprimé
-	if (isRemoved) {
-		const boxW = 290;
-		const boxH = 68;
-		const boxX = width - boxW - 36;
-		const boxY = height - boxH - 34;
-
-		ctx.fillStyle = "rgba(30, 41, 59, 0.9)";
-		ctx.beginPath();
-		ctx.roundRect(boxX, boxY, boxW, boxH, 14);
-		ctx.fill();
-
-		ctx.strokeStyle = rgba(palette.accent, 0.9);
-		ctx.lineWidth = 2;
-		ctx.beginPath();
-		ctx.roundRect(boxX, boxY, boxW, boxH, 14);
-		ctx.stroke();
-
-		drawCircleImage(
-			ctx,
-			removerAvatar,
-			boxX + 34,
-			boxY + boxH / 2,
-			22,
-			rgba(palette.accent, 1),
-			"AD"
-		);
-
-		ctx.textAlign = "left";
-		ctx.textBaseline = "top";
-		ctx.fillStyle = rgba(palette.accent, 1);
-		ctx.font = "bold 11px Sans";
-		ctx.fillText("SUPPRIMÉ PAR", boxX + 66, boxY + 13);
-
-		const actorLabel = fitSingleLine(ctx, authorName || "Administrateur", boxW - 82, 15, 11, "bold");
-		ctx.fillStyle = "#ffffff";
-		ctx.font = "bold 15px Sans";
-		ctx.fillText(actorLabel, boxX + 66, boxY + 31);
+	try { threadImg = await loadImage(await getAvatarBuffer(threadID, false)); } catch (_) {}
+	try { userImg = await loadImage(await getAvatarBuffer(userID, true)); } catch (_) {}
+	if (isRemoved && removerID) {
+		try { removerImg = await loadImage(await getAvatarBuffer(removerID, false)); } catch (_) {}
 	}
 
-	const filePath = path.join(cacheDir, `leave_${Date.now()}_${Math.random().toString(36).slice(2)}.png`);
+	const canvas = createCanvas(w, h);
+	const ctx = canvas.getContext("2d");
+
+	const accent = isRemoved ? "#38bdf8" : "#a855f7";
+	const ringColor = isRemoved ? "#22d3ee" : "#d946ef";
+
+	const bg = ctx.createLinearGradient(0, 0, w, h);
+	if (isRemoved) {
+		bg.addColorStop(0, "#05121d");
+		bg.addColorStop(0.5, "#0b2438");
+		bg.addColorStop(1, "#040d14");
+	} else {
+		bg.addColorStop(0, "#070716");
+		bg.addColorStop(0.5, "#170e2e");
+		bg.addColorStop(1, "#050510");
+	}
+	ctx.fillStyle = bg;
+	ctx.fillRect(0, 0, w, h);
+
+	ctx.strokeStyle = accent;
+	ctx.lineWidth = 3;
+	drawRoundRect(ctx, 20, 20, w - 40, h - 40, 28);
+	ctx.stroke();
+
+	const cleanGroup = sanitizeText(threadName, "Groupe");
+	const cleanUser = sanitizeText(displayName, "Membre");
+	const cleanRemover = sanitizeText(removerName, "Admin");
+	const cleanTime = sanitizeText(timeString, "00:00");
+
+	// En-tête haut gauche : avatar groupe + nom du groupe (géré si long) + statut
+	drawCircleAvatar(ctx, threadImg, 78, 78, 32, accent, 3);
+
+	ctx.textAlign = "left";
+	ctx.fillStyle = "#ffffff";
+	const fittedGroupTop = fitSingleLine(ctx, cleanGroup, 760, "bold 20px Sans");
+	ctx.fillText(fittedGroupTop, 122, 68);
+
+	ctx.fillStyle = accent;
+	const topStatusText = isRemoved
+		? `REMOVED BY ${fitSingleLine(ctx, cleanRemover, 240, "bold 15px Sans")}  •  ${cleanTime}`
+		: `LEFT THE GROUP  •  ${cleanTime}`;
+	ctx.fillText(fitSingleLine(ctx, topStatusText, 760, "bold 15px Sans"), 122, 92);
+
+	// Avatar central du membre
+	const centerY = isRemoved ? 182 : 186;
+	const centerR = isRemoved ? 54 : 56;
+	drawCircleAvatar(ctx, userImg, w / 2, centerY, centerR, ringColor, 4);
+
+	// Nom du membre
+	ctx.textAlign = "center";
+	ctx.fillStyle = "#ffffff";
+	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 34px Sans");
+	ctx.fillText(fittedUser, w / 2, centerY + centerR + 34);
+
+	// Phrase principale
+	ctx.fillStyle = "#e2e8f0";
+	const descRaw = isRemoved
+		? `${fittedUser} was removed from ${fittedGroupTop} by ${fitSingleLine(ctx, cleanRemover, 190, "20px Sans")} at ${cleanTime}.`
+		: `${fittedUser} left ${fittedGroupTop} at ${cleanTime}.`;
+	ctx.fillText(fitSingleLine(ctx, descRaw, 860, "20px Sans"), w / 2, centerY + centerR + 72);
+
+	// Ligne méta : Statut + Groupe + Heure
+	ctx.fillStyle = isRemoved ? "#bae6fd" : "#c4b5fd";
+	const metaRaw = isRemoved
+		? `Statut : Removed by ${fitSingleLine(ctx, cleanRemover, 165, "16px Sans")}  •  Groupe : ${fitSingleLine(ctx, cleanGroup, 260, "16px Sans")}  •  Heure : ${cleanTime}`
+		: `Statut : Left the group  •  Groupe : ${fitSingleLine(ctx, cleanGroup, 420, "16px Sans")}  •  Heure : ${cleanTime}`;
+	ctx.fillText(fitSingleLine(ctx, metaRaw, 880, "16px Sans"), w / 2, centerY + centerR + 104);
+
+	// Encart "SUPPRIME PAR" en bas à droite sur la 2e carte (nom raccourci si long)
+	if (isRemoved) {
+		const boxW = 304;
+		const boxH = 52;
+		const boxX = w - boxW - 40;
+		const boxY = h - boxH - 32;
+
+		ctx.fillStyle = "rgba(8, 20, 34, 0.85)";
+		drawRoundRect(ctx, boxX, boxY, boxW, boxH, 14);
+		ctx.fill();
+		ctx.strokeStyle = accent;
+		ctx.lineWidth = 2;
+		drawRoundRect(ctx, boxX, boxY, boxW, boxH, 14);
+		ctx.stroke();
+
+		drawCircleAvatar(ctx, removerImg, boxX + 28, boxY + boxH / 2, 18, accent, 2);
+
+		ctx.textAlign = "left";
+		ctx.fillStyle = accent;
+		ctx.font = "bold 11px Sans";
+		ctx.fillText("SUPPRIME PAR", boxX + 54, boxY + 19);
+
+		ctx.fillStyle = "#ffffff";
+		ctx.fillText(
+			fitSingleLine(ctx, cleanRemover, boxW - 68, "bold 17px Sans"),
+			boxX + 54,
+			boxY + 39
+		);
+	}
+
+	const filePath = path.join(cacheDir, `leave_${isRemoved ? "rem" : "left"}_${userID}_${Date.now()}.png`);
 	fs.writeFileSync(filePath, canvas.toBuffer("image/png"));
 	return filePath;
-}
-
-module.exports = {
+				  }
+					 module.exports = {
 	config: {
 		name: "leave",
-		version: "3.2.0",
-		author: "NTKhang | enhanced by ST",
+		version: "2.2.0",
+		author: "PEDRI",
 		category: "events"
 	},
 
-	langs: {
-		fr: {
-			statusSelf: "A quitté le groupe",
-			statusRemoved: "Retiré par {authorName}",
-			explanationSelf: "{userName} a quitté le groupe {threadName} à {timeText}.",
-			explanationRemoved: "{userName} a été retiré du groupe {threadName} par {authorName} à {timeText}."
-		},
-		en: {
-			statusSelf: "Left the group",
-			statusRemoved: "Removed by {authorName}",
-			explanationSelf: "{userName} left {threadName} at {timeText}.",
-			explanationRemoved: "{userName} was removed from {threadName} by {authorName} at {timeText}."
-		}
-	},
+	onStart: async ({ event, api, usersData, threadsData, message }) => {
+		if (event.logMessageType !== "log:unsubscribe") return;
 
-	onStart: async ({ threadsData, message, event, api, usersData, getLang }) => {
-		if (event.logMessageType == "log:unsubscribe")
-			return async function () {
-				const { threadID } = event;
-				const threadData = await threadsData.get(threadID);
+		return async function () {
+			const { threadID, logMessageData, author } = event;
+			const leftUid = String(logMessageData?.leftParticipantFbId || "");
+			if (!leftUid || leftUid === String(api.getCurrentUserID())) return;
 
-				if (threadData.settings && threadData.settings.sendLeaveMessage === false)
-					return;
+			const threadData = await threadsData?.get?.(threadID).catch(() => ({})) || {};
+			if (threadData?.settings?.sendLeaveMessage === false) return;
 
-				const { leftParticipantFbId } = event.logMessageData;
-				if (leftParticipantFbId == api.getCurrentUserID())
-					return;
+			let threadName = threadData?.threadName || "";
+			if (!threadName && typeof api.getThreadInfo === "function") {
+				const tInfo = await api.getThreadInfo(threadID).catch(() => null);
+				threadName = tInfo?.threadName || "";
+			}
+			const safeGroup = fitSingleLine(
+				createCanvas(10, 10).getContext("2d"),
+				threadName || "Groupe",
+				60,
+				"14px Sans"
+			) || sanitizeText(threadName, "Groupe").slice(0, 45);
 
-				const threadName = threadData.threadName || "Groupe";
-				const userName = await resolveUserName(usersData, api, leftParticipantFbId);
-				const isSelfLeave = String(leftParticipantFbId) === String(event.author);
-				const isRemoved = !isSelfLeave;
-				const authorName = isSelfLeave
-					? userName
-					: await resolveUserName(usersData, api, event.author);
+			let userName = "";
+			try {
+				userName = await usersData?.getName?.(leftUid);
+			} catch (_) {}
+			if (!userName || userName === "Unknown") {
+				const uInfo = await api.getUserInfo?.(leftUid).catch(() => null);
+				userName = uInfo?.[leftUid]?.name || leftUid;
+			}
+			const safeUser = sanitizeText(userName, "Membre");
 
-				const statusText = (isSelfLeave ? getLang("statusSelf") : getLang("statusRemoved"))
-					.replace(/\{authorName\}/g, authorName)
-					.replace(/\{userName\}/g, userName);
-
-				const timeText = getTime("HH:mm");
-
-				let explanationText;
-				if (threadData.data && threadData.data.leaveMessage) {
-					explanationText = String(threadData.data.leaveMessage)
-						.replace(/\{userName\}/g, userName)
-						.replace(/\{threadName\}/g, threadName)
-						.replace(/\{authorName\}/g, authorName)
-						.replace(/\{timeText\}/g, timeText);
-				} else {
-					const tpl = isSelfLeave ? getLang("explanationSelf") : getLang("explanationRemoved");
-					explanationText = tpl
-						.replace(/\{userName\}/g, userName)
-						.replace(/\{threadName\}/g, threadName)
-						.replace(/\{authorName\}/g, authorName)
-						.replace(/\{timeText\}/g, timeText);
+			const isRemoved = Boolean(author && String(author) !== leftUid);
+			let removerName = "";
+			if (isRemoved) {
+				try {
+					removerName = await usersData?.getName?.(String(author));
+				} catch (_) {}
+				if (!removerName || removerName === "Unknown") {
+					const rInfo = await api.getUserInfo?.(String(author)).catch(() => null);
+					removerName = rInfo?.[String(author)]?.name || String(author);
 				}
+			}
+			const safeRemover = sanitizeText(removerName, "Admin").slice(0, 32);
 
-				const imgPath = await generateLeaveImage({
-					userID: leftParticipantFbId,
-					userName,
-					threadID,
-					threadData,
-					threadName,
-					statusText,
-					explanationText,
-					timeText,
+			const timeString = typeof getTime === "function"
+				? getTime("HH:mm")
+				: new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+			let imgPath = null;
+			try {
+				imgPath = await generateLeaveCard({
 					isRemoved,
-					authorID: event.author,
-					authorName
+					userID: leftUid,
+					displayName: safeUser,
+					removerID: isRemoved ? String(author) : null,
+					removerName: safeRemover,
+					threadID,
+					threadName: safeGroup,
+					timeString
 				});
+			} catch (err) {
+				console.error("Leave card error:", err.message);
+			}
 
-				const stream = fs.createReadStream(imgPath);
-				const sent = await message.send({
-					attachment: stream
+			const bodyText = isRemoved
+				? `${safeUser} a été retiré de ${safeGroup} par ${safeRemover} (${timeString}).`
+				: `${safeUser} a quitté ${safeGroup} (${timeString}).`;
+
+			if (imgPath) {
+				await message.send({
+					body: bodyText,
+					attachment: fs.createReadStream(imgPath)
 				});
-
-				setTimeout(() => {
-					if (fs.existsSync(imgPath)) {
-						fs.unlinkSync(imgPath);
-					}
-				}, 8000);
-
-				return sent;
-			};
+				setTimeout(() => fs.existsSync(imgPath) && fs.unlinkSync(imgPath), 6000);
+			} else {
+				await message.send(bodyText);
+			}
+		};
 	}
 };
-		
