@@ -31,7 +31,21 @@ function rgbToHex(r, g, b) {
 	);
 }
 
-function detectThemeFromImage(img) {
+function detectAuraTheme(img, success) {
+	const fallback = success
+		? {
+				r: 56,
+				g: 189,
+				b: 248,
+				secondary: { r: 168, g: 85, b: 247 }
+			}
+		: {
+				r: 244,
+				g: 63,
+				b: 94,
+				secondary: { r: 251, g: 146, b: 60 }
+			};
+
 	try {
 		const sampleCanvas = createCanvas(64, 64);
 		const sctx = sampleCanvas.getContext("2d");
@@ -62,8 +76,8 @@ function detectThemeFromImage(img) {
 				generalSum[2] += b;
 				generalCount++;
 
-				if (b > r + 22 && b >= g - 15 && b > 75) {
-					blueScore += (b - r) + sat * 0.5;
+				if (b > r + 20 && b >= g - 15 && b > 70) {
+					blueScore += (b - r) + sat * 0.55;
 					blueSum[0] += r;
 					blueSum[1] += g;
 					blueSum[2] += b;
@@ -72,37 +86,51 @@ function detectThemeFromImage(img) {
 			}
 		}
 
-		if (blueCount >= 45 && blueScore > 2500) {
-			const avgR = clampByte((blueSum[0] / blueCount) * 1.15);
-			const avgG = clampByte((blueSum[1] / blueCount) * 1.15);
-			const avgB = clampByte((blueSum[2] / blueCount) * 1.15);
-			return {
-				accent: rgbToHex(avgR, avgG, avgB),
-				glow: `rgba(${avgR}, ${avgG}, ${avgB}, 0.36)`,
-				softBg: `rgba(${avgR}, ${avgG}, ${avgB}, 0.14)`,
-				pillText: "#e0f2fe"
+		let primary = fallback;
+		if (blueCount >= 40 && blueScore > 2200) {
+			primary = {
+				r: clampByte((blueSum[0] / blueCount) * 1.18),
+				g: clampByte((blueSum[1] / blueCount) * 1.18),
+				b: clampByte((blueSum[2] / blueCount) * 1.22)
+			};
+		} else if (generalCount > 0) {
+			primary = {
+				r: clampByte((generalSum[0] / generalCount) * 1.15),
+				g: clampByte((generalSum[1] / generalCount) * 1.15),
+				b: clampByte((generalSum[2] / generalCount) * 1.15)
 			};
 		}
 
-		if (generalCount > 0) {
-			const avgR = clampByte((generalSum[0] / generalCount) * 1.12);
-			const avgG = clampByte((generalSum[1] / generalCount) * 1.12);
-			const avgB = clampByte((generalSum[2] / generalCount) * 1.12);
-			return {
-				accent: rgbToHex(avgR, avgG, avgB),
-				glow: `rgba(${avgR}, ${avgG}, ${avgB}, 0.32)`,
-				softBg: `rgba(${avgR}, ${avgG}, ${avgB}, 0.14)`,
-				pillText: "#f8fafc"
-			};
-		}
-	} catch (_) {}
+		const secondary = {
+			r: clampByte(255 - primary.r * 0.35),
+			g: clampByte((primary.g + 90) * 0.75),
+			b: clampByte((primary.b + 110) * 0.85)
+		};
 
-	return {
-		accent: "#38bdf8",
-		glow: "rgba(56, 189, 248, 0.32)",
-		softBg: "rgba(56, 189, 248, 0.14)",
-		pillText: "#e0f2fe"
-	};
+		return {
+			primary,
+			secondary,
+			accent: rgbToHex(primary.r, primary.g, primary.b),
+			secondaryHex: rgbToHex(secondary.r, secondary.g, secondary.b),
+			auraCore: `rgba(${primary.r}, ${primary.g}, ${primary.b}, 0.65)`,
+			auraMid: `rgba(${primary.r}, ${primary.g}, ${primary.b}, 0.28)`,
+			secondaryGlow: `rgba(${secondary.r}, ${secondary.g}, ${secondary.b}, 0.28)`,
+			softBg: `rgba(${primary.r}, ${primary.g}, ${primary.b}, 0.15)`
+		};
+	} catch (_) {
+		const { r, g, b } = fallback;
+		const s = fallback.secondary;
+		return {
+			primary: { r, g, b },
+			secondary: s,
+			accent: rgbToHex(r, g, b),
+			secondaryHex: rgbToHex(s.r, s.g, s.b),
+			auraCore: `rgba(${r}, ${g}, ${b}, 0.65)`,
+			auraMid: `rgba(${r}, ${g}, ${b}, 0.28)`,
+			secondaryGlow: `rgba(${s.r}, ${s.g}, ${s.b}, 0.28)`,
+			softBg: `rgba(${r}, ${g}, ${b}, 0.15)`
+		};
+	}
 }
 
 function fitText(ctx, text, maxWidth, initialSize, minSize, fontWeight = "bold") {
@@ -120,6 +148,33 @@ function fitText(ctx, text, maxWidth, initialSize, minSize, fontWeight = "bold")
 		return `${trimmed}…`;
 	}
 	return text;
+}
+
+function drawAuraParticles(ctx, cx, cy, theme, success) {
+	const count = 28;
+	for (let i = 0; i < count; i++) {
+		const angle = (i / count) * Math.PI * 2 + (i % 3) * 0.14;
+		const dist = 128 + ((i * 29) % 145);
+		const px = cx + Math.cos(angle) * dist;
+		const py = cy + Math.sin(angle) * dist * 0.92;
+		const radius = 2 + (i % 4) * 1.4;
+
+		ctx.save();
+		ctx.beginPath();
+		ctx.arc(px, py, radius, 0, Math.PI * 2);
+		ctx.fillStyle =
+			i % 3 === 0
+				? theme.secondaryGlow.replace(/0\.28\)$/, "0.85)")
+				: i % 2 === 0
+					? theme.auraCore
+					: success
+						? "rgba(110, 231, 183, 0.75)"
+						: "rgba(253, 164, 175, 0.75)";
+		ctx.shadowColor = theme.accent;
+		ctx.shadowBlur = 12;
+		ctx.fill();
+		ctx.restore();
+	}
 }
 
 async function generateAntioutCard({ userName, userId, groupName, avatarUrl, success = true }) {
@@ -142,267 +197,241 @@ async function generateAntioutCard({ userName, userId, groupName, avatarUrl, suc
 		}
 	}
 
-	const theme = loadedAvatar
-		? detectThemeFromImage(loadedAvatar)
-		: {
-				accent: success ? "#22d3ee" : "#f43f5e",
-				glow: success ? "rgba(34, 211, 238, 0.32)" : "rgba(244, 63, 94, 0.32)",
-				softBg: success ? "rgba(34, 211, 238, 0.14)" : "rgba(244, 63, 94, 0.14)",
-				pillText: success ? "#cffafe" : "#ffe4e6"
-			};
+	const theme = detectAuraTheme(loadedAvatar, success);
+	const statusHex = success ? "#34d399" : "#fb7185";
+	const statusGlow = success ? "rgba(52, 211, 153, 0.42)" : "rgba(251, 113, 133, 0.42)";
 
-	const accent = theme.accent;
-	const statusAccent = success ? "#10b981" : "#f43f5e";
-
-	// Fond sombre + halo ambiant double
+	// Fond sombre cosmique + double halo d'aura
 	const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-	bgGrad.addColorStop(0, "#050811");
-	bgGrad.addColorStop(0.5, "#0b1120");
-	bgGrad.addColorStop(1, "#131c31");
+	bgGrad.addColorStop(0, "#04060e");
+	bgGrad.addColorStop(0.5, "#0b1124");
+	bgGrad.addColorStop(1, "#160f29");
 	ctx.fillStyle = bgGrad;
 	ctx.fillRect(0, 0, width, height);
 
-	const leftOrb = ctx.createRadialGradient(340, 360, 20, 340, 360, 380);
-	leftOrb.addColorStop(0, theme.glow);
-	leftOrb.addColorStop(1, "rgba(0, 0, 0, 0)");
-	ctx.fillStyle = leftOrb;
+	const auraCenterX = 335;
+	const auraCenterY = 355;
+
+	const outerAura = ctx.createRadialGradient(
+		auraCenterX,
+		auraCenterY,
+		35,
+		auraCenterX,
+		auraCenterY,
+		360
+	);
+	outerAura.addColorStop(0, theme.auraCore);
+	outerAura.addColorStop(0.45, theme.auraMid);
+	outerAura.addColorStop(0.78, theme.secondaryGlow);
+	outerAura.addColorStop(1, "rgba(0, 0, 0, 0)");
+	ctx.fillStyle = outerAura;
 	ctx.fillRect(0, 0, width, height);
 
-	const rightOrb = ctx.createRadialGradient(960, 220, 15, 960, 220, 320);
-	rightOrb.addColorStop(0, success ? "rgba(16, 185, 129, 0.14)" : "rgba(244, 63, 94, 0.16)");
-	rightOrb.addColorStop(1, "rgba(0, 0, 0, 0)");
-	ctx.fillStyle = rightOrb;
+	const rightAura = ctx.createRadialGradient(930, 230, 15, 930, 230, 320);
+	rightAura.addColorStop(0, theme.secondaryGlow);
+	rightAura.addColorStop(1, "rgba(0, 0, 0, 0)");
+	ctx.fillStyle = rightAura;
 	ctx.fillRect(0, 0, width, height);
 
-	// Lignes diagonales techniques en arrière-plan
-	ctx.save();
-	ctx.strokeStyle = "rgba(255, 255, 255, 0.03)";
-	ctx.lineWidth = 1.5;
-	for (let offset = -height; offset < width + height; offset += 90) {
-		ctx.beginPath();
-		ctx.moveTo(offset, 0);
-		ctx.lineTo(offset + height * 0.65, height);
-		ctx.stroke();
-	}
-	ctx.restore();
-
-	// Cadre principal HUD
-	const cardX = 76;
-	const cardY = 68;
-	const cardW = width - 152;
-	const cardH = height - 136;
+	// Carte vitrée principale
+	const cardX = 68;
+	const cardY = 62;
+	const cardW = width - 136;
+	const cardH = height - 124;
 
 	ctx.save();
-	ctx.shadowColor = theme.glow;
-	ctx.shadowBlur = 28;
-	drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
-	ctx.fillStyle = "rgba(11, 17, 32, 0.88)";
+	ctx.shadowColor = theme.auraMid;
+	ctx.shadowBlur = 35;
+	drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 30);
+	ctx.fillStyle = "rgba(8, 12, 24, 0.78)";
 	ctx.fill();
 	ctx.lineWidth = 2;
-	ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+	ctx.strokeStyle = theme.auraMid;
 	ctx.stroke();
 	ctx.restore();
 
-	// Barre supérieure avec marqueur d'accent et badge système
+	// Particules d'aura autour de l'avatar
+	drawAuraParticles(ctx, auraCenterX, auraCenterY, theme, success);
+
+	// Anneaux d'aura lumineux autour de l'avatar
+	const avtRadius = 104;
 	ctx.save();
-	drawRoundedRect(ctx, cardX + 36, cardY + 32, 260, 42, 12);
-	ctx.fillStyle = theme.softBg;
-	ctx.fill();
-	ctx.lineWidth = 1.5;
-	ctx.strokeStyle = accent;
-	ctx.stroke();
-
-	ctx.fillStyle = accent;
-	ctx.font = "bold 16px Sans";
-	ctx.textAlign = "left";
-	ctx.textBaseline = "middle";
-	ctx.fillText("◈ NEXUS ANTI-OUT SHIELD", cardX + 54, cardY + 53);
-
-	const tagText = success ? "● LOCK ENGAGED" : "● BYPASS DETECTED";
-	const tagW = 215;
-	const tagX = cardX + cardW - tagW - 36;
-	drawRoundedRect(ctx, tagX, cardY + 32, tagW, 42, 12);
-	ctx.fillStyle = success ? "rgba(16, 185, 129, 0.14)" : "rgba(244, 63, 94, 0.15)";
-	ctx.fill();
-	ctx.strokeStyle = statusAccent;
-	ctx.stroke();
-
-	ctx.fillStyle = success ? "#6ee7b7" : "#fda4af";
-	ctx.font = "bold 15px Sans";
-	ctx.textAlign = "center";
-	ctx.fillText(tagText, tagX + tagW / 2, cardY + 53);
-	ctx.restore();
-
-	// Zone gauche : Anneaux radar + Avatar
-	const radarX = cardX + 215;
-	const radarY = cardY + 275;
-	const avtRadius = 92;
-
-	ctx.save();
-	ctx.strokeStyle = theme.softBg;
-	ctx.lineWidth = 2;
+	ctx.shadowColor = theme.accent;
+	ctx.shadowBlur = 36;
 	ctx.beginPath();
-	ctx.arc(radarX, radarY, avtRadius + 38, 0, Math.PI * 2);
+	ctx.arc(auraCenterX, auraCenterY, avtRadius + 16, 0, Math.PI * 2);
+	ctx.strokeStyle = theme.auraMid;
+	ctx.lineWidth = 3;
 	ctx.stroke();
 
-	ctx.setLineDash([10, 8]);
-	ctx.strokeStyle = accent;
-	ctx.lineWidth = 2.5;
-	ctx.beginPath();
-	ctx.arc(radarX, radarY, avtRadius + 20, 0, Math.PI * 2);
-	ctx.stroke();
-	ctx.setLineDash([]);
+	const ringGrad = ctx.createLinearGradient(
+		auraCenterX - avtRadius,
+		auraCenterY - avtRadius,
+		auraCenterX + avtRadius,
+		auraCenterY + avtRadius
+	);
+	ringGrad.addColorStop(0, theme.accent);
+	ringGrad.addColorStop(0.5, statusHex);
+	ringGrad.addColorStop(1, theme.secondaryHex);
 
 	ctx.beginPath();
-	ctx.arc(radarX, radarY, avtRadius + 6, 0, Math.PI * 2);
-	ctx.strokeStyle = statusAccent;
-	ctx.lineWidth = 3.5;
+	ctx.arc(auraCenterX, auraCenterY, avtRadius + 6, 0, Math.PI * 2);
+	ctx.strokeStyle = ringGrad;
+	ctx.lineWidth = 5;
 	ctx.stroke();
 	ctx.restore();
 
+	// Avatar circulaire
 	ctx.save();
 	ctx.beginPath();
-	ctx.arc(radarX, radarY, avtRadius, 0, Math.PI * 2);
+	ctx.arc(auraCenterX, auraCenterY, avtRadius, 0, Math.PI * 2);
 	ctx.closePath();
 	ctx.clip();
 
 	if (loadedAvatar) {
 		ctx.drawImage(
 			loadedAvatar,
-			radarX - avtRadius,
-			radarY - avtRadius,
+			auraCenterX - avtRadius,
+			auraCenterY - avtRadius,
 			avtRadius * 2,
 			avtRadius * 2
 		);
 	} else {
-		ctx.fillStyle = "#1e293b";
-		ctx.fillRect(radarX - avtRadius, radarY - avtRadius, avtRadius * 2, avtRadius * 2);
-		ctx.fillStyle = "#f8fafc";
-		ctx.font = "bold 52px Sans";
+		ctx.fillStyle = "#162038";
+		ctx.fillRect(
+			auraCenterX - avtRadius,
+			auraCenterY - avtRadius,
+			avtRadius * 2,
+			avtRadius * 2
+		);
+		ctx.fillStyle = "#ffffff";
+		ctx.font = "bold 56px Sans";
 		ctx.textAlign = "center";
 		ctx.textBaseline = "middle";
-		ctx.fillText((userName || "?").slice(0, 2).toUpperCase(), radarX, radarY);
+		ctx.fillText((userName || "?").slice(0, 2).toUpperCase(), auraCenterX, auraCenterY);
 	}
 	ctx.restore();
 
-	// Nom et UID sous le radar
+	// Identité sous l'aura
 	ctx.textAlign = "center";
 	ctx.textBaseline = "middle";
 	ctx.fillStyle = "#ffffff";
-	const displayUser = fitText(ctx, userName || "Membre", 340, 26, 17, "bold");
-	ctx.fillText(displayUser, radarX, radarY + avtRadius + 56);
+	const displayUser = fitText(ctx, userName || "Membre", 360, 28, 18, "bold");
+	ctx.fillText(displayUser, auraCenterX, auraCenterY + avtRadius + 56);
 
-	ctx.fillStyle = "#94a3b8";
+	ctx.fillStyle = "#cbd5e1";
 	ctx.font = "16px Sans";
-	ctx.fillText(`ID : ${userId || "Inconnu"}`, radarX, radarY + avtRadius + 86);
+	ctx.fillText(`UID • ${userId || "Inconnu"}`, auraCenterX, auraCenterY + avtRadius + 88);
 
-	// Séparateur vertical dégradé
-	const sepX = cardX + 430;
-	const sepGrad = ctx.createLinearGradient(0, cardY + 100, 0, cardY + cardH - 45);
-	sepGrad.addColorStop(0, "rgba(148, 163, 184, 0)");
-	sepGrad.addColorStop(0.5, "rgba(148, 163, 184, 0.35)");
-	sepGrad.addColorStop(1, "rgba(148, 163, 184, 0)");
-	ctx.strokeStyle = sepGrad;
-	ctx.lineWidth = 2;
-	ctx.beginPath();
-	ctx.moveTo(sepX, cardY + 100);
-	ctx.lineTo(sepX, cardY + cardH - 45);
-	ctx.stroke();
-
-	// Zone droite : Titre principal + cartes d'information
-	const infoX = sepX + 42;
-	const infoW = cardX + cardW - infoX - 36;
+	// Colonne droite : Titre avec aura + cartes d'état
+	const colX = 590;
+	const colW = cardX + cardW - colX - 42;
 
 	ctx.textAlign = "left";
 	ctx.textBaseline = "middle";
 
-	ctx.fillStyle = accent;
-	ctx.font = "bold 15px Sans";
-	ctx.fillText("EXIT INTERCEPTION REPORT", infoX, cardY + 114);
-
-	ctx.fillStyle = "#f8fafc";
-	const headline = fitText(
-		ctx,
-		success ? "Sortie bloquée • Retour forcé" : "Sortie détectée • Ré-ajout raté",
-		infoW,
-		34,
-		24,
-		"bold"
-	);
-	ctx.fillText(headline, infoX, cardY + 154);
-
-	// Carte info 1 : Groupe
-	drawRoundedRect(ctx, infoX, cardY + 194, infoW, 68, 14);
-	ctx.fillStyle = "rgba(30, 41, 59, 0.55)";
-	ctx.fill();
-	ctx.lineWidth = 1.5;
-	ctx.strokeStyle = "rgba(148, 163, 184, 0.2)";
-	ctx.stroke();
-
-	ctx.fillStyle = "#94a3b8";
-	ctx.font = "bold 13px Sans";
-	ctx.fillText("SALON PROTÉGÉ", infoX + 20, cardY + 214);
-
-	ctx.fillStyle = "#f1f5f9";
-	const safeGroup = fitText(ctx, groupName || "Groupe", infoW - 40, 21, 15, "bold");
-	ctx.fillText(safeGroup, infoX + 20, cardY + 241);
-
-	// Carte info 2 : Action effectuée
-	drawRoundedRect(ctx, infoX, cardY + 278, infoW, 68, 14);
+	// Badge d'aura en haut à droite
+	const pillText = success ? "✦ AURA LOCK • RÉ-AJOUTÉ" : "✦ AURA ALERT • ÉCHEC";
+	drawRoundedRect(ctx, colX, cardY + 38, 280, 40, 20);
 	ctx.fillStyle = theme.softBg;
 	ctx.fill();
 	ctx.lineWidth = 1.5;
-	ctx.strokeStyle = accent;
+	ctx.strokeStyle = success ? statusHex : theme.accent;
 	ctx.stroke();
 
-	ctx.fillStyle = theme.pillText;
-	ctx.font = "bold 13px Sans";
-	ctx.fillText("ACTION SYSTÈME", infoX + 20, cardY + 298);
+	ctx.save();
+	ctx.shadowColor = statusGlow;
+	ctx.shadowBlur = 12;
+	ctx.fillStyle = success ? "#a7f3d0" : "#fecdd3";
+	ctx.font = "bold 14px Sans";
+	ctx.fillText(pillText, colX + 20, cardY + 58);
+	ctx.restore();
 
+	// Titre principal avec lueur d'aura
+	ctx.save();
+	ctx.shadowColor = theme.auraCore;
+	ctx.shadowBlur = 24;
 	ctx.fillStyle = "#ffffff";
-	const actionLine = fitText(
+	const titleText = fitText(
 		ctx,
-		success
-			? "Membre ré-intégré automatiquement dans le groupe"
-			: "Ré-ajout impossible (profil bloqué ou restriction)",
-		infoW - 40,
-		19,
-		14,
+		success ? "AURA SHIELD ACTIVÉ" : "TENTATIVE INTERCEPTÉE",
+		colW,
+		40,
+		28,
 		"bold"
 	);
-	ctx.fillText(actionLine, infoX + 20, cardY + 325);
-
-	// Carte info 3 : Règle de sécurité
-	drawRoundedRect(ctx, infoX, cardY + 362, infoW, 64, 14);
-	ctx.fillStyle = "rgba(15, 23, 42, 0.7)";
-	ctx.fill();
-	ctx.lineWidth = 1.5;
-	ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
-	ctx.stroke();
+	ctx.fillText(titleText, colX, cardY + 122);
+	ctx.restore();
 
 	ctx.fillStyle = "#cbd5e1";
-	const policyLine = fitText(
+	const subtitleText = fitText(
 		ctx,
-		"⚡ L'anti-out maintient l'effectif du salon tant qu'il est actif",
-		infoW - 36,
-		17,
-		13,
+		success
+			? "Le membre a voulu quitter mais l'aura du groupe l'a ramené."
+			: "Tentative de départ détectée, ré-ajout bloqué par le compte.",
+		colW,
+		19,
+		14,
 		"normal"
 	);
-	ctx.fillText(policyLine, infoX + 18, cardY + 394);
+	ctx.fillText(subtitleText, colX, cardY + 166);
 
-	// Pied de carte
-	ctx.fillStyle = "#64748b";
-	ctx.font = "14px Sans";
+	// Bloc 1 : Groupe
+	drawRoundedRect(ctx, colX, cardY + 206, colW, 74, 16);
+	ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+	ctx.fill();
+	ctx.lineWidth = 1.5;
+	ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+	ctx.stroke();
+
+	ctx.fillStyle = theme.accent;
+	ctx.font = "bold 13px Sans";
+	ctx.fillText("GROUPE PROTÉGÉ", colX + 22, cardY + 228);
+
+	ctx.fillStyle = "#f8fafc";
+	const safeGroup = fitText(ctx, groupName || "Groupe", colW - 44, 22, 16, "bold");
+	ctx.fillText(safeGroup, colX + 22, cardY + 255);
+
+	// Bloc 2 : Réaction de l'aura
+	drawRoundedRect(ctx, colX, cardY + 296, colW, 74, 16);
+	ctx.fillStyle = theme.softBg;
+	ctx.fill();
+	ctx.lineWidth = 1.5;
+	ctx.strokeStyle = theme.accent;
+	ctx.stroke();
+
+	ctx.fillStyle = success ? "#6ee7b7" : "#fda4af";
+	ctx.font = "bold 13px Sans";
+	ctx.fillText("VERDICT DE L'AURA", colX + 22, cardY + 318);
+
+	ctx.fillStyle = "#ffffff";
+	const verdictText = fitText(
+		ctx,
+		success
+			? "Retour instantané confirmé • Présence maintenue"
+			: "Ré-ajout impossible • Restriction ou blocage actif",
+		colW - 44,
+		20,
+		15,
+		"bold"
+	);
+	ctx.fillText(verdictText, colX + 22, cardY + 345);
+
+	// Barre inférieure
+	ctx.fillStyle = "#94a3b8";
+	ctx.font = "15px Sans";
 	ctx.fillText(
-		`MODE : ${success ? "PROTECTION ACTIVE" : "ALERTE PÉRIMÈTRE"}   •   ANTI-OUT v2.0`,
-		infoX,
-		cardY + cardH - 28
+		`✦ ANTI-OUT AURA EDITION   •   STATUT : ${success ? "LOCKED" : "RESTRICTED"}`,
+		colX,
+		cardY + cardH - 32
 	);
 
 	const tempDir = path.join(__dirname, "cache");
 	if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
-	const filePath = path.join(tempDir, `antiout_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.png`);
+	const filePath = path.join(
+		tempDir,
+		`antiout_aura_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.png`
+	);
 	const buffer = canvas.toBuffer("image/png");
 	fs.writeFileSync(filePath, buffer);
 	return filePath;
@@ -411,7 +440,7 @@ async function generateAntioutCard({ userName, userId, groupName, avatarUrl, suc
 module.exports = {
 	config: {
 		name: "antiout",
-		version: "2.0",
+		version: "3.0",
 		author: "PEDRI",
 		countDown: 5,
 		role: 1,
@@ -420,8 +449,8 @@ module.exports = {
 			fr: "Empêcher les membres de quitter le groupe"
 		},
 		longDescription: {
-			en: "Enable/disable anti-out feature that automatically adds back members who leave the group with a radar HUD card",
-			fr: "Active ou désactive l'anti-out qui ré-ajoute automatiquement les membres qui quittent avec une carte radar"
+			en: "Enable/disable anti-out feature that automatically adds back members who leave the group with an aura card",
+			fr: "Active ou désactive l'anti-out qui ré-ajoute automatiquement les membres qui quittent avec une carte à aura"
 		},
 		category: "admin",
 		guide: {
@@ -507,4 +536,4 @@ module.exports = {
 		}
 	}
 };
-               
+					
