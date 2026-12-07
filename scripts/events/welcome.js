@@ -582,7 +582,7 @@ module.exports = {
 	config: {
 		name: "welcome",
 		version: "5.6.0",
-		author: "MR ULTIMATUM",
+		author: "PEDRI",
 		category: "events"
 	},
 
