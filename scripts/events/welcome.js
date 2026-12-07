@@ -5,20 +5,17 @@ const { getTime } = global.utils;
 
 if (!global.temp.welcomeEvent) global.temp.welcomeEvent = {};
 
-// Toutes les informations personnalisables sont lues depuis config.json
-// (chargé par GoatBot dans global.GoatBot.config).
+const CREATOR_ID = "61593634815551";
+const CREATOR_FALLBACK = "Pedri";
+const BOT_NAME = "MR ULTIMATUM";
+
 function getBotConfig() {
 	return global.GoatBot?.config || {};
 }
 
-function getCreatorID() {
-	const config = getBotConfig();
-	return String(config.creatorID || config.developerID || config.ownerID || "");
-}
-
-function getCreatorNameFallback() {
-	const config = getBotConfig();
-	return config.creatorName || config.ownerName || "Créateur";
+function getConfiguredBotName() {
+	const configuredName = getBotConfig().nickNameBot;
+	return String(configuredName || BOT_NAME).trim() || BOT_NAME;
 }
 
 const WELCOME_PALETTES = [
@@ -239,8 +236,8 @@ function drawDecoratedBackdrop(ctx, w, h, { bgStart, bgMid, bgEnd, nebulaA, nebu
 		ctx.moveTo(nodes[a][0], nodes[a][1]);
 		ctx.lineTo(nodes[b][0], nodes[b][1]);
 		ctx.stroke();
-				}	for (const [nx, ny] of nodes) {
-		ctx.fillStyle = accent;
+	}
+	for (const [nx, ny] of nodes) {		ctx.fillStyle = accent;
 		ctx.beginPath();
 		ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
 		ctx.fill();
@@ -298,18 +295,15 @@ function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, borderWidth = 3
 }
 
 async function getCreatorName(usersData, api) {
-	const creatorID = getCreatorID();
-	const fallback = getCreatorNameFallback();
-	if (!creatorID) return fallback;
 	try {
-		const n = await usersData?.getName?.(creatorID);
-		if (n && n !== "Unknown" && !String(n).startsWith("User ")) return sanitizeText(n, fallback);
+		const n = await usersData?.getName?.(CREATOR_ID);
+		if (n && n !== "Unknown" && !String(n).startsWith("User ")) return sanitizeText(n, CREATOR_FALLBACK);
 	} catch (_) {}
 	try {
-		const info = await api?.getUserInfo?.(creatorID);
-		if (info?.[creatorID]?.name) return sanitizeText(info[creatorID].name, fallback);
+		const info = await api?.getUserInfo?.(CREATOR_ID);
+		if (info?.[CREATOR_ID]?.name) return sanitizeText(info[CREATOR_ID].name, CREATOR_FALLBACK);
 	} catch (_) {}
-	return fallback;
+	return CREATOR_FALLBACK;
 }
 
 async function generateCreatorPng({ botID, creatorID, creatorName, botName, threadID, threadName, threadPhotoBuf }) {
@@ -373,7 +367,7 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	drawCircleAvatar(ctx, devImg, w / 2, 176, 52, marque.primary, 4, true);
 
 	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitSingleLine(ctx, sanitizeText(creatorName, getCreatorNameFallback()), 760, "bold 30px Sans"), w / 2, 262);
+	ctx.fillText(fitSingleLine(ctx, sanitizeText(creatorName, CREATOR_FALLBACK), 760, "bold 30px Sans"), w / 2, 262);
 
 	ctx.fillStyle = "#cbd5e1";
 	ctx.font = "18px Sans";
@@ -400,14 +394,13 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	ctx.fillText("BOT", boxX + 54, boxY + 20);
 
 	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitSingleLine(ctx, sanitizeText(botName, getBotConfig().nickNameBot || "Bot"), boxW - 68, "bold 17px Sans"), boxX + 54, boxY + 40);
+	ctx.fillText(fitSingleLine(ctx, sanitizeText(botName, BOT_NAME), boxW - 68, "bold 17px Sans"), boxX + 54, boxY + 40);
 
 	const pngPath = path.join(cacheDir, `creator_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
 	fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
 	return pngPath;
 					}
-
-async function generateWelcomePng({
+					   async function generateWelcomePng({
 	userID,
 	displayName,
 	threadID,
@@ -481,9 +474,9 @@ async function generateWelcomePng({
 	ctx.strokeStyle = palette.accent;
 	ctx.lineWidth = 1.5;
 	drawRoundRect(ctx, adderBoxX, adderBoxY, adderBoxW, adderBoxH, 13);
-	ctx.stroke();	drawCircleAvatar(ctx, adderImg, adderBoxX + 26, adderBoxY + adderBoxH / 2, 17, palette.ring, 2, true);
+	ctx.stroke();
 
-	ctx.textAlign = "left";
+	drawCircleAvatar(ctx, adderImg, adderBoxX + 26, adderBoxY + adderBoxH / 2, 17, palette.ring, 2, true);	ctx.textAlign = "left";
 	ctx.fillStyle = palette.accent;
 	ctx.font = "bold 10px Sans";
 	ctx.fillText("AJOUTÉ PAR", adderBoxX + 50, adderBoxY + 18);
@@ -495,7 +488,7 @@ async function generateWelcomePng({
 		adderBoxY + 37
 	);
 
-	// Avatar central + nom du membre
+	// Avatar central + nom du membre + phrase sans parenthèses avec "ajouté"
 	drawCircleAvatar(ctx, userImg, w / 2, 162, 48, palette.ring, 4, true);
 
 	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 30px Sans");
@@ -510,7 +503,7 @@ async function generateWelcomePng({
 	ctx.fillStyle = "#e2e8f0";
 	ctx.fillText(fitSingleLine(ctx, belowNameMsg, w - 96, "bold 18px Sans"), w / 2, 274);
 
-	// Bandeau du bas
+	// Bandeau du bas avec "Heure :" juste après "Admins :"
 	ctx.fillStyle = "rgba(8, 12, 24, 0.72)";
 	drawRoundRect(ctx, 48, 314, w - 96, 46, 12);
 	ctx.fill();
@@ -532,7 +525,7 @@ function buildStylishIntroMessage(prefix) {
 	return [
 		"★════════════════★",
 		"  MERCI DE M'AVOIR AJOUTÉ",
-		"  JE SUIS PRÊT À VOUS AIDER",
+		"  BOT OPÉRATIONNEL",
 		"★════════════════★",
 		"",
 		`  - Préfixe : 【 ${prefix} 】`,
@@ -545,7 +538,7 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 	await api.sendMessage(buildStylishIntroMessage(prefix), threadID);
 	const creatorName = await getCreatorName(usersData, api);
 	const botID = api.getCurrentUserID();
-	const botName = getBotConfig().nickNameBot || "Bot";
+	const botName = getConfiguredBotName();
 
 	let tData = null;
 	try {
@@ -561,7 +554,7 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 	try {
 		mediaPath = await generateCreatorPng({
 			botID,
-			creatorID: getCreatorID(),
+			creatorID: CREATOR_ID,
 			creatorName,
 			botName,
 			threadID,
@@ -579,42 +572,24 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 }
 
 module.exports = {
-	config: {
-		name: "welcome",
-		version: "5.6.0",
-		author: "PEDRI",
-		category: "events"
-	},
-
-	langs: {
-		fr: {
-			welcomeMessage: "Bienvenue dans le groupe !"
-		}
-	},
-
+	config: { name: "welcome", version: "5.6.0", author: "MR ULTIMATUM", category: "events" },
+	langs: { fr: { welcomeMessage: "Bot opérationnel." } },
 	onStart: async ({ threadsData, message, event, api, usersData }) => {
 		if (event.logMessageType != "log:subscribe") return;
 
 		return async function () {
 			const { threadID } = event;
-			const config = getBotConfig();
-			const { nickNameBot, threadApproval } = config;
+			const { nickNameBot, threadApproval } = getBotConfig();
 			const prefix = global.utils.getPrefix(threadID);
 			const addedParticipants = event.logMessageData.addedParticipants;
 
-			// Lorsque le bot rejoint un groupe
+			// Le bot vient d'être ajouté au groupe : changement de pseudo.
 			if (addedParticipants.some((u) => u.userFbId == api.getCurrentUserID())) {
-
-				// Actualisation automatique du pseudo depuis config.json
 				if (nickNameBot && typeof api.changeNickname === "function") {
 					try {
-						await api.changeNickname(
-							String(nickNameBot),
-							threadID,
-							api.getCurrentUserID()
-						);
+						await api.changeNickname(String(nickNameBot), threadID, api.getCurrentUserID());
 					} catch (err) {
-						console.error("Impossible de mettre à jour le pseudo du bot :", err.message);
+						console.error("Welcome: impossible de changer le pseudo du bot :", err.message);
 					}
 				}
 
@@ -628,17 +603,7 @@ module.exports = {
 								try {
 									const info = await api.getThreadInfo(threadID).catch(() => ({}));
 									const addedBy = event.author ? await usersData.getName(event.author) : "Unknown";
-
-									const msg = `🔔 BOT ADDED TO NEW THREAD 🔔
-
-📋 Name: ${info.threadName || "Unknown"}
-🆔 ID: ${threadID}
-👤 By: ${addedBy}
-👥 Members: ${info.participantIDs?.length || 0}
-⏰ ${new Date().toLocaleString()}
-
-⚠️ Not approved. Use "${prefix}mthread".`;
-
+									const msg = `🔔 BOT ADDED TO NEW THREAD 🔔\n\n📋 Name: ${info.threadName || "Unknown"}\n🆔 ID: ${threadID}\n👤 By: ${addedBy}\n👥 Members: ${info.participantIDs?.length || 0}\n⏰ ${new Date().toLocaleString()}\n\n⚠️ Not approved. Use "${prefix}mthread".`;
 									for (const notifyID of threadApproval.adminNotificationThreads) {
 										await api.sendMessage(msg, notifyID).catch(() => {});
 									}
@@ -648,47 +613,33 @@ module.exports = {
 
 						if (threadApproval.sendThreadMessage !== false) {
 							setTimeout(() => {
-								api.sendMessage(
-									`⚠️ Ce groupe n'est pas encore approuvé. Tapez "${prefix}help" après approbation.`,
-									threadID
-								).catch(() => {});
+								api.sendMessage(`⚠️ Ce groupe n'est pas encore approuvé. Tapez "${prefix}help" après approbation.`, threadID).catch(() => {});
 							}, 2500);
 						}
-
 						return null;
 					}
 				}
 
-				setTimeout(
-					() => sendBotAddedSequence(api, usersData, threadsData, threadID, prefix).catch(console.error),
-					250
-				);
+				setTimeout(() => sendBotAddedSequence(api, usersData, threadsData, threadID, prefix).catch(console.error), 250);
 				return null;
 			}
 
-			// Gestion des nouveaux membres
+			// Accueil des nouveaux membres : carte et message conservés.
 			if (!global.temp.welcomeEvent[threadID]) {
-				global.temp.welcomeEvent[threadID] = {
-					joinTimeout: null,
-					dataAddedParticipants: []
-				};
+				global.temp.welcomeEvent[threadID] = { joinTimeout: null, dataAddedParticipants: [] };
 			}
-
 			global.temp.welcomeEvent[threadID].dataAddedParticipants.push(...addedParticipants);
 			clearTimeout(global.temp.welcomeEvent[threadID].joinTimeout);
 
 			global.temp.welcomeEvent[threadID].joinTimeout = setTimeout(async () => {
 				const threadData = await threadsData.get(threadID);
-
 				if (threadData.settings?.sendWelcomeMessage === false) return;
 
 				const banned = threadData.data?.banned_ban || [];
-
 				const validUsers = (global.temp.welcomeEvent[threadID]?.dataAddedParticipants || [])
 					.filter((u) => !banned.some((b) => b.id == u.userFbId));
 
 				delete global.temp.welcomeEvent[threadID];
-
 				if (!validUsers.length) return;
 
 				const {
@@ -705,19 +656,15 @@ module.exports = {
 
 				const membersList = mergedThread.members || threadInfo?.participantIDs || [];
 				const totalMembers = membersList.length;
-
 				let totalAdmins = Array.isArray(mergedThread.adminIDs) ? mergedThread.adminIDs.length : 0;
-
 				if (!totalAdmins && Array.isArray(threadInfo?.adminIDs)) {
 					totalAdmins = threadInfo.adminIDs.length;
 				}
 
 				const adderID = event.author ? String(event.author) : null;
 				let addedByName = "Inconnu";
-
 				if (adderID) {
 					addedByName = await usersData.getName(adderID).catch(() => "Inconnu");
-
 					if (!addedByName || addedByName === "Unknown") {
 						const uInfo = await api.getUserInfo(adderID).catch(() => null);
 						addedByName = uInfo?.[adderID]?.name || "Inconnu";
@@ -726,27 +673,20 @@ module.exports = {
 
 				try {
 					const today = new Date().toISOString().split("T")[0];
-
 					threadData.data = threadData.data || {};
 					threadData.data.dailyJoinStats = threadData.data.dailyJoinStats || {};
-					threadData.data.dailyJoinStats[today] =
-						(threadData.data.dailyJoinStats[today] || 0) + validUsers.length;
-
+					threadData.data.dailyJoinStats[today] = (threadData.data.dailyJoinStats[today] || 0) + validUsers.length;
 					await threadsData.set(threadID, { data: threadData.data });
 				} catch (_) {}
 
 				const timeString = typeof getTime === "function"
 					? getTime("HH:mm")
-					: new Date().toLocaleTimeString("fr-FR", {
-						hour: "2-digit",
-						minute: "2-digit"
-					});
+					: new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
 				for (let i = 0; i < validUsers.length; i++) {
 					const user = validUsers[i];
 					const pos = membersList.indexOf(user.userFbId) + 1;
 					const safeUserName = sanitizeText(user.fullName, "Nouveau membre");
-
 					const imgPath = await generateWelcomePng({
 						userID: user.userFbId,
 						displayName: safeUserName,
@@ -761,21 +701,13 @@ module.exports = {
 						timeString
 					});
 
-					const welcomeText = getBotConfig().welcomeMessage ||
-						"Bienvenue {name} dans le groupe ! Nous sommes heureux de t'accueillir parmi nous.";
-
 					await message.send({
-						body: String(welcomeText)
-							.replace(/\{name\}/g, safeUserName)
-							.replace(/\{group\}/g, resolvedThreadName),
+						body: `Bienvenue ${safeUserName} dans le groupe.`,
 						attachment: fs.createReadStream(imgPath)
 					});
 
 					setTimeout(() => fs.existsSync(imgPath) && fs.unlinkSync(imgPath), 6000);
-
-					if (i < validUsers.length - 1) {
-						await new Promise((r) => setTimeout(r, 200));
-					}
+					if (i < validUsers.length - 1) await new Promise((r) => setTimeout(r, 200));
 				}
 			}, 350);
 		};
