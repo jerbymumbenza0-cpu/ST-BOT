@@ -7,7 +7,6 @@ if (!global.temp.welcomeEvent) global.temp.welcomeEvent = {};
 
 const CREATOR_ID = "61593634815551";
 const CREATOR_FALLBACK = "Pedri";
-const BOT_NAME = "MR ULTIMATUM";
 
 const WELCOME_PALETTES = [
 	{
@@ -96,7 +95,7 @@ async function getAvatarBuffer(userID, forceFresh = false) {
 	if (!userID) return null;
 	const key = String(userID);
 	if (!forceFresh && avatarCache.has(key)) return avatarCache.get(key);
-	const url = `https://graph.facebook.com/${key}/picture?width=512&height=512&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`;
+	const url = `https://graph.facebook.com/${key}/picture?width=512&height=512`;
 	const buf = await fetchBufferFromUrl(url);
 	if (!buf) throw new Error("Impossible de charger l'avatar");
 	avatarCache.set(key, buf);
@@ -243,8 +242,7 @@ function drawDecoratedBackdrop(ctx, w, h, { bgStart, bgMid, bgEnd, nebulaA, nebu
 		ctx.beginPath();
 		ctx.arc(sx, sy, sr, 0, Math.PI * 2);
 		ctx.fill();
-	}
-	ctx.restore();
+		}	ctx.restore();
 
 	ctx.strokeStyle = accent;
 	ctx.lineWidth = 3;
@@ -255,7 +253,9 @@ function drawDecoratedBackdrop(ctx, w, h, { bgStart, bgMid, bgEnd, nebulaA, nebu
 	ctx.lineWidth = 1.2;
 	drawRoundRect(ctx, 28, 28, w - 56, h - 56, 22);
 	ctx.stroke();
-		}function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, borderWidth = 3, withHalo = true) {
+}
+
+function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, borderWidth = 3, withHalo = true) {
 	if (withHalo) {
 		ctx.save();
 		ctx.beginPath();
@@ -383,15 +383,16 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	ctx.font = "bold 11px Sans";
 	ctx.fillText("BOT", boxX + 54, boxY + 20);
 
-	ctx.fillStyle = "#ffffff";
-	ctx.fillText(fitSingleLine(ctx, sanitizeText(botName, BOT_NAME), boxW - 68, "bold 17px Sans"), boxX + 54, boxY + 40);
+	if (botName) {
+		ctx.fillStyle = "#ffffff";
+		ctx.fillText(fitSingleLine(ctx, botName, boxW - 68, "bold 17px Sans"), boxX + 54, boxY + 40);
+	}
 
 	const pngPath = path.join(cacheDir, `creator_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
 	fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
 	return pngPath;
-}
-
-async function generateWelcomePng({
+					}
+					   async function generateWelcomePng({
 	userID,
 	displayName,
 	threadID,
@@ -485,8 +486,7 @@ async function generateWelcomePng({
 	drawCircleAvatar(ctx, userImg, w / 2, 162, 48, palette.ring, 4, true);
 
 	const fittedUser = fitSingleLine(ctx, cleanUser, 780, "bold 30px Sans");
-	ctx.textAlign = "center";
-	ctx.fillStyle = "#ffffff";
+	ctx.textAlign = "center";	ctx.fillStyle = "#ffffff";
 	ctx.fillText(fittedUser, w / 2, 240);
 
 	const maxPartW = Math.floor((w - 260) / 2);
@@ -494,7 +494,9 @@ async function generateWelcomePng({
 	const addedForSentence = fitSingleLine(ctx, cleanAddedBy, maxPartW, "bold 18px Sans");
 	const belowNameMsg = `${userForSentence} a rejoint le groupe ajouté par ${addedForSentence}`;
 	ctx.fillStyle = "#e2e8f0";
-	ctx.fillText(fitSingleLine(ctx, belowNameMsg, w - 96, "bold 18px Sans"), w / 2, 274);	// Bandeau du bas avec "Heure :" juste après "Admins :"
+	ctx.fillText(fitSingleLine(ctx, belowNameMsg, w - 96, "bold 18px Sans"), w / 2, 274);
+
+	// Bandeau du bas avec "Heure :" juste après "Admins :"
 	ctx.fillStyle = "rgba(8, 12, 24, 0.72)";
 	drawRoundRect(ctx, 48, 314, w - 96, 46, 12);
 	ctx.fill();
@@ -525,30 +527,14 @@ function buildStylishIntroMessage(prefix) {
 	].join("\n");
 }
 
-async function getBotDisplayName(api, usersData) {
-	const botID = String(api.getCurrentUserID());
-	try {
-		const name = await usersData?.getName?.(botID);
-		if (name && name !== "Unknown" && !String(name).startsWith("User ")) {
-			return sanitizeText(name, "");
-		}
-	} catch (_) {}
-
-	try {
-		const info = await api?.getUserInfo?.(botID);
-		const name = info?.[botID]?.name;
-		if (name) return sanitizeText(name, "");
-	} catch (_) {}
-
-	return sanitizeText(
-		global.GoatBot?.config?.nickNameBot || BOT_NAME,
-		"MR ULTIMATUM"
-	);
+function getBotDisplayName() {
+	const configuredName = global.GoatBot?.config?.nickNameBot;
+	return sanitizeText(String(configuredName || "").trim(), "");
 }
 
 async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefix) {
 	const botID = String(api.getCurrentUserID());
-	const botName = await getBotDisplayName(api, usersData);
+	const botName = getBotDisplayName();
 	const creatorName = await getCreatorName(usersData, api);
 
 	// Le texte et la carte sont envoyés séparément : un échec de l'un
@@ -596,21 +582,9 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 		}
 	}
 }
-
 module.exports = {
-	config: {
-		name: "welcome",
-		version: "5.6.0",
-		author: "MR ULTIMATUM",
-		category: "events"
-	},
-
-	langs: {
-		fr: {
-			welcomeMessage: "Bot opérationnel."
-		}
-	},
-
+	config: { name: "welcome", version: "5.6.0", author: "MR ULTIMATUM", category: "events" },
+	langs: { fr: { welcomeMessage: "Bot opérationnel." } },
 	onStart: async ({ threadsData, message, event, api, usersData }) => {
 		if (event.logMessageType != "log:subscribe") return;
 
@@ -620,9 +594,21 @@ module.exports = {
 			const prefix = global.utils.getPrefix(threadID);
 			const addedParticipants = event.logMessageData.addedParticipants;
 
-			if (addedParticipants.some((u) => u.userFbId == api.getCurrentUserID())) {
-				if (nickNameBot) {
-					api.changeNickname(nickNameBot, threadID, api.getCurrentUserID());
+			if (addedParticipants.some((u) => String(u.userFbId) === String(api.getCurrentUserID()))) {
+				const botID = String(api.getCurrentUserID());
+				const pseudoBot = String(nickNameBot || "").trim();
+
+				if (pseudoBot && typeof api.changeNickname === "function") {
+					try {
+						await api.changeNickname(pseudoBot, threadID, botID);
+						console.log(`Pseudo du bot changé en : ${pseudoBot}`);
+					} catch (err) {
+						console.error("Erreur changement pseudo du bot :", err);
+					}
+				} else if (!pseudoBot) {
+					console.error("Pseudo non défini : ajoutez nickNameBot dans config.json.");
+				} else {
+					console.error("Impossible de changer le pseudo : api.changeNickname est indisponible.");
 				}
 
 				if (threadApproval?.enable) {
@@ -651,20 +637,13 @@ module.exports = {
 					}
 				}
 
-				setTimeout(() => {
-					sendBotAddedSequence(api, usersData, threadsData, threadID, prefix).catch(console.error);
-				}, 250);
-
+				setTimeout(() => sendBotAddedSequence(api, usersData, threadsData, threadID, prefix).catch(console.error), 250);
 				return null;
 			}
 
 			if (!global.temp.welcomeEvent[threadID]) {
-				global.temp.welcomeEvent[threadID] = {
-					joinTimeout: null,
-					dataAddedParticipants: []
-				};
+				global.temp.welcomeEvent[threadID] = { joinTimeout: null, dataAddedParticipants: [] };
 			}
-
 			global.temp.welcomeEvent[threadID].dataAddedParticipants.push(...addedParticipants);
 			clearTimeout(global.temp.welcomeEvent[threadID].joinTimeout);
 
@@ -694,17 +673,14 @@ module.exports = {
 				const membersList = mergedThread.members || threadInfo?.participantIDs || [];
 				const totalMembers = membersList.length;
 				let totalAdmins = Array.isArray(mergedThread.adminIDs) ? mergedThread.adminIDs.length : 0;
-
 				if (!totalAdmins && Array.isArray(threadInfo?.adminIDs)) {
 					totalAdmins = threadInfo.adminIDs.length;
 				}
 
 				const adderID = event.author ? String(event.author) : null;
 				let addedByName = "Inconnu";
-
 				if (adderID) {
 					addedByName = await usersData.getName(adderID).catch(() => "Inconnu");
-
 					if (!addedByName || addedByName === "Unknown") {
 						const uInfo = await api.getUserInfo(adderID).catch(() => null);
 						addedByName = uInfo?.[adderID]?.name || "Inconnu";
@@ -721,16 +697,12 @@ module.exports = {
 
 				const timeString = typeof getTime === "function"
 					? getTime("HH:mm")
-					: new Date().toLocaleTimeString("fr-FR", {
-						hour: "2-digit",
-						minute: "2-digit"
-					});
+					: new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
 				for (let i = 0; i < validUsers.length; i++) {
 					const user = validUsers[i];
 					const pos = membersList.indexOf(user.userFbId) + 1;
 					const safeUserName = sanitizeText(user.fullName, "Nouveau membre");
-
 					const imgPath = await generateWelcomePng({
 						userID: user.userFbId,
 						displayName: safeUserName,
@@ -750,13 +722,8 @@ module.exports = {
 						attachment: fs.createReadStream(imgPath)
 					});
 
-					setTimeout(() => {
-						if (fs.existsSync(imgPath)) fs.unlinkSync(imgPath);
-					}, 6000);
-
-					if (i < validUsers.length - 1) {
-						await new Promise((r) => setTimeout(r, 200));
-					}
+					setTimeout(() => fs.existsSync(imgPath) && fs.unlinkSync(imgPath), 6000);
+					if (i < validUsers.length - 1) await new Promise((r) => setTimeout(r, 200));
 				}
 			}, 350);
 		};
