@@ -255,7 +255,7 @@ function drawDecoratedBackdrop(ctx, w, h, { bgStart, bgMid, bgEnd, nebulaA, nebu
 	ctx.lineWidth = 1.2;
 	drawRoundRect(ctx, 28, 28, w - 56, h - 56, 22);
 	ctx.stroke();
-    }function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, borderWidth = 3, withHalo = true) {
+		}function drawCircleAvatar(ctx, img, cx, cy, radius, borderColor, borderWidth = 3, withHalo = true) {
 	if (withHalo) {
 		ctx.save();
 		ctx.beginPath();
