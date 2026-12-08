@@ -3,7 +3,7 @@ const config = global.GoatBot?.config || {};
 module.exports = {
 	config: {
 		name: "kick",
-		version: "2.2",
+		version: "2.4",
 		author: "PEDRI",
 		countDown: 5,
 		role: 1,
@@ -23,24 +23,21 @@ module.exports = {
 	langs: {
 		vi: {
 			needAdmin: "Bot phải là quản trị viên nhóm mới có thể kick thành viên.",
-			success: "Đã kick thành công %1 thành viên.",
 			failed: "Không thể kick thành viên: %1",
 			noTarget: "Vui lòng tag người cần kick hoặc trả lời tin nhắn của họ.",
 			protectedBotAdmin: "Không thể kick quản trị viên của bot: %1"
 		},
 		en: {
 			needAdmin: "The bot must be a group admin to kick members.",
-			success: "Successfully kicked %1 member(s).",
 			failed: "Failed to kick member: %1",
 			noTarget: "Please tag the member or reply to their message.",
 			protectedBotAdmin: "Cannot kick bot admin(s): %1"
 		},
 		fr: {
 			needAdmin: "Le bot doit être administrateur du groupe pour expulser des membres.",
-			success: "%1 membre(s) expulsé(s) avec succès.",
 			failed: "Échec de l'expulsion pour %1 membre(s).",
 			noTarget: "Veuillez mentionner le membre ou répondre à son message.",
-			protectedBotAdmin: "Impossible d'expulser l'administrateur du bot (ou les admins) : %1"
+			protectedBotAdmin: "Impossible d'expulser l'administrateur du bot : %1"
 		}
 	},
 
@@ -55,16 +52,25 @@ module.exports = {
 	}) {
 		try {
 			const botID = String(api.getCurrentUserID());
-			const rawAdminIDs = await threadsData.get(event.threadID, "adminIDs");
+
+			// Vérification en temps réel via l'API Facebook
+			let rawAdminIDs = [];
+			try {
+				const threadInfo = await api.getThreadInfo(event.threadID);
+				rawAdminIDs = threadInfo?.adminIDs || [];
+			} catch (e) {
+				rawAdminIDs = await threadsData.get(event.threadID, "adminIDs");
+			}
+
 			const adminIDs = (Array.isArray(rawAdminIDs) ? rawAdminIDs : []).map(item =>
-				String(typeof item === "object" ? item.id : item)
+				String(typeof item === "object" && item !== null ? item.id : item)
 			);
 
 			if (!adminIDs.includes(botID)) {
 				return message.reply(getLang("needAdmin"));
 			}
 
-			// Liste globale des administrateurs du bot (s'applique quel que soit l'auteur de la commande)
+			// Liste globale des administrateurs du bot (protégés)
 			const botAdminIDs = new Set(
 				(global.GoatBot?.config?.adminBot || config.adminBot || []).map(String)
 			);
@@ -77,14 +83,12 @@ module.exports = {
 				uids = Object.keys(event.mentions || {});
 			}
 
-			// Retire les doublons et le compte du bot lui-même
 			uids = [...new Set(uids.map(String))].filter(uid => uid !== botID);
 
 			if (uids.length === 0) {
 				return message.reply(getLang("noTarget"));
 			}
 
-			// Sépare les admins du bot des membres pouvant être expulsés
 			const protectedAdmins = uids.filter(uid => botAdminIDs.has(uid));
 			const targetUids = uids.filter(uid => !botAdminIDs.has(uid));
 
@@ -99,27 +103,21 @@ module.exports = {
 				return;
 			}
 
-			let success = 0;
 			let failed = 0;
 
 			for (const uid of targetUids) {
 				const targetID = String(uid);
 				try {
-					// Double sécurité juste avant l'appel API
 					if (botAdminIDs.has(targetID) || targetID === botID) {
 						continue;
 					}
 					await api.removeUserFromGroup(targetID, event.threadID);
-					success++;
 				} catch (err) {
 					failed++;
 				}
 			}
 
-			if (success > 0) {
-				await message.reply(getLang("success", success));
-			}
-
+			// Seuls les échecs sont signalés, aucun message en cas de réussite
 			if (failed > 0) {
 				await message.reply(getLang("failed", failed));
 			}
