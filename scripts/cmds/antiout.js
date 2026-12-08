@@ -31,6 +31,59 @@ function rgbToHex(r, g, b) {
 	);
 }
 
+async function fetchUserAvatar(userId, api, threadInfo) {
+	const candidates = [
+		// Priorité haute résolution pour éviter l'effet flou
+		`https://graph.facebook.com/${userId}/picture?width=1024&height=1024&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`,
+		`https://graph.facebook.com/${userId}/picture?type=large`
+	];
+
+	if (typeof api?.getUserInfo === "function") {
+		try {
+			const userInfo = await api.getUserInfo(userId);
+			const profile = userInfo?.[userId];
+			if (profile?.thumbSrc) candidates.push(profile.thumbSrc);
+		} catch (_) {}
+	}
+
+	const infoFromThread =
+		threadInfo?.userInfo?.find((u) => String(u.id) === String(userId)) || null;
+	if (infoFromThread?.thumbSrc) candidates.push(infoFromThread.thumbSrc);
+
+	let bestImage = null;
+
+	for (const url of candidates) {
+		if (!url) continue;
+		try {
+			const res = await axios.get(url, {
+				responseType: "arraybuffer",
+				timeout: 8000,
+				maxRedirects: 5,
+				headers: {
+					"User-Agent":
+						"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+					Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+				}
+			});
+
+			const buf = Buffer.from(res.data);
+			if (buf.length < 300) continue;
+
+			const img = await loadImage(buf);
+			if (img && img.width >= 20 && img.height >= 20) {
+				if (!bestImage || img.width * img.height > bestImage.width * bestImage.height) {
+					bestImage = img;
+				}
+				if (img.width >= 256 && img.height >= 256) {
+					return img;
+				}
+			}
+		} catch (_) {}
+	}
+
+	return bestImage;
+}
+
 function detectAuraTheme(img, success) {
 	const fallback = success
 		? {
@@ -45,6 +98,21 @@ function detectAuraTheme(img, success) {
 				b: 94,
 				secondary: { r: 251, g: 146, b: 60 }
 			};
+
+	if (!img) {
+		const { r, g, b } = fallback;
+		const s = fallback.secondary;
+		return {
+			primary: { r, g, b },
+			secondary: s,
+			accent: rgbToHex(r, g, b),
+			secondaryHex: rgbToHex(s.r, s.g, s.b),
+			auraCore: `rgba(${r}, ${g}, ${b}, 0.65)`,
+			auraMid: `rgba(${r}, ${g}, ${b}, 0.28)`,
+			secondaryGlow: `rgba(${s.r}, ${s.g}, ${s.b}, 0.28)`,
+			softBg: `rgba(${r}, ${g}, ${b}, 0.15)`
+		};
+	}
 
 	try {
 		const sampleCanvas = createCanvas(64, 64);
@@ -151,13 +219,13 @@ function fitText(ctx, text, maxWidth, initialSize, minSize, fontWeight = "bold")
 }
 
 function drawAuraParticles(ctx, cx, cy, theme, success) {
-	const count = 28;
+	const count = 20;
 	for (let i = 0; i < count; i++) {
 		const angle = (i / count) * Math.PI * 2 + (i % 3) * 0.14;
-		const dist = 128 + ((i * 29) % 145);
+		const dist = 108 + ((i * 23) % 85);
 		const px = cx + Math.cos(angle) * dist;
 		const py = cy + Math.sin(angle) * dist * 0.92;
-		const radius = 2 + (i % 4) * 1.4;
+		const radius = 1.8 + (i % 3) * 1.2;
 
 		ctx.save();
 		ctx.beginPath();
@@ -171,37 +239,46 @@ function drawAuraParticles(ctx, cx, cy, theme, success) {
 						? "rgba(110, 231, 183, 0.75)"
 						: "rgba(253, 164, 175, 0.75)";
 		ctx.shadowColor = theme.accent;
-		ctx.shadowBlur = 12;
+		ctx.shadowBlur = 10;
 		ctx.fill();
 		ctx.restore();
 	}
 }
 
-async function generateAntioutCard({ userName, userId, groupName, avatarUrl, success = true }) {
-	const width = 1280;
-	const height = 720;
+function drawCoverImage(ctx, img, cx, cy, radius) {
+	ctx.save();
+	ctx.imageSmoothingEnabled = true;
+	ctx.imageSmoothingQuality = "high";
+
+	const diameter = radius * 2;
+	const scale = Math.max(diameter / img.width, diameter / img.height);
+	const drawW = img.width * scale;
+	const drawH = img.height * scale;
+	const dx = cx - drawW / 2;
+	const dy = cy - drawH / 2;
+	ctx.drawImage(img, dx, dy, drawW, drawH);
+	ctx.restore();
+}
+
+async function generateAntioutCard({
+	userName,
+	userId,
+	groupName,
+	avatarImg,
+	success = true
+}) {
+	const width = 1060;
+	const height = 540;
 	const canvas = createCanvas(width, height);
 	const ctx = canvas.getContext("2d");
 
-	let loadedAvatar = null;
-	if (avatarUrl) {
-		try {
-			const res = await axios.get(avatarUrl, {
-				responseType: "arraybuffer",
-				timeout: 8000,
-				headers: { "User-Agent": "Mozilla/5.0" }
-			});
-			loadedAvatar = await loadImage(Buffer.from(res.data));
-		} catch (_) {
-			loadedAvatar = null;
-		}
-	}
+	const displayNameRaw = String(userName || "Membre").trim() || "Membre";
+	const displayGroupRaw = String(groupName || "Groupe").trim() || "Groupe";
 
-	const theme = detectAuraTheme(loadedAvatar, success);
+	const theme = detectAuraTheme(avatarImg, success);
 	const statusHex = success ? "#34d399" : "#fb7185";
 	const statusGlow = success ? "rgba(52, 211, 153, 0.42)" : "rgba(251, 113, 133, 0.42)";
 
-	// Fond sombre cosmique + double halo d'aura
 	const bgGrad = ctx.createLinearGradient(0, 0, width, height);
 	bgGrad.addColorStop(0, "#04060e");
 	bgGrad.addColorStop(0.5, "#0b1124");
@@ -209,59 +286,84 @@ async function generateAntioutCard({ userName, userId, groupName, avatarUrl, suc
 	ctx.fillStyle = bgGrad;
 	ctx.fillRect(0, 0, width, height);
 
-	const auraCenterX = 335;
-	const auraCenterY = 355;
+	const cardX = 24;
+	const cardY = 24;
+	const cardW = width - 48;
+	const cardH = height - 48;
+
+	const auraCenterX = cardX + 185;
+	const auraCenterY = cardY + 210;
 
 	const outerAura = ctx.createRadialGradient(
 		auraCenterX,
 		auraCenterY,
-		35,
+		25,
 		auraCenterX,
 		auraCenterY,
-		360
+		240
 	);
 	outerAura.addColorStop(0, theme.auraCore);
-	outerAura.addColorStop(0.45, theme.auraMid);
-	outerAura.addColorStop(0.78, theme.secondaryGlow);
+	outerAura.addColorStop(0.5, theme.auraMid);
+	outerAura.addColorStop(0.8, theme.secondaryGlow);
 	outerAura.addColorStop(1, "rgba(0, 0, 0, 0)");
 	ctx.fillStyle = outerAura;
 	ctx.fillRect(0, 0, width, height);
 
-	const rightAura = ctx.createRadialGradient(930, 230, 15, 930, 230, 320);
-	rightAura.addColorStop(0, theme.secondaryGlow);
-	rightAura.addColorStop(1, "rgba(0, 0, 0, 0)");
-	ctx.fillStyle = rightAura;
-	ctx.fillRect(0, 0, width, height);
-
-	// Carte vitrée principale
-	const cardX = 68;
-	const cardY = 62;
-	const cardW = width - 136;
-	const cardH = height - 124;
-
 	ctx.save();
 	ctx.shadowColor = theme.auraMid;
-	ctx.shadowBlur = 35;
-	drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 30);
-	ctx.fillStyle = "rgba(8, 12, 24, 0.78)";
+	ctx.shadowBlur = 24;
+	drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 24);
+	ctx.fillStyle = "rgba(8, 12, 24, 0.82)";
 	ctx.fill();
-	ctx.lineWidth = 2;
+	ctx.lineWidth = 1.5;
 	ctx.strokeStyle = theme.auraMid;
 	ctx.stroke();
 	ctx.restore();
 
-	// Particules d'aura autour de l'avatar
 	drawAuraParticles(ctx, auraCenterX, auraCenterY, theme, success);
 
-	// Anneaux d'aura lumineux autour de l'avatar
-	const avtRadius = 104;
+	// Photo de profil nette (sans flou)
+	const avtRadius = 86;
+
+	ctx.save();
+	ctx.beginPath();
+	ctx.arc(auraCenterX, auraCenterY, avtRadius, 0, Math.PI * 2);
+	ctx.closePath();
+	ctx.clip();
+
+	if (avatarImg) {
+		ctx.fillStyle = "#0b1124";
+		ctx.fillRect(
+			auraCenterX - avtRadius,
+			auraCenterY - avtRadius,
+			avtRadius * 2,
+			avtRadius * 2
+		);
+		drawCoverImage(ctx, avatarImg, auraCenterX, auraCenterY, avtRadius);
+	} else {
+		ctx.fillStyle = "#162038";
+		ctx.fillRect(
+			auraCenterX - avtRadius,
+			auraCenterY - avtRadius,
+			avtRadius * 2,
+			avtRadius * 2
+		);
+		ctx.fillStyle = "#ffffff";
+		ctx.font = "bold 46px Sans";
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+		ctx.fillText(displayNameRaw.slice(0, 2).toUpperCase(), auraCenterX, auraCenterY);
+	}
+	ctx.restore();
+
+	// Anneaux d'aura lumineux autour de la photo
 	ctx.save();
 	ctx.shadowColor = theme.accent;
-	ctx.shadowBlur = 36;
+	ctx.shadowBlur = 22;
 	ctx.beginPath();
-	ctx.arc(auraCenterX, auraCenterY, avtRadius + 16, 0, Math.PI * 2);
+	ctx.arc(auraCenterX, auraCenterY, avtRadius + 12, 0, Math.PI * 2);
 	ctx.strokeStyle = theme.auraMid;
-	ctx.lineWidth = 3;
+	ctx.lineWidth = 2.5;
 	ctx.stroke();
 
 	const ringGrad = ctx.createLinearGradient(
@@ -275,64 +377,32 @@ async function generateAntioutCard({ userName, userId, groupName, avatarUrl, suc
 	ringGrad.addColorStop(1, theme.secondaryHex);
 
 	ctx.beginPath();
-	ctx.arc(auraCenterX, auraCenterY, avtRadius + 6, 0, Math.PI * 2);
+	ctx.arc(auraCenterX, auraCenterY, avtRadius + 4, 0, Math.PI * 2);
 	ctx.strokeStyle = ringGrad;
-	ctx.lineWidth = 5;
+	ctx.lineWidth = 4;
 	ctx.stroke();
 	ctx.restore();
 
-	// Avatar circulaire
-	ctx.save();
-	ctx.beginPath();
-	ctx.arc(auraCenterX, auraCenterY, avtRadius, 0, Math.PI * 2);
-	ctx.closePath();
-	ctx.clip();
-
-	if (loadedAvatar) {
-		ctx.drawImage(
-			loadedAvatar,
-			auraCenterX - avtRadius,
-			auraCenterY - avtRadius,
-			avtRadius * 2,
-			avtRadius * 2
-		);
-	} else {
-		ctx.fillStyle = "#162038";
-		ctx.fillRect(
-			auraCenterX - avtRadius,
-			auraCenterY - avtRadius,
-			avtRadius * 2,
-			avtRadius * 2
-		);
-		ctx.fillStyle = "#ffffff";
-		ctx.font = "bold 56px Sans";
-		ctx.textAlign = "center";
-		ctx.textBaseline = "middle";
-		ctx.fillText((userName || "?").slice(0, 2).toUpperCase(), auraCenterX, auraCenterY);
-	}
-	ctx.restore();
-
-	// Identité sous l'aura
+	// Identité sous la pp
 	ctx.textAlign = "center";
 	ctx.textBaseline = "middle";
 	ctx.fillStyle = "#ffffff";
-	const displayUser = fitText(ctx, userName || "Membre", 360, 28, 18, "bold");
-	ctx.fillText(displayUser, auraCenterX, auraCenterY + avtRadius + 56);
+	const displayUser = fitText(ctx, displayNameRaw, 310, 24, 16, "bold");
+	ctx.fillText(displayUser, auraCenterX, auraCenterY + avtRadius + 40);
 
 	ctx.fillStyle = "#cbd5e1";
-	ctx.font = "16px Sans";
-	ctx.fillText(`UID • ${userId || "Inconnu"}`, auraCenterX, auraCenterY + avtRadius + 88);
+	ctx.font = "14px Sans";
+	ctx.fillText(`UID • ${userId || "Inconnu"}`, auraCenterX, auraCenterY + avtRadius + 66);
 
-	// Colonne droite : Titre avec aura + cartes d'état
-	const colX = 590;
-	const colW = cardX + cardW - colX - 42;
+	// Colonne droite
+	const colX = cardX + 375;
+	const colW = cardX + cardW - colX - 28;
 
 	ctx.textAlign = "left";
 	ctx.textBaseline = "middle";
 
-	// Badge d'aura en haut à droite
 	const pillText = success ? "✦ AURA LOCK • RÉ-AJOUTÉ" : "✦ AURA ALERT • ÉCHEC";
-	drawRoundedRect(ctx, colX, cardY + 38, 280, 40, 20);
+	drawRoundedRect(ctx, colX, cardY + 24, 255, 34, 17);
 	ctx.fillStyle = theme.softBg;
 	ctx.fill();
 	ctx.lineWidth = 1.5;
@@ -341,26 +411,25 @@ async function generateAntioutCard({ userName, userId, groupName, avatarUrl, suc
 
 	ctx.save();
 	ctx.shadowColor = statusGlow;
-	ctx.shadowBlur = 12;
+	ctx.shadowBlur = 10;
 	ctx.fillStyle = success ? "#a7f3d0" : "#fecdd3";
-	ctx.font = "bold 14px Sans";
-	ctx.fillText(pillText, colX + 20, cardY + 58);
+	ctx.font = "bold 13px Sans";
+	ctx.fillText(pillText, colX + 16, cardY + 41);
 	ctx.restore();
 
-	// Titre principal avec lueur d'aura
 	ctx.save();
 	ctx.shadowColor = theme.auraCore;
-	ctx.shadowBlur = 24;
+	ctx.shadowBlur = 18;
 	ctx.fillStyle = "#ffffff";
 	const titleText = fitText(
 		ctx,
 		success ? "AURA SHIELD ACTIVÉ" : "TENTATIVE INTERCEPTÉE",
 		colW,
-		40,
-		28,
+		34,
+		24,
 		"bold"
 	);
-	ctx.fillText(titleText, colX, cardY + 122);
+	ctx.fillText(titleText, colX, cardY + 90);
 	ctx.restore();
 
 	ctx.fillStyle = "#cbd5e1";
@@ -370,39 +439,42 @@ async function generateAntioutCard({ userName, userId, groupName, avatarUrl, suc
 			? "Le membre a voulu quitter mais l'aura du groupe l'a ramené."
 			: "Tentative de départ détectée, ré-ajout bloqué par le compte.",
 		colW,
-		19,
-		14,
+		17,
+		13,
 		"normal"
 	);
-	ctx.fillText(subtitleText, colX, cardY + 166);
+	ctx.fillText(subtitleText, colX, cardY + 124);
 
 	// Bloc 1 : Groupe
-	drawRoundedRect(ctx, colX, cardY + 206, colW, 74, 16);
-	ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+	const b1Y = cardY + 154;
+	const bH = 62;
+	drawRoundedRect(ctx, colX, b1Y, colW, bH, 14);
+	ctx.fillStyle = "rgba(15, 23, 42, 0.75)";
 	ctx.fill();
-	ctx.lineWidth = 1.5;
+	ctx.lineWidth = 1.2;
 	ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
 	ctx.stroke();
 
 	ctx.fillStyle = theme.accent;
-	ctx.font = "bold 13px Sans";
-	ctx.fillText("GROUPE PROTÉGÉ", colX + 22, cardY + 228);
+	ctx.font = "bold 12px Sans";
+	ctx.fillText("GROUPE PROTÉGÉ", colX + 18, b1Y + 20);
 
 	ctx.fillStyle = "#f8fafc";
-	const safeGroup = fitText(ctx, groupName || "Groupe", colW - 44, 22, 16, "bold");
-	ctx.fillText(safeGroup, colX + 22, cardY + 255);
+	const safeGroup = fitText(ctx, displayGroupRaw, colW - 36, 19, 15, "bold");
+	ctx.fillText(safeGroup, colX + 18, b1Y + 43);
 
-	// Bloc 2 : Réaction de l'aura
-	drawRoundedRect(ctx, colX, cardY + 296, colW, 74, 16);
+	// Bloc 2 : Verdict
+	const b2Y = b1Y + bH + 12;
+	drawRoundedRect(ctx, colX, b2Y, colW, bH, 14);
 	ctx.fillStyle = theme.softBg;
 	ctx.fill();
-	ctx.lineWidth = 1.5;
+	ctx.lineWidth = 1.2;
 	ctx.strokeStyle = theme.accent;
 	ctx.stroke();
 
 	ctx.fillStyle = success ? "#6ee7b7" : "#fda4af";
-	ctx.font = "bold 13px Sans";
-	ctx.fillText("VERDICT DE L'AURA", colX + 22, cardY + 318);
+	ctx.font = "bold 12px Sans";
+	ctx.fillText("VERDICT DE L'AURA", colX + 18, b2Y + 20);
 
 	ctx.fillStyle = "#ffffff";
 	const verdictText = fitText(
@@ -410,20 +482,20 @@ async function generateAntioutCard({ userName, userId, groupName, avatarUrl, suc
 		success
 			? "Retour instantané confirmé • Présence maintenue"
 			: "Ré-ajout impossible • Restriction ou blocage actif",
-		colW - 44,
-		20,
-		15,
+		colW - 36,
+		18,
+		14,
 		"bold"
 	);
-	ctx.fillText(verdictText, colX + 22, cardY + 345);
+	ctx.fillText(verdictText, colX + 18, b2Y + 43);
 
 	// Barre inférieure
 	ctx.fillStyle = "#94a3b8";
-	ctx.font = "15px Sans";
+	ctx.font = "13px Sans";
 	ctx.fillText(
 		`✦ ANTI-OUT AURA EDITION   •   STATUT : ${success ? "LOCKED" : "RESTRICTED"}`,
 		colX,
-		cardY + cardH - 32
+		cardY + cardH - 22
 	);
 
 	const tempDir = path.join(__dirname, "cache");
@@ -440,7 +512,7 @@ async function generateAntioutCard({ userName, userId, groupName, avatarUrl, suc
 module.exports = {
 	config: {
 		name: "antiout",
-		version: "3.0",
+		version: "3.4",
 		author: "PEDRI",
 		countDown: 5,
 		role: 1,
@@ -502,7 +574,7 @@ module.exports = {
 		]);
 
 		const groupName = threadInfo?.threadName || threadInfo?.name || "Groupe";
-		const avatarUrl = `https://graph.facebook.com/${leftId}/picture?height=500&width=500&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`;
+		const avatarImg = await fetchUserAvatar(leftId, api, threadInfo);
 
 		let success = false;
 		try {
@@ -518,7 +590,7 @@ module.exports = {
 				userName: name,
 				userId: leftId,
 				groupName,
-				avatarUrl,
+				avatarImg,
 				success
 			});
 
@@ -536,4 +608,4 @@ module.exports = {
 		}
 	}
 };
-					
+								   
