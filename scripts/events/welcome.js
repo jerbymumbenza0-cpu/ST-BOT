@@ -441,8 +441,8 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	const pngPath = path.join(cacheDir, `creator_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
 	fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
 	return pngPath;
-			}
-async function generateWelcomePng({
+					   }
+		async function generateWelcomePng({
 	userID,
 	displayName,
 	threadID,
@@ -620,8 +620,8 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 		await api.sendMessage({ attachment: fs.createReadStream(mediaPath) }, threadID);
 		setTimeout(() => fs.existsSync(mediaPath) && fs.unlinkSync(mediaPath), 5000);
 	}
-}
-async function resolveAdderName(usersData, api, adderID) {
+					 }
+		async function resolveAdderName(usersData, api, adderID) {
 	if (!adderID) return "Inconnu";
 	try {
 		const name = await usersData?.getName?.(adderID);
@@ -637,7 +637,7 @@ async function resolveAdderName(usersData, api, adderID) {
 }
 
 module.exports = {
-	config: { name: "welcome", version: "5.7.2", author: "MR ULTIMATUM", category: "events" },
+	config: { name: "welcome", version: "5.7.3", author: "MR ULTIMATUM", category: "events" },
 	langs: { fr: { welcomeMessage: "Bot opérationnel." } },
 	onStart: async ({ threadsData, message, event, api, usersData }) => {
 		if (event.logMessageType != "log:subscribe") return;
@@ -737,7 +737,7 @@ module.exports = {
 					resolveAdderName(usersData, api, adderID)
 				]);
 
-				const { threadName: resolvedThreadName, threadPhotoBuf, memberIDs, totalMembers, totalAdmins } = meta;
+				const { threadName: resolvedThreadName, threadPhotoBuf, totalMembers, totalAdmins } = meta;
 
 				(async () => {
 					try {
@@ -754,17 +754,19 @@ module.exports = {
 						? getTime("HH:mm")
 						: new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
+				const baseMembers = Math.max(totalMembers - validUsers.length, 0);
+
 				const cards = await Promise.all(
-					validUsers.map(async (user) => {
-						const pos = memberIDs.indexOf(String(user.userFbId)) + 1;
+					validUsers.map(async (user, idx) => {
 						const safeUserName = sanitizeText(user.fullName, "Nouveau membre");
+						const currentMemberNum = totalMembers > 0 ? baseMembers + idx + 1 : idx + 1;
 						const imgPath = await generateWelcomePng({
 							userID: user.userFbId,
 							displayName: safeUserName,
 							threadID,
 							threadName: resolvedThreadName,
 							threadPhotoBuf,
-							memberNumber: pos > 0 ? pos : totalMembers,
+							memberNumber: currentMemberNum,
 							totalMembers,
 							totalAdmins,
 							addedByID: adderID,
@@ -786,10 +788,9 @@ module.exports = {
 						attachment: fs.createReadStream(imgPath)
 					});
 					setTimeout(() => fs.existsSync(imgPath) && fs.unlinkSync(imgPath), 5000);
-					if (i < cards.length - 1) await new Promise((r) => setTimeout(r, 50));
 				}
-			}, 120);
+			}, 80);
 		};
 	}
 };
-							  
+			
