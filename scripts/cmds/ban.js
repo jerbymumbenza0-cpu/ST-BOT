@@ -4,7 +4,7 @@ const moment = require("moment-timezone");
 module.exports = {
 	config: {
 		name: "ban",
-		version: "1.6.0",
+		version: "1.8.0",
 		author: "PEDRI",
 		countDown: 5,
 		role: 1,
@@ -29,7 +29,6 @@ module.exports = {
 			unbannedSuccess: "✅ | Đã bỏ cấm %1 khỏi nhóm!",
 			cantSelfBan: "⚠️ | Bạn không thể tự cấm chính mình!",
 			cantBanBot: "⚠️ | Không thể cấm chính Bot!",
-			cantBanAdmin: "❌ | Bạn không thể cấm quản trị viên nhóm!",
 			cantBanBotAdmin: "🛡️ | Không thể cấm quản trị viên của Bot!",
 			existedBan: "❌ | Người này đã bị cấm từ trước!",
 			noReason: "Không có lý do",
@@ -52,7 +51,6 @@ module.exports = {
 			unbannedSuccess: "✅ | Unbanned %1 from the group!",
 			cantSelfBan: "⚠️ | You cannot ban yourself!",
 			cantBanBot: "⚠️ | You cannot ban the Bot itself!",
-			cantBanAdmin: "❌ | You cannot ban a group administrator!",
 			cantBanBotAdmin: "🛡️ | You cannot ban a Bot Administrator!",
 			existedBan: "❌ | This user is already banned!",
 			noReason: "No reason",
@@ -75,7 +73,6 @@ module.exports = {
 			unbannedSuccess: "✅ | %1 a été débanni du groupe !",
 			cantSelfBan: "⚠️ | Vous ne pouvez pas vous bannir vous-même !",
 			cantBanBot: "⚠️ | Impossible de bannir le Bot lui-même !",
-			cantBanAdmin: "❌ | Vous ne pouvez pas bannir un administrateur du groupe !",
 			cantBanBotAdmin: "🛡️ | Action refusée : vous ne pouvez pas bannir un administrateur du Bot !",
 			existedBan: "❌ | Cet utilisateur est déjà banni !",
 			noReason: "Aucune raison",
@@ -107,7 +104,6 @@ module.exports = {
 			const botID = String(api.getCurrentUserID());
 			const botAdmins = (global.GoatBot?.config?.adminBot || []).map(String);
 
-			// Récupération en temps réel des infos du groupe via l'API Facebook
 			let threadInfo = null;
 			try {
 				threadInfo = await api.getThreadInfo(threadID);
@@ -118,13 +114,12 @@ module.exports = {
 			const threadData = await threadsData.get(threadID);
 			const members = threadData?.members || [];
 
-			// Liste à jour des administrateurs du groupe
 			const rawAdminIDs = threadInfo?.adminIDs || threadData?.adminIDs || [];
 			const adminIDs = (Array.isArray(rawAdminIDs) ? rawAdminIDs : []).map(item =>
 				String(typeof item === "object" && item !== null ? item.id : item)
 			);
+			const isBotAdmin = adminIDs.includes(botID);
 
-			// Liste à jour des participants présents dans le groupe
 			const currentParticipants = new Set(
 				(
 					threadInfo?.participantIDs ||
@@ -136,7 +131,6 @@ module.exports = {
 			let dataBanned = await threadsData.get(threadID, "data.banned_ban", []);
 			if (!Array.isArray(dataBanned)) dataBanned = [];
 
-			// Récupérer le nom d'un membre
 			const getUserName = async (uid) => {
 				const id = String(uid);
 				const member = Array.isArray(members)
@@ -151,7 +145,6 @@ module.exports = {
 				);
 			};
 
-			// Extraire l'UID cible
 			const getTarget = async (index = 0) => {
 				const arg = args[index];
 
@@ -205,7 +198,7 @@ module.exports = {
 				if (!dataBanned.length)
 					return message.reply(getLang("noData"));
 
-				if (!adminIDs.includes(botID))
+				if (!isBotAdmin)
 					return message.reply(getLang("needAdmin"));
 
 				for (const user of dataBanned) {
@@ -306,38 +299,45 @@ module.exports = {
 			if (target === botID)
 				return message.reply(getLang("cantBanBot"));
 
-			// Les administrateurs du bot sont intouchables
 			if (botAdmins.includes(target))
 				return message.reply(getLang("cantBanBotAdmin"));
 
-			if (adminIDs.includes(target))
-				return message.reply(getLang("cantBanAdmin"));
-
-			const alreadyBanned = dataBanned.find(
+			const existingIndex = dataBanned.findIndex(
 				item => String(item.id) === target
 			);
-
-			if (alreadyBanned)
-				return message.reply(getLang("existedBan"));
 
 			const name = await getUserName(target);
 			const timeZone = global.GoatBot?.config?.timeZone || "UTC";
 			const time = moment().tz(timeZone).format("HH:mm:ss DD/MM/YYYY");
-
-			dataBanned.push({
+			const banEntry = dataBanned[existingIndex] || {
 				id: target,
 				time,
 				reason: reason || getLang("noReason")
-			});
+			};
 
-			await threadsData.set(threadID, dataBanned, "data.banned_ban");
-			await message.reply(getLang("bannedSuccess", name));
+			if (existingIndex === -1) {
+				dataBanned.push(banEntry);
+				await threadsData.set(threadID, dataBanned, "data.banned_ban");
+				await message.reply(getLang("bannedSuccess", name));
+			} else if (!currentParticipants.has(target) || !isBotAdmin) {
+				return message.reply(getLang("existedBan"));
+			}
 
-			// Si la personne bannie est présente et que le bot est admin, kick immédiat
 			if (currentParticipants.has(target)) {
-				if (adminIDs.includes(botID)) {
+				if (isBotAdmin) {
 					try {
 						await api.removeUserFromGroup(target, threadID);
+						if (existingIndex !== -1) {
+							await message.send(
+								getLang(
+									"bannedKick",
+									name,
+									target,
+									banEntry.reason || getLang("noReason"),
+									banEntry.time || time
+								)
+							);
+						}
 					} catch (err) {
 						console.error("BAN KICK ERROR:", err);
 						await message.send(getLang("needAdmin"));
@@ -364,6 +364,8 @@ module.exports = {
 		message
 	}) {
 		const threadID = event.threadID;
+		if (!threadID) return;
+
 		const botID = String(api.getCurrentUserID());
 		const botAdmins = (global.GoatBot?.config?.adminBot || []).map(String);
 
@@ -371,7 +373,7 @@ module.exports = {
 		if (!Array.isArray(dataBanned) || !dataBanned.length)
 			return;
 
-		// Cas 1 : Un utilisateur est ajouté au groupe
+		// Cas 1 : Un membre rejoint ou est ajouté au groupe
 		if (event.logMessageType === "log:subscribe") {
 			const usersAdded = event.logMessageData?.addedParticipants || [];
 			const bannedAdded = usersAdded.filter(user => {
@@ -421,14 +423,20 @@ module.exports = {
 			return;
 		}
 
-		// Cas 2 : Changement d'administrateur -> si le bot vient d'être nommé admin,
+		// Cas 2 : Changement d'admin / événement de groupe -> si le bot est admin,
 		// il expulse immédiatement tout membre banni déjà présent dans le groupe
-		if (event.logMessageType === "log:thread-admins") {
+		if (event.logMessageType && event.logMessageType.startsWith("log:")) {
 			const logData = event.logMessageData || {};
-			const targetID = String(logData.TARGET_ID || "");
-			const eventType = logData.ADMIN_EVENT;
+			const adminEvent = logData.ADMIN_EVENT || logData.admin_event || "";
+			const rawTarget =
+				logData.TARGET_ID ||
+				logData.targetID ||
+				logData.target_id ||
+				logData.participantIDs ||
+				"";
 
-			if (eventType !== "add_admin" || targetID !== botID)
+			// Si c'est un retrait d'admin sur le bot, on ne fait rien
+			if (adminEvent === "remove_admin" && String(rawTarget) === botID)
 				return;
 
 			let threadInfo = null;
@@ -443,6 +451,22 @@ module.exports = {
 			);
 			if (!adminIDs.includes(botID))
 				return;
+
+			// Met à jour la liste des admins en cache pour éviter d'agir plusieurs fois sur d'autres logs
+			const prevAdmins = await threadsData.get(threadID, "adminIDs", []);
+			const prevAdminSet = new Set(
+				(Array.isArray(prevAdmins) ? prevAdmins : []).map(item =>
+					String(typeof item === "object" && item !== null ? item.id : item)
+				)
+			);
+
+			const wasBotAdminBefore = prevAdminSet.has(botID);
+			const isAdminLog = event.logMessageType === "log:thread-admins" || Boolean(adminEvent);
+
+			if (!isAdminLog && wasBotAdminBefore)
+				return;
+
+			await threadsData.set(threadID, adminIDs, "adminIDs");
 
 			const participants = (threadInfo?.participantIDs || []).map(String);
 
@@ -474,4 +498,4 @@ module.exports = {
 		}
 	}
 };
-					   
+						
