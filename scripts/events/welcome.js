@@ -113,11 +113,37 @@ async function getAvatarBuffer(userID, forceFresh = false) {
 	return buf;
 }
 
-async function resolveThreadMeta(threadID, threadData = null, api = null) {
+function extractMemberIDs(merged, info) {
+	const rawList =
+		(Array.isArray(info?.participantIDs) && info.participantIDs.length ? info.participantIDs : null) ||
+		(Array.isArray(merged?.members) && merged.members.length ? merged.members : null) ||
+		(Array.isArray(merged?.participantIDs) && merged.participantIDs.length ? merged.participantIDs : null) ||
+		(Array.isArray(info?.userInfo) && info.userInfo.length ? info.userInfo.map((u) => u.id || u.userID) : null) ||
+		[];
+
+	return [...new Set(rawList.map((item) => (typeof item === "object" && item !== null ? item.id || item.userID || item.userFbId : item)).filter(Boolean).map(String))];
+}
+
+function extractAdminIDs(merged, info) {
+	const rawAdmins =
+		(Array.isArray(info?.adminIDs) && info.adminIDs.length ? info.adminIDs : null) ||
+		(Array.isArray(merged?.adminIDs) && merged.adminIDs.length ? merged.adminIDs : null) ||
+		[];
+
+	return [...new Set(rawAdmins.map((a) => (typeof a === "object" && a !== null ? a.id || a.userID || a.fbid : a)).filter(Boolean).map(String))];
+}
+
+async function resolveThreadMeta(threadID, threadData = null, api = null, forceRefreshInfo = false) {
 	let info = null;
+	const existingMembers = extractMemberIDs(threadData, null);
+	const existingAdmins = extractAdminIDs(threadData, null);
+
 	const needsInfo =
+		forceRefreshInfo ||
 		!threadData?.threadName ||
 		!threadData?.name ||
+		existingMembers.length === 0 ||
+		existingAdmins.length === 0 ||
 		(!threadData?.imageSrc && !threadData?.threadImage && !threadData?.icon && !threadData?.data?.imageSrc);
 
 	if (needsInfo && typeof api?.getThreadInfo === "function") {
@@ -127,6 +153,9 @@ async function resolveThreadMeta(threadID, threadData = null, api = null) {
 	const merged = { ...(info || {}), ...(threadData || {}) };
 	const rawName = merged.threadName || merged.name || info?.threadName || info?.name || "Groupe";
 	const cleanName = sanitizeText(rawName, "Groupe");
+
+	const memberIDs = extractMemberIDs(merged, info);
+	const adminIDs = extractAdminIDs(merged, info);
 
 	const cacheKey = `thread_${String(threadID)}`;
 	let photoBuf = avatarCache.get(cacheKey) || null;
@@ -161,7 +190,16 @@ async function resolveThreadMeta(threadID, threadData = null, api = null) {
 		}
 	}
 
-	return { threadName: cleanName, threadPhotoBuf: photoBuf, threadInfo: info, mergedThread: merged };
+	return {
+		threadName: cleanName,
+		threadPhotoBuf: photoBuf,
+		threadInfo: info,
+		mergedThread: merged,
+		memberIDs,
+		adminIDs,
+		totalMembers: memberIDs.length,
+		totalAdmins: adminIDs.length
+	};
 }
 
 function sanitizeText(str, fallback = "") {
@@ -237,7 +275,8 @@ function drawDecoratedBackdrop(ctx, w, h, { bgStart, bgMid, bgEnd, nebulaA, nebu
 		ctx.lineTo(nodes[b][0], nodes[b][1]);
 		ctx.stroke();
 	}
-	for (const [nx, ny] of nodes) {		ctx.fillStyle = accent;
+	for (const [nx, ny] of nodes) {
+		ctx.fillStyle = accent;
 		ctx.beginPath();
 		ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
 		ctx.fill();
@@ -313,15 +352,18 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
 	const marque = BOT_GALAXY_MARQUES[Math.floor(Math.random() * BOT_GALAXY_MARQUES.length)];
 
-	let botImg = null;
-	let devImg = null;
-	let groupImg = null;
-	try { botImg = await loadImage(await getAvatarBuffer(botID, false)); } catch (_) {}
-	try { devImg = await loadImage(await getAvatarBuffer(creatorID, false)); } catch (_) {}
-	try {
-		const gBuf = threadPhotoBuf || await getAvatarBuffer(threadID, false);
-		if (gBuf) groupImg = await loadImage(gBuf);
-	} catch (_) {}
+	const [botImg, devImg, groupImg] = await Promise.all([
+		getAvatarBuffer(botID, false).then((b) => (b ? loadImage(b) : null)).catch(() => null),
+		getAvatarBuffer(creatorID, false).then((b) => (b ? loadImage(b) : null)).catch(() => null),
+		(async () => {
+			try {
+				const gBuf = threadPhotoBuf || (await getAvatarBuffer(threadID, false));
+				return gBuf ? await loadImage(gBuf) : null;
+			} catch (_) {
+				return null;
+			}
+		})()
+	]);
 
 	const canvas = createCanvas(w, h);
 	const ctx = canvas.getContext("2d");
@@ -354,7 +396,7 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	ctx.textAlign = "left";
 	ctx.fillStyle = "#ffffff";
 	ctx.fillText(
-		fitSingleLine(ctx, `GROUPE : ${sanitizeText(threadName, "Groupe")}`, 650, "bold 18px Sans"),
+		fitSingleLine(ctx, sanitizeText(threadName, "Groupe"), 650, "bold 18px Sans"),
 		220,
 		64
 	);
@@ -399,8 +441,8 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	const pngPath = path.join(cacheDir, `creator_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`);
 	fs.writeFileSync(pngPath, canvas.toBuffer("image/png"));
 	return pngPath;
-					}
-					   async function generateWelcomePng({
+			}
+async function generateWelcomePng({
 	userID,
 	displayName,
 	threadID,
@@ -420,18 +462,20 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 
 	const palette = WELCOME_PALETTES[Math.floor(Math.random() * WELCOME_PALETTES.length)];
 
-	let threadImg = null;
-	let userImg = null;
-	let adderImg = null;
-
-	try {
-		const gBuf = threadPhotoBuf || await getAvatarBuffer(threadID, false);
-		if (gBuf) threadImg = await loadImage(gBuf);
-	} catch (_) {}
-	try { userImg = await loadImage(await getAvatarBuffer(userID, true)); } catch (_) {}
-	if (addedByID) {
-		try { adderImg = await loadImage(await getAvatarBuffer(addedByID, false)); } catch (_) {}
-	}
+	const [threadImg, userImg, adderImg] = await Promise.all([
+		(async () => {
+			try {
+				const gBuf = threadPhotoBuf || (await getAvatarBuffer(threadID, false));
+				return gBuf ? await loadImage(gBuf) : null;
+			} catch (_) {
+				return null;
+			}
+		})(),
+		getAvatarBuffer(userID, false).then((b) => (b ? loadImage(b) : null)).catch(() => null),
+		addedByID
+			? getAvatarBuffer(addedByID, false).then((b) => (b ? loadImage(b) : null)).catch(() => null)
+			: Promise.resolve(null)
+	]);
 
 	const canvas = createCanvas(w, h);
 	const ctx = canvas.getContext("2d");
@@ -476,7 +520,9 @@ async function generateCreatorPng({ botID, creatorID, creatorName, botName, thre
 	drawRoundRect(ctx, adderBoxX, adderBoxY, adderBoxW, adderBoxH, 13);
 	ctx.stroke();
 
-	drawCircleAvatar(ctx, adderImg, adderBoxX + 26, adderBoxY + adderBoxH / 2, 17, palette.ring, 2, true);	ctx.textAlign = "left";
+	drawCircleAvatar(ctx, adderImg, adderBoxX + 26, adderBoxY + adderBoxH / 2, 17, palette.ring, 2, true);
+
+	ctx.textAlign = "left";
 	ctx.fillStyle = palette.accent;
 	ctx.font = "bold 10px Sans";
 	ctx.fillText("AJOUTÉ PAR", adderBoxX + 50, adderBoxY + 18);
@@ -535,20 +581,23 @@ function buildStylishIntroMessage(prefix) {
 }
 
 async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefix) {
-	await api.sendMessage(buildStylishIntroMessage(prefix), threadID);
-	const creatorName = await getCreatorName(usersData, api);
-	const botID = api.getCurrentUserID();
-	const botName = getConfiguredBotName();
-
 	let tData = null;
 	try {
 		tData = await threadsData?.get?.(threadID);
 	} catch (_) {}
 
-	const { threadName, threadPhotoBuf } = await resolveThreadMeta(threadID, tData, api).catch(() => ({
-		threadName: "Groupe",
-		threadPhotoBuf: null
-	}));
+	const [creatorName, meta] = await Promise.all([
+		getCreatorName(usersData, api),
+		resolveThreadMeta(threadID, tData, api, true).catch(() => ({
+			threadName: "Groupe",
+			threadPhotoBuf: null
+		}))
+	]);
+
+	const botID = api.getCurrentUserID();
+	const botName = getConfiguredBotName();
+
+	const introPromise = api.sendMessage(buildStylishIntroMessage(prefix), threadID);
 
 	let mediaPath = null;
 	try {
@@ -558,21 +607,37 @@ async function sendBotAddedSequence(api, usersData, threadsData, threadID, prefi
 			creatorName,
 			botName,
 			threadID,
-			threadName,
-			threadPhotoBuf
+			threadName: meta.threadName,
+			threadPhotoBuf: meta.threadPhotoBuf
 		});
 	} catch (err) {
 		console.error("Creator card error:", err.message);
 	}
 
+	await introPromise;
+
 	if (mediaPath) {
 		await api.sendMessage({ attachment: fs.createReadStream(mediaPath) }, threadID);
-		setTimeout(() => fs.existsSync(mediaPath) && fs.unlinkSync(mediaPath), 6000);
+		setTimeout(() => fs.existsSync(mediaPath) && fs.unlinkSync(mediaPath), 5000);
 	}
+}
+async function resolveAdderName(usersData, api, adderID) {
+	if (!adderID) return "Inconnu";
+	try {
+		const name = await usersData?.getName?.(adderID);
+		if (name && name !== "Unknown" && !String(name).startsWith("User ")) {
+			return sanitizeText(name, "Inconnu");
+		}
+	} catch (_) {}
+	try {
+		const uInfo = await api?.getUserInfo?.(adderID);
+		if (uInfo?.[adderID]?.name) return sanitizeText(uInfo[adderID].name, "Inconnu");
+	} catch (_) {}
+	return "Inconnu";
 }
 
 module.exports = {
-	config: { name: "welcome", version: "5.6.0", author: "MR ULTIMATUM", category: "events" },
+	config: { name: "welcome", version: "5.7.2", author: "MR ULTIMATUM", category: "events" },
 	langs: { fr: { welcomeMessage: "Bot opérationnel." } },
 	onStart: async ({ threadsData, message, event, api, usersData }) => {
 		if (event.logMessageType != "log:subscribe") return;
@@ -582,49 +647,62 @@ module.exports = {
 			const { nickNameBot, threadApproval } = getBotConfig();
 			const prefix = global.utils.getPrefix(threadID);
 			const addedParticipants = event.logMessageData.addedParticipants;
+			const botID = api.getCurrentUserID();
 
-			// Le bot vient d'être ajouté au groupe : changement de pseudo.
-			if (addedParticipants.some((u) => u.userFbId == api.getCurrentUserID())) {
-				if (nickNameBot && typeof api.changeNickname === "function") {
-					try {
-						await api.changeNickname(String(nickNameBot), threadID, api.getCurrentUserID());
-					} catch (err) {
-						console.error("Welcome: impossible de changer le pseudo du bot :", err.message);
-					}
-				}
+			// Le bot vient d'être ajouté au groupe : envoi rapide.
+			if (addedParticipants.some((u) => u.userFbId == botID)) {
+				const nicknamePromise =
+					nickNameBot && typeof api.changeNickname === "function"
+						? api.changeNickname(String(nickNameBot), threadID, botID).catch((err) => {
+								console.error("Welcome: impossible de changer le pseudo du bot :", err.message);
+						  })
+						: Promise.resolve();
 
 				if (threadApproval?.enable) {
 					const autoApproved = threadApproval.autoApprovedThreads?.includes(threadID);
 					await threadsData.set(threadID, { approved: Boolean(autoApproved) });
 
 					if (!autoApproved) {
-						if (threadApproval.adminNotificationThreads?.length && threadApproval.sendNotifications !== false) {
-							setTimeout(async () => {
-								try {
-									const info = await api.getThreadInfo(threadID).catch(() => ({}));
-									const addedBy = event.author ? await usersData.getName(event.author) : "Unknown";
-									const msg = `🔔 BOT ADDED TO NEW THREAD 🔔\n\n📋 Name: ${info.threadName || "Unknown"}\n🆔 ID: ${threadID}\n👤 By: ${addedBy}\n👥 Members: ${info.participantIDs?.length || 0}\n⏰ ${new Date().toLocaleString()}\n\n⚠️ Not approved. Use "${prefix}mthread".`;
-									for (const notifyID of threadApproval.adminNotificationThreads) {
-										await api.sendMessage(msg, notifyID).catch(() => {});
-									}
-								} catch (_) {}
-							}, 1500);
-						}
+						await nicknamePromise;
 
-						if (threadApproval.sendThreadMessage !== false) {
-							setTimeout(() => {
-								api.sendMessage(`⚠️ Ce groupe n'est pas encore approuvé. Tapez "${prefix}help" après approbation.`, threadID).catch(() => {});
-							}, 2500);
-						}
+						const notifyPromise =
+							threadApproval.adminNotificationThreads?.length && threadApproval.sendNotifications !== false
+								? (async () => {
+										try {
+											const [info, addedBy] = await Promise.all([
+												api.getThreadInfo(threadID).catch(() => ({})),
+												event.author ? resolveAdderName(usersData, api, event.author) : Promise.resolve("Unknown")
+											]);
+											const msg = `🔔 BOT ADDED TO NEW THREAD 🔔\n\n📋 Name: ${info.threadName || "Unknown"}\n🆔 ID: ${threadID}\n👤 By: ${addedBy}\n👥 Members: ${info.participantIDs?.length || 0}\n⏰ ${new Date().toLocaleString()}\n\n⚠️ Not approved. Use "${prefix}mthread".`;
+											await Promise.all(
+												threadApproval.adminNotificationThreads.map((notifyID) =>
+													api.sendMessage(msg, notifyID).catch(() => {})
+												)
+											);
+										} catch (_) {}
+								  })()
+								: Promise.resolve();
+
+						const threadMsgPromise =
+							threadApproval.sendThreadMessage !== false
+								? api
+										.sendMessage(`⚠️ Ce groupe n'est pas encore approuvé. Tapez "${prefix}help" après approbation.`, threadID)
+										.catch(() => {})
+								: Promise.resolve();
+
+						await Promise.all([notifyPromise, threadMsgPromise]);
 						return null;
 					}
 				}
 
-				setTimeout(() => sendBotAddedSequence(api, usersData, threadsData, threadID, prefix).catch(console.error), 250);
+				await Promise.all([
+					nicknamePromise,
+					sendBotAddedSequence(api, usersData, threadsData, threadID, prefix)
+				]);
 				return null;
 			}
 
-			// Accueil des nouveaux membres : carte et message conservés.
+			// Accueil des nouveaux membres : infos groupe fiables + envoi rapide.
 			if (!global.temp.welcomeEvent[threadID]) {
 				global.temp.welcomeEvent[threadID] = { joinTimeout: null, dataAddedParticipants: [] };
 			}
@@ -633,83 +711,85 @@ module.exports = {
 
 			global.temp.welcomeEvent[threadID].joinTimeout = setTimeout(async () => {
 				const threadData = await threadsData.get(threadID);
-				if (threadData.settings?.sendWelcomeMessage === false) return;
+				if (threadData?.settings?.sendWelcomeMessage === false) {
+					delete global.temp.welcomeEvent[threadID];
+					return;
+				}
 
-				const banned = threadData.data?.banned_ban || [];
+				const banned = threadData?.data?.banned_ban || [];
 				const validUsers = (global.temp.welcomeEvent[threadID]?.dataAddedParticipants || [])
 					.filter((u) => !banned.some((b) => b.id == u.userFbId));
 
 				delete global.temp.welcomeEvent[threadID];
 				if (!validUsers.length) return;
 
-				const {
-					threadName: resolvedThreadName,
-					threadPhotoBuf,
-					threadInfo,
-					mergedThread
-				} = await resolveThreadMeta(threadID, threadData, api).catch(() => ({
-					threadName: sanitizeText(threadData.threadName, "Groupe"),
-					threadPhotoBuf: null,
-					threadInfo: null,
-					mergedThread: threadData
-				}));
-
-				const membersList = mergedThread.members || threadInfo?.participantIDs || [];
-				const totalMembers = membersList.length;
-				let totalAdmins = Array.isArray(mergedThread.adminIDs) ? mergedThread.adminIDs.length : 0;
-				if (!totalAdmins && Array.isArray(threadInfo?.adminIDs)) {
-					totalAdmins = threadInfo.adminIDs.length;
-				}
-
 				const adderID = event.author ? String(event.author) : null;
-				let addedByName = "Inconnu";
-				if (adderID) {
-					addedByName = await usersData.getName(adderID).catch(() => "Inconnu");
-					if (!addedByName || addedByName === "Unknown") {
-						const uInfo = await api.getUserInfo(adderID).catch(() => null);
-						addedByName = uInfo?.[adderID]?.name || "Inconnu";
-					}
-				}
 
-				try {
-					const today = new Date().toISOString().split("T")[0];
-					threadData.data = threadData.data || {};
-					threadData.data.dailyJoinStats = threadData.data.dailyJoinStats || {};
-					threadData.data.dailyJoinStats[today] = (threadData.data.dailyJoinStats[today] || 0) + validUsers.length;
-					await threadsData.set(threadID, { data: threadData.data });
-				} catch (_) {}
+				const [meta, addedByName] = await Promise.all([
+					resolveThreadMeta(threadID, threadData, api, true).catch(() => ({
+						threadName: sanitizeText(threadData?.threadName, "Groupe"),
+						threadPhotoBuf: null,
+						memberIDs: [],
+						adminIDs: [],
+						totalMembers: 0,
+						totalAdmins: 0
+					})),
+					resolveAdderName(usersData, api, adderID)
+				]);
 
-				const timeString = typeof getTime === "function"
-					? getTime("HH:mm")
-					: new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+				const { threadName: resolvedThreadName, threadPhotoBuf, memberIDs, totalMembers, totalAdmins } = meta;
 
-				for (let i = 0; i < validUsers.length; i++) {
-					const user = validUsers[i];
-					const pos = membersList.indexOf(user.userFbId) + 1;
-					const safeUserName = sanitizeText(user.fullName, "Nouveau membre");
-					const imgPath = await generateWelcomePng({
-						userID: user.userFbId,
-						displayName: safeUserName,
-						threadID,
-						threadName: resolvedThreadName,
-						threadPhotoBuf,
-						memberNumber: pos > 0 ? pos : totalMembers,
-						totalMembers,
-						totalAdmins,
-						addedByID: adderID,
-						addedByName,
-						timeString
-					});
+				(async () => {
+					try {
+						const today = new Date().toISOString().split("T")[0];
+						const nextData = { ...(threadData?.data || {}) };
+						nextData.dailyJoinStats = { ...(nextData.dailyJoinStats || {}) };
+						nextData.dailyJoinStats[today] = (nextData.dailyJoinStats[today] || 0) + validUsers.length;
+						await threadsData.set(threadID, { data: nextData });
+					} catch (_) {}
+				})();
 
+				const timeString =
+					typeof getTime === "function"
+						? getTime("HH:mm")
+						: new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+				const cards = await Promise.all(
+					validUsers.map(async (user) => {
+						const pos = memberIDs.indexOf(String(user.userFbId)) + 1;
+						const safeUserName = sanitizeText(user.fullName, "Nouveau membre");
+						const imgPath = await generateWelcomePng({
+							userID: user.userFbId,
+							displayName: safeUserName,
+							threadID,
+							threadName: resolvedThreadName,
+							threadPhotoBuf,
+							memberNumber: pos > 0 ? pos : totalMembers,
+							totalMembers,
+							totalAdmins,
+							addedByID: adderID,
+							addedByName,
+							timeString
+						});
+
+						return {
+							safeUserName,
+							imgPath
+						};
+					})
+				);
+
+				for (let i = 0; i < cards.length; i++) {
+					const { safeUserName, imgPath } = cards[i];
 					await message.send({
 						body: `Bienvenue ${safeUserName} dans le groupe.`,
 						attachment: fs.createReadStream(imgPath)
 					});
-
-					setTimeout(() => fs.existsSync(imgPath) && fs.unlinkSync(imgPath), 6000);
-					if (i < validUsers.length - 1) await new Promise((r) => setTimeout(r, 200));
+					setTimeout(() => fs.existsSync(imgPath) && fs.unlinkSync(imgPath), 5000);
+					if (i < cards.length - 1) await new Promise((r) => setTimeout(r, 50));
 				}
-			}, 350);
+			}, 120);
 		};
 	}
 };
+							  
