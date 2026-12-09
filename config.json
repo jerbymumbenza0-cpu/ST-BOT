@@ -244,13 +244,13 @@
     "enable": true,
     "provider": "openrouter",
     "openrouter": {
-      "apiKey": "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",
+      "apiKey": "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",
       "model": "openrouter/free",
       "temperature": 0.45,
       "maxTokens": 4000
     },
     "gemini": {
-      "apiKey": "",
+      "apiKey": "AQ.Ab8RN6LExdr6mZ_WsJ116fDfJQL5DzrvVPsCxkhjAX-i9j1RLw",
       "model": "gemini-2.5-flash",
       "temperature": 0.45,
       "maxTokens": 4000
@@ -262,8 +262,8 @@
       "maxTokens": 1024
     },
         "stfree": {
-      "accountId": "",
-      "apiToken": "",
+      "accountId": "5c3adbceac2ce10d1951d0eadcd4d1e5",
+      "apiToken": "cfut_cB26ZJVqMTaeR91MX6zS7XcN5JGjSyZE1fr8ey0Wf32b0050",
       "model": "@cf/openai/gpt-oss-120b"
   },
     "maxToolRounds": 6,
