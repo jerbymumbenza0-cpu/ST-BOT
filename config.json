@@ -265,7 +265,6 @@
       "accountId": "",
       "apiToken": "",
       "model": "@cf/openai/gpt-oss-120b"
-    }
   },
     "maxToolRounds": 6,
     "maxProjectContextChars": 60000,
