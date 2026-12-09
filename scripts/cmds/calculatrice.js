@@ -23,7 +23,7 @@ function getWolframKey() {
 module.exports = {
   config: {
     name: "Calculatrice",
-    aliases: ["calc", "math"],
+    aliases: ["math", "calc"],
     version: "1.0",
     author: "Assistant",
     countDown: 5,
