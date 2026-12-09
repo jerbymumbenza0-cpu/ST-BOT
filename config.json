@@ -256,7 +256,7 @@
       "maxTokens": 4000
     },
     "groq": {
-      "apiKey": "",
+      "apiKey": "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",
       "model": "qwen/qwen3-32b",
       "temperature": 0.6,
       "maxTokens": 1024
