@@ -240,43 +240,33 @@
     "devicePath": "database/e2ee-device.json",
     "notes": "Chiffrement de bout en bout (E2EE / Labyrinth) pour Messenger. Passez enable sur true pour l'activer. saveType : 'memory' (clés de périphérique perdues au redémarrage — rapide, sans fichier), 'path' (persiste les clés d'identité du périphérique dans devicePath — survit aux redémarrages, recommandé en production). devicePath n'est utilisé que lorsque saveType est 'path'. Calqué sur le bloc database."
   },
-  "stai": {
+    "stai": {
     "enable": true,
-    "provider": "gemini",
-    "gemini": {
-      "apiKey": "AQ.Ab8RN6LpRBIyOvTPMGW4NLAspfAFdeLIm64s9YYDPg-MEKlQxA",
-      "model": "gemini-3.8-flash",
-      "temperature": 0.45,
-      "maxTokens": 4000,
-      "notes": "Fournisseur Google Gemini direct (Google AI Studio). Clé API commençant par AIza... depuis aistudio.google.com."
-    },
+    "provider": "openrouter",
     "openrouter": {
-      "apiKey": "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",
+      "apiKey": "",
       "model": "openrouter/free",
-      "siteUrl": "https://github.com/sheikhtamimlover/ST-BOT",
-      "title": "STAI",
       "temperature": 0.45,
-      "maxTokens": 4000,
-      "reasoningEffort": "medium",
-      "notes": "Fournisseur OpenRouter : obtenez une clé API sur openrouter.ai. Le modèle peut être n'importe quel ID de modèle OpenRouter, ex. : google/gemini-2.5-flash, openai/gpt-oss-120b, anthropic/claude-3.5-sonnet, etc."
+      "maxTokens": 4000
+    },
+    "gemini": {
+      "apiKey": "",
+      "model": "gemini-2.5-flash",
+      "temperature": 0.45,
+      "maxTokens": 4000
     },
     "groq": {
       "apiKey": "",
       "model": "qwen/qwen3-32b",
       "temperature": 0.6,
-      "maxTokens": 1024,
-      "topP": 0.95,
-      "reasoningEffort": "default",
-      "notes": "Fournisseur Groq : obtenez une clé API sur console.groq.com. Inférence rapide. Offre gratuite : limite de 6000 TPM — maxProjectContextChars et maxMemoryMessages sont maintenus bas. Exemples de modèles : qwen/qwen3-32b, llama-3.3-70b-versatile, mixtral-8x7b-32768, gemma2-9b-it. Passez au niveau Dev pour des limites plus élevées.",
-      "maxProjectContextChars": 2000,
-      "maxMemoryMessages": 3
+      "maxTokens": 1024
     },
-    "stfree": {
-      "model": "@cf/openai/gpt-oss-120b",
-      "accountId": "5c0a9ed030088152674e7d33fb7476bc",
-      "apiToken": "2shi71LLxWwN8o9eLpXrtB6dl19R_jBtpXjd63Lr",
-      "notes": "Fournisseur StFree : offre gratuite Cloudflare Workers AI. accountId : votre ID de compte Cloudflare. apiToken : votre jeton API Cloudflare avec la permission AI. Exemples de modèles : @cf/openai/gpt-oss-120b, @cf/meta/llama-3.1-8b-instruct, @cf/google/gemma-7b-it."
-    },
+        "stfree": {
+      "accountId": "",
+      "apiToken": "",
+      "model": "@cf/openai/gpt-oss-120b"
+    }
+  },
     "maxToolRounds": 6,
     "maxProjectContextChars": 60000,
     "maxFileChars": 52000,
