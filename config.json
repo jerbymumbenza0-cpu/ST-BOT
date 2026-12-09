@@ -251,7 +251,7 @@
       "notes": "Fournisseur Google Gemini direct (Google AI Studio). Clé API commençant par AIza... depuis aistudio.google.com."
     },
     "openrouter": {
-      "apiKey": "",
+      "apiKey": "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",
       "model": "openrouter/free",
       "siteUrl": "https://github.com/sheikhtamimlover/ST-BOT",
       "title": "STAI",
