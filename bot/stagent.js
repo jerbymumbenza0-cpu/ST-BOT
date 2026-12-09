@@ -15,7 +15,7 @@ const DEFAULT_CONFIG = {
   provider: "openrouter",
   openrouter: {
     apiKey: "",
-    model: "google/gemini-3.8-flash",
+    model: "openrouter/free",
     siteUrl: "https://github.com/sheikhtamimlover/ST-BOT",
     title: "STAI",
     temperature: 0.45,
@@ -33,7 +33,7 @@ const DEFAULT_CONFIG = {
   },
   gemini: {
     apiKey: "",
-    model: "gemini-3.8-flash",
+    model: "gemini-2.5-flash",
     temperature: 0.45,
     maxTokens: 4000
   },
@@ -69,13 +69,15 @@ function getAgentConfig() {
   }
   return merged;
 }
+
 async function callGeminiProvider(geminiCfg, messages, systemPrompt = "") {
   const apiKey = (geminiCfg?.apiKey || process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
     throw new Error("Missing Gemini API key in config.stai.gemini.apiKey");
   }
 
-  const model = (geminiCfg?.model || "gemini-2.5-flash").trim();
+  const rawModel = (geminiCfg?.model || "gemini-2.5-flash").trim();
+  const model = rawModel === "gemini-3.8-flash" ? "gemini-2.5-flash" : rawModel;
   const temperature = typeof geminiCfg?.temperature === "number" ? geminiCfg.temperature : 0.45;
   const maxOutputTokens = typeof geminiCfg?.maxTokens === "number" ? geminiCfg.maxTokens : 4000;
 
@@ -119,9 +121,8 @@ async function callGeminiProvider(geminiCfg, messages, systemPrompt = "") {
     throw new Error("Gemini returned an empty response");
   }
   return text;
-}
-
-function truncate(text, max) {
+      }
+  function truncate(text, max) {
   text = String(text || "");
   if (text.length <= max) return text;
   return text.slice(0, max) + `\n...[truncated ${text.length - max} chars]`;
@@ -142,10 +143,6 @@ function workspacePath(input) {
 
 function relativePath(abs) {
   return normalizeSlash(path.relative(WORKDIR, abs));
-}
-
-function escapeRegExp(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function extractPathRefs(text) {
@@ -249,8 +246,7 @@ function redactSecrets(value, depth = 0) {
     }
   }
   return out;
-}
-
+  }
 function redactSensitiveText(relPath, content) {
   const rel = String(relPath || "").toLowerCase();
   if (!/(config|account|cookie|fbstate|state|session|token|secret|password|credential)/.test(rel)) {
@@ -288,7 +284,7 @@ function formatStaiError(err) {
     if (status === 401 || status === 403) {
       return [
         `STAI provider error ${status}${statusText}: API key was rejected.`,
-        "Check config.stai.apiKey or OPENROUTER_API_KEY, then restart/reload the bot.",
+        "Check config.stai apiKey or environment variable, then restart/reload the bot.",
         providerText ? `Provider says: ${providerText}` : ""
       ].filter(Boolean).join("\n");
     }
@@ -296,8 +292,8 @@ function formatStaiError(err) {
     if (status === 402) {
       return [
         `STAI provider error 402${statusText}: payment/credits required.`,
-        "Your OpenRouter key/account has no usable credits for the selected model, or that model needs paid credits.",
-        "Fix: add OpenRouter credits or change config.stai.model to a model available for your account, then restart/reload the bot.",
+        "Your provider key/account has no usable credits for the selected model, or that model needs paid credits.",
+        "Fix: add credits or change config.stai model to an available/free model, then restart/reload the bot.",
         providerText ? `Provider says: ${providerText}` : ""
       ].filter(Boolean).join("\n");
     }
@@ -305,7 +301,7 @@ function formatStaiError(err) {
     if (status === 404) {
       return [
         `STAI provider error 404${statusText}: selected model was not found or is unavailable.`,
-        "Check config.stai.model, then restart/reload the bot.",
+        "Check config.stai model, then restart/reload the bot.",
         providerText ? `Provider says: ${providerText}` : ""
       ].filter(Boolean).join("\n");
     }
@@ -332,7 +328,6 @@ function formatStaiError(err) {
 }
 
 function parseJsonObject(text) {
-  // Strip <think>...</think> reasoning blocks (Groq/qwen chain-of-thought)
   let raw = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   raw = stripCodeFence(raw);
   try {
@@ -371,9 +366,8 @@ function ensureJsFileName(name) {
 
 function getDirForFolder(folder) {
   return folder === "events" ? EVENTS_DIR : COMMANDS_DIR;
-}
-
-class STAgent {
+    }
+      class STAgent {
   constructor(params = {}) {
     this.params = params;
     this.config = getAgentConfig();
@@ -406,7 +400,6 @@ class STAgent {
         groq: "config.stai.groq.apiKey",
         stfree: "config.stai.stfree.accountId + apiToken"
       };
-      
       return params.message.reply(`STAI ${_provider} credentials missing. Set ${hints[_provider] || "provider config"} then restart bot.`);
     }
 
@@ -480,13 +473,13 @@ class STAgent {
     this.memoryStore().set(this.sessionKey(), trimmed);
     return trimmed;
   }
-  
-   getProviderConfig() {
+
+  getProviderConfig() {
     const provider = this.config.provider || "openrouter";
     return this.config[provider] || {};
-    }
-  
-    async switchProvider(provider) {
+  }
+
+  async switchProvider(provider) {
     const valid = ["gemini", "openrouter", "groq", "stfree"];
     const labels = {
       gemini: "Google Gemini (aistudio.google.com)",
@@ -494,7 +487,7 @@ class STAgent {
       groq: "Groq (console.groq.com)",
       stfree: "StFree (Cloudflare AI)"
     };
-      
+
     if (!provider || !valid.includes(provider)) {
       const current = this.config.provider || "openrouter";
       const pc = this.getProviderConfig();
@@ -504,22 +497,24 @@ class STAgent {
           `Current model: ${pc.model || "(default)"}`,
           "",
           "Valid providers:",
-          "  openrouter — openrouter.ai (many models, supports gemini, gpt, claude, etc.)",
-          "  groq       — console.groq.com (fast inference, qwen, llama, mixtral)",
-          "  stfree     — Cloudflare Workers AI (free tier, gpt-oss-120b, llama, gemma)",
+          "  gemini     — aistudio.google.com (gemini-2.5-flash)",
+          "  openrouter — openrouter.ai (openrouter/free or other models)",
+          "  groq       — console.groq.com (qwen, llama, mixtral)",
+          "  stfree     — Cloudflare Workers AI (gpt-oss-120b, llama, gemma)",
           "",
-          "Usage: !stai -provider openrouter | !stai -provider groq | !stai -provider stfree"
+          "Usage: !stai -provider gemini|openrouter|groq|stfree"
         ].join("\n"),
         registerReply: false
       };
     }
+
     if (global.GoatBot?.config?.stai) {
       global.GoatBot.config.stai.provider = provider;
     }
     this.config = getAgentConfig();
     const pc = this.getProviderConfig();
     return {
-      text: `✅ STAI provider switched to "${provider}" (${labels[provider]}).\nModel: ${pc.model || "(default)"}`,
+      text: `STAI provider switched to "${provider}" (${labels[provider]}).\nModel: ${pc.model || "(default)"}`,
       registerReply: false
     };
   }
@@ -527,9 +522,8 @@ class STAgent {
   async clearSessionHistory() {
     this.memoryStore().delete(this.sessionKey());
     return this.params.message.reply("STAI memory cleared for this chat. New context started.");
-  }
-
-  parseIntent(args, event) {
+                 }
+                    parseIntent(args, event) {
     const first = (args[0] || "").toLowerCase();
     const rest = args.slice(1);
     const promptFromArgs = args.join(" ").trim();
@@ -626,16 +620,13 @@ class STAgent {
 
   parseFix(rest, folder) {
     const dir = getDirForFolder(folder);
-    // Read actual dir listing once for case-insensitive matching
     let dirFiles = [];
     try { dirFiles = fs.readdirSync(dir).filter(f => f.endsWith(".js")); } catch (_) {}
     const findFile = (token) => {
       const clean = token.replace(/,$/, "").trim();
       if (!clean) return null;
-      // Try exact match
       const exact = clean.endsWith(".js") ? clean : `${clean}.js`;
       if (dirFiles.includes(exact)) return exact;
-      // Case-insensitive match
       const lower = exact.toLowerCase();
       return dirFiles.find(f => f.toLowerCase() === lower) || null;
     };
@@ -668,7 +659,7 @@ class STAgent {
       `${prefix}stai -read path/to/file.js`,
       `${prefix}stai -sh <shell command>`,
       `${prefix}stai -clear`,
-      `${prefix}stai -provider <openrouter|groq|stfree>`,
+      `${prefix}stai -provider <gemini|openrouter|groq|stfree>`,
       "",
       "Reply to an STAI answer to continue the same chat. Reply to an image or send an image with your prompt for vision."
     ].join("\n");
@@ -696,14 +687,8 @@ class STAgent {
       });
     }
     return firstInfo;
-  }
-
-  getProviderConfig() {
-    const provider = this.config.provider || "openrouter";
-    return this.config[provider] || {};
-  }
-
-  async callProvider(messages, options = {}) {
+              }
+                        async callProvider(messages, options = {}) {
     const provider = this.config.provider || "openrouter";
     if (provider === "gemini") {
       return callGeminiProvider(this.config.gemini, messages, options.systemPrompt || "");
@@ -711,8 +696,8 @@ class STAgent {
     if (provider === "groq") return this.callGroq(messages, options);
     if (provider === "stfree") return this.callStFree(messages, options);
     return this.callOpenRouter(messages, options);
-    }
-  
+  }
+
   async callOpenRouter(messages, options = {}) {
     const pc = this.getProviderConfig();
     const apiKey = pc.apiKey || this.config.apiKey || process.env.OPENROUTER_API_KEY;
@@ -720,7 +705,7 @@ class STAgent {
     const response = await axios.post(
       "https://openrouter.ai/api/v1/chat/completions",
       {
-        model: options.model || pc.model || "google/gemini-2.5-flash",
+        model: options.model || pc.model || "openrouter/free",
         messages,
         temperature: options.temperature ?? pc.temperature ?? 0.45,
         max_completion_tokens: options.maxTokens || pc.maxTokens || 4000,
@@ -870,9 +855,8 @@ class STAgent {
       "Kono package missing thakle auto install koro: npm_install tool use koro.",
       "Jodi user bole 'GIF banao', 'image create koro', 'canvas use koro' — shell-e ek node script lekho, run koro, output cache/-e save koro, tar por send_file tool diye patha."
     ].join("\n");
-  }
-
-  commandConventions() {
+        }
+                                         commandConventions() {
     return [
       "ST-BOT command/event conventions:",
       "- Command files live in scripts/cmds/*.js. Event command files live in scripts/events/*.js.",
@@ -1190,9 +1174,8 @@ class STAgent {
       } catch (_) {}
     }
     return images;
-  }
-
-    async chat(prompt, priorHistory = []) {
+      }
+          async chat(prompt, priorHistory = []) {
     const referencedFiles = await this.resolveRefsFromPrompt(prompt);
     const pc = this.getProviderConfig();
     const effectiveContextChars = pc.maxProjectContextChars || this.config.maxProjectContextChars;
@@ -1284,7 +1267,7 @@ class STAgent {
       text: finalText,
       history
     };
-        }
+  }
 
   normalizeHistory(history) {
     if (!Array.isArray(history)) return [];
@@ -1302,8 +1285,7 @@ class STAgent {
     if (finalText) textMessages.push({ role: "assistant", content: truncate(finalText, 3000) });
     return textMessages.slice(-8);
   }
-
-  async executeTool(action) {
+    async executeTool(action) {
     try {
       switch (action.tool) {
         case "read_file":
@@ -1544,9 +1526,8 @@ class STAgent {
         "I am STAI, made by Sheikh Tamim for ST BOT."
       ].join("\n")
     };
-  }
-
-  async searchText(query) {
+                  }
+                async searchText(query) {
     if (!query) throw new Error("Search query is required");
     const files = await this.listProjectFiles(this.config.maxSearchFiles);
     const results = [];
@@ -1608,7 +1589,6 @@ class STAgent {
       } catch (_) {}
     }
 
-    // Bing fallback if still no results
     if (!results.length) {
       try {
         const bRes = await axios.get(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, {
@@ -1727,7 +1707,6 @@ class STAgent {
 
     const results = [];
     for (const fileName of intent.files.slice(0, 8)) {
-      // Use actual filename as-is (already validated from disk listing in parseFix)
       const rawBase = fileName.replace(/\.js$/i, "");
       const abs = path.join(getDirForFolder(folder), `${rawBase}.js`);
       const original = await fs.readFile(abs, "utf8");
@@ -1846,7 +1825,6 @@ class STAgent {
   }
 
   async writeAndLoad(folder, baseName, code, meta) {
-    // Use baseName as-is (no safeBaseName truncation here — caller is responsible)
     const rawBase = String(baseName).replace(/\.js$/i, "");
     const fileName = `${rawBase}.js`;
     const abs = path.join(getDirForFolder(folder), fileName);
@@ -1873,7 +1851,6 @@ class STAgent {
           src
         );
       }
-      // Direct-require fallback if loadScripts is unavailable
       try {
         fs.writeFileSync(abs, src);
         delete require.cache[require.resolve(abs)];
@@ -1969,7 +1946,7 @@ class STAgent {
       }
     } catch (_) {}
   }
-  
+
   async historyMeta() {
     const event = this.params.event || {};
     const userID = String(event.senderID || event.userID || "");
@@ -2003,3 +1980,4 @@ module.exports = {
   handleCommand,
   handleReply
 };
+      
