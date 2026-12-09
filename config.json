@@ -244,7 +244,7 @@
     "enable": true,
     "provider": "openrouter",
     "openrouter": {
-      "apiKey": "",
+      "apiKey": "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",
       "model": "openrouter/free",
       "temperature": 0.45,
       "maxTokens": 4000
