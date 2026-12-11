@@ -52,7 +52,7 @@ function isNoPrefixUser(senderID) {
 
 function parseUnsendTime(unsendValue) {
   if (typeof unsendValue === 'number') {
-    return unsendValue * 1000; // seconds to milliseconds
+    return unsendValue * 1000;
   }
   if (typeof unsendValue === 'string') {
     const match = unsendValue.match(/^(\d+)(s|m|h)?$/i);
@@ -69,6 +69,7 @@ function parseUnsendTime(unsendValue) {
   }
   return 0;
 }
+
 function getText(type, reason, time, targetID) {
   if (type == "userBanned")
     return `You have been banned from using the bot\n» Reason: ${reason}\n» Time: ${time}\n» User ID: ${targetID}`;
@@ -143,9 +144,8 @@ function getRoleConfig(utils, command, isGroup, threadData, commandName) {
   }
 
   return roleConfig;
-}
-
-function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, commandName, message, lang) {
+    }
+      function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, commandName, message, lang) {
   const config = global.GoatBot.config;
   const { hideNotiMessage } = config;
 
@@ -168,12 +168,19 @@ function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, 
   }
 
   if (isGroup == true) {
+    const adminBoxIds = Array.isArray(threadData?.adminIDs)
+      ? threadData.adminIDs.map((id) => String(id).trim())
+      : [];
+    const isGroupAdmin = adminBoxIds.includes(String(senderID).trim());
+    const isBotAdmin = isAdmin(senderID);
+
     if (
-      threadData.data.onlyAdminBox === true
-      && !threadData.adminIDs.includes(senderID)
-      && !(threadData.data.ignoreCommanToOnlyAdminBox || []).includes(commandName)
+      threadData?.data?.onlyAdminBox === true
+      && !isGroupAdmin
+      && !isBotAdmin
+      && !(threadData?.data?.ignoreCommanToOnlyAdminBox || []).includes(commandName)
     ) {
-      if (!threadData.data.hideNotiMessageOnlyAdminBox)
+      if (!threadData?.data?.hideNotiMessageOnlyAdminBox)
         message.reply(getText("onlyAdminBox", null, null, null, lang));
       return true;
     }
@@ -205,6 +212,38 @@ function createGetText2(langCode, pathCustomLang, prefix, command) {
   return getText2;
 }
 
+function isWhitelisted(senderID, threadID) {
+  const config = global?.GoatBot?.config || global?.config || {};
+  const uid = String(senderID || "").replace(/[^\d]/g, "").trim();
+  const tid = String(threadID || "").replace(/[^\d]/g, "").trim();
+
+  if (uid && isAdmin(uid)) {
+    return true;
+  }
+
+  const userWl = config.whiteListMode;
+  if (userWl && userWl.enable === true) {
+    const allowedUsers = Array.isArray(userWl.whiteListIds)
+      ? userWl.whiteListIds.map((id) => String(id).replace(/[^\d]/g, "").trim())
+      : [];
+    if (!allowedUsers.includes(uid)) {
+      return false;
+    }
+  }
+
+  const threadWl = config.whiteListModeThread;
+  if (threadWl && threadWl.enable === true && tid) {
+    const allowedThreads = Array.isArray(threadWl.whiteListThreadIds)
+      ? threadWl.whiteListThreadIds.map((id) => String(id).replace(/[^\d]/g, "").trim())
+      : [];
+    if (!allowedThreads.includes(tid)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function isPremiumRequired(userData, senderID, commandName, message, langCode, command) {
   const config = global.GoatBot.config;
   if (command && command.config.premium == true) {
@@ -219,8 +258,9 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
     }
   }
   return false;
-                            }
-      module.exports = function (api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData) {
+}
+
+module.exports = function (api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData) {
   return async function (event, message) {
 
     const { utils, client, GoatBot } = global;
@@ -264,7 +304,7 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
     if (event.userID === 0 || event.userID === '0' || effectiveSenderID === 0 || effectiveSenderID === '0') {
       return null;
     }
-
+    
     // THREAD APPROVAL CHECK - Block bot activity for unapproved threads
     if (threadApproval && threadApproval.enable && threadID && effectiveSenderID) {
       try {
@@ -355,8 +395,9 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
       message.SyntaxError = async function () {
         return await message.reply(heTxt("commandSyntaxError", prefix, commandName));
       };
-             }
-        /*
+    }
+
+    /*
       +-----------------------------------------------+
       |                   WHEN CALL COMMAND             |
       +-----------------------------------------------+
@@ -417,7 +458,6 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         prefixRequired = false;
       }
 
-      // Autorise l'exécution sans préfixe pour les utilisateurs ajoutés via `noprefix`
       if (hasNoPrefixPermission) {
         prefixRequired = false;
       }
@@ -432,7 +472,6 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         return;
       }
 
-      // ———————— CHECK ALIASES SET BY GROUP ———————— //
       const aliasesData = threadData.data.aliases || {};
       for (const cmdName in aliasesData) {
         if (aliasesData[cmdName].includes(commandName)) {
@@ -443,7 +482,7 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
 
       if (command)
         commandName = command.config.name;
-
+                                                                                
       function removeCommandNameFromBody(body_, prefix_, commandName_) {
         if (arguments.length) {
           if (typeof body_ != "string")
@@ -469,6 +508,8 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
       }
 
       if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
+        return;
+      if (!isWhitelisted(effectiveSenderID, threadID))
         return;
       if (isPremiumRequired(userData, effectiveSenderID, commandName, message, langCode, command))
         return;
@@ -500,7 +541,8 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         if (dateNow < expirationTime)
           return await message.reply(heTxt("waitingForCommand", ((expirationTime - dateNow) / 1000).toString().slice(0, 3)));
       }
-            const time = getTime("DD/MM/YYYY HH:mm:ss");
+
+      const time = getTime("DD/MM/YYYY HH:mm:ss");
       isUserCallCommand = true;
       try {
         (async () => {
@@ -614,8 +656,8 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         log.err("CALL COMMAND", `An error occurred when calling the command ${commandName}${accountInfo}`, err);
         return await message.reply(heTxt("errorOccurred", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
-    }
-
+                }
+                    
     async function onChat() {
       if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
         return;
@@ -669,8 +711,9 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
             log.err("onChat", `An error occurred when calling the command onChat ${commandName}`, err);
           });
       }
-      }
-                                                                                               async function onAnyEvent() {
+    }
+
+    async function onAnyEvent() {
       const allOnAnyEvent = GoatBot.onAnyEvent || [];
       let args = [];
       if (typeof event.body == "string" && event.body.startsWith(prefix))
@@ -770,7 +813,7 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
           });
       }
     }
-
+    
     async function onReply() {
       if (!event.messageReply)
         return;
@@ -816,7 +859,8 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         }
         return;
       }
-              const { onReply } = GoatBot;
+
+      const { onReply } = GoatBot;
       const Reply = onReply.get(event.messageReply.messageID);
       if (!Reply)
         return;
@@ -896,7 +940,7 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         await message.reply(heTxt("errorOccurred3", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
     }
-
+    
     async function onReaction() {
       if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
         return;
@@ -986,8 +1030,9 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         log.err("onReaction", `An error occurred when calling the command onReaction ${commandName}`, err);
         await message.reply(heTxt("errorOccurred4", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
-        }
-            async function handlerEvent() {
+    }
+
+    async function handlerEvent() {
       const { author } = event;
       const allEventCommand = GoatBot.eventCommands.entries();
       for (const [key] of allEventCommand) {
@@ -1015,7 +1060,7 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         }
       }
     }
-
+    
     async function onEvent() {
       const allOnEvent = GoatBot.onEvent || [];
       const args = [];
