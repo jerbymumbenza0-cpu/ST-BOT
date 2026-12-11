@@ -24,14 +24,13 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
 
     // Skip antiReact if this is a command reaction (onReaction system)
     const { onReaction } = global.GoatBot;
-    const reactionData = onReaction.get(reactMessageID);
+    const reactionData = onReaction?.get ? onReaction.get(reactMessageID) : null;
     if (reactionData) {
-      // Always skip antiReact for any command reaction
-      return; // Let the command reaction system handle this
+      return;
     }
 
     // Check if user is admin - admins can bypass whitelist for anti-react
-    const isUserAdmin = global.utils.isAdmin(userID);
+    const isUserAdmin = typeof global.utils?.isAdmin === "function" ? global.utils.isAdmin(userID) : false;
 
     // Check thread approval for anti-react
     const { threadApproval } = config;
@@ -39,8 +38,7 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
       try {
         const threadData = await threadsData.get(threadID);
 
-        // Block anti-react in unapproved threads for non-admins
-        if (threadData.approved !== true && !isUserAdmin) {
+        if (threadData?.approved !== true && !isUserAdmin) {
           return;
         }
       } catch (err) {
@@ -53,10 +51,10 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
 
     try {
       // Handle remove user reaction
-      if (antiReact.reactByRemove.enable && reaction === antiReact.reactByRemove.emoji) {
+      if (antiReact.reactByRemove?.enable && reaction === antiReact.reactByRemove.emoji) {
         if (!isAdminBot) {
           const userInfo = await api.getUserInfo(userID);
-          const reactorName = userInfo[userID].name;
+          const reactorName = userInfo?.[userID]?.name || userID;
           message.send(`Hey, ${reactorName}, \n\nthis isn't for you😡`);
           return;
         }
@@ -69,7 +67,7 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
       }
 
       // Handle unsend reaction
-      if (antiReact.reactByUnsend.enable && antiReact.reactByUnsend.emojis.includes(reaction)) {
+      if (antiReact.reactByUnsend?.enable && Array.isArray(antiReact.reactByUnsend.emojis) && antiReact.reactByUnsend.emojis.includes(reaction)) {
         if (!isAdminBot)
           return;
 
@@ -125,9 +123,9 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
       typ, presence, read_receipt
     } = handlerChat;
 
-    // Only call onAnyEvent if it exists and is a function
     if (typeof onAnyEvent === 'function')
       onAnyEvent();
+
     switch (event.type) {
       case "message":
       case "message_reply":
@@ -137,12 +135,8 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
         onStart();
         onReply();
         break;
-      // ── E2EE message types ────────────────────────────────────────────────
       case "e2ee_message":
       case "e2ee_message_edit":
-        // onFirstChat/onChat are skipped for E2EE: those hooks run DB queries
-        // expecting numeric threadIDs; E2EE JIDs (e.g. "123@msgr") would cause
-        // INVALID_THREAD_ID errors in commands like count/rankup/shortcut/etc.
         onStart();
         onReply();
         break;
@@ -150,13 +144,11 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
         onReaction();
         await handleAntiReact(event, api, message);
         break;
-      // ─────────────────────────────────────────────────────────────────────
       case "event":
         handlerEvent();
         onEvent();
         break;
       case "message_reaction":
-        // Handle reactions first, whitelist check is done inside onReaction
         onReaction();
         await handleAntiReact(event, api, message);
         break;
@@ -169,15 +161,9 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
       case "read_receipt":
         read_receipt();
         break;
-      // case "friend_request_received":
-      // { /* code block */ }
-      // break;
-
-      // case "friend_request_cancel"
-      // { /* code block */ }
-      // break;
       default:
         break;
     }
   };
 };
+    
