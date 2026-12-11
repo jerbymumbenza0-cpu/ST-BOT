@@ -11,12 +11,35 @@ function isBotAdminInThread(threadInfo, api) {
   return Boolean(botID && adminIDs.includes(botID));
 }
 
-function isDisabledOrBannedProfile(entry) {
-  if (!entry || typeof entry !== "object") return true;
-  if (Object.keys(entry).length === 0) return true;
-  if (!entry.name || String(entry.name).trim() === "") return true;
-  if (/facebook user|utilisateur facebook/i.test(String(entry.name))) return true;
-  if (entry.isDeactivated === true || entry.isDisabled === true) return true;
+function isUserBannedInGoatBot(u) {
+  if (!u || typeof u !== "object") return false;
+  return Boolean(
+    u.banned === true ||
+    u.isBanned === true ||
+    u.data?.banned === true ||
+    u.data?.isBanned === true ||
+    u.banned?.status === true ||
+    (typeof u.banned === "object" && u.banned !== null && Object.keys(u.banned).length > 0)
+  );
+}
+
+function isDisabledProfile(uid, infoEntry, threadUserEntry) {
+  if (!infoEntry || typeof infoEntry !== "object") return true;
+  if (Object.keys(infoEntry).length === 0) return true;
+
+  const name = String(infoEntry.name || threadUserEntry?.name || "").trim();
+  if (!name) return true;
+  if (/^(facebook user|utilisateur facebook)$/i.test(name)) return true;
+
+  if (
+    infoEntry.isDeactivated === true ||
+    infoEntry.isDisabled === true ||
+    infoEntry.type === "Unavailable" ||
+    threadUserEntry?.type === "Unavailable"
+  ) {
+    return true;
+  }
+
   return false;
 }
 
@@ -42,16 +65,17 @@ module.exports = {
   config: {
     name: "cleanbanned",
     aliases: ["delbanned", "delban"],
-    version: "1.1",
+    version: "1.2",
     author: "PEDRI",
     role: 1,
     category: "box chat",
     shortDescription: "Supprime uniquement les comptes bannis ou désactivés si le bot est admin",
-    longDescription: "Vérifie que le bot est admin du groupe puis supprime les comptes bannis ou désactivés (sans toucher aux membres silencieux)",
+    longDescription: "Vérifie que le bot est admin du groupe puis supprime les comptes bannis ou désactivés",
     guide: {
       fr:
         "{pn} list — Voir les comptes bannis ou désactivés\n" +
-        "{pn} clean — Supprimer les comptes bannis ou désactivés (bot admin requis)"
+        "{pn} clean — Supprimer les comptes bannis ou désactivés (bot admin requis)\n" +
+        "{pn} debug — Afficher un résumé des participants et champs ban"
     }
   },
 
@@ -84,21 +108,30 @@ module.exports = {
           : []
       );
 
-      const flaggedIDs = new Set();
-
-      // 1. Comptes explicitement marqués bannis dans usersData
-      if (usersData && typeof usersData.getAll === "function") {
-        const allUsers = await usersData.getAll();
-        for (const u of allUsers || []) {
-          const uid = String(u?.userID || u?.id || "");
-          if (!uid || uid === botID) continue;
-          if (u?.banned === true || u?.data?.banned === true) {
-            flaggedIDs.add(uid);
-          }
+      const threadUsersById = new Map();
+      if (Array.isArray(threadInfo?.userInfo)) {
+        for (const tu of threadInfo.userInfo) {
+          if (tu?.id) threadUsersById.set(String(tu.id), tu);
         }
       }
 
-      // 2. IDs ciblés manuellement si fournis en argument
+      const flaggedIDs = new Set();
+      let bannedDbCount = 0;
+      let disabledCount = 0;
+
+      // 1. Comptes marqués bannis dans usersData
+      const allUsers =
+        usersData && typeof usersData.getAll === "function" ? await usersData.getAll() : [];
+      for (const u of allUsers || []) {
+        const uid = String(u?.userID || u?.id || "");
+        if (!uid || uid === botID) continue;
+        if (isUserBannedInGoatBot(u)) {
+          flaggedIDs.add(uid);
+          bannedDbCount += 1;
+        }
+      }
+
+      // 2. IDs passés manuellement en argument
       const manualIDs = args
         .slice(1)
         .map((id) => String(id).replace(/[^0-9]/g, ""))
@@ -107,24 +140,40 @@ module.exports = {
         flaggedIDs.add(mid);
       }
 
-      // 3. Comptes désactivés / indisponibles côté Messenger (jamais les membres actifs ou silencieux)
+      // 3. Comptes désactivés ou indisponibles dans le groupe
+      let infoMap = {};
       if (participantIDs.length > 0 && typeof api?.getUserInfo === "function") {
-        const infoMap = await new Promise((resolve) => {
+        infoMap = await new Promise((resolve) => {
           api.getUserInfo(participantIDs, (err, res) => resolve(err ? {} : res || {}));
         });
         for (const pid of participantIDs) {
           const idStr = String(pid);
           if (!idStr || idStr === botID || adminSet.has(idStr)) continue;
-          if (isDisabledOrBannedProfile(infoMap[idStr])) {
+          if (isDisabledProfile(idStr, infoMap[idStr], threadUsersById.get(idStr))) {
             flaggedIDs.add(idStr);
+            disabledCount += 1;
           }
         }
+      }
+
+      if (mode === "debug") {
+        const sampleUser = Array.isArray(allUsers) && allUsers.length > 0 ? allUsers[0] : null;
+        return message.reply(
+          `🛠️ **DEBUG CLEANBANNED**\n` +
+          `• Participants : ${participantIDs.length}\n` +
+          `• Bannis détectés (DB) : ${bannedDbCount}\n` +
+          `• Désactivés/indispos détectés : ${disabledCount}\n` +
+          `• Clés 1er user DB : ${sampleUser ? Object.keys(sampleUser).join(", ") : "aucun"}`
+        );
       }
 
       const listArr = Array.from(flaggedIDs);
 
       if (listArr.length === 0) {
-        return message.reply("✅ Aucun compte banni ou désactivé détecté.");
+        return message.reply(
+          `✅ Aucun compte banni ou désactivé détecté.\n` +
+          `💡 Lance \`${this.config.name} debug\` pour voir ce que lit le bot.`
+        );
       }
 
       if (mode === "list" || mode === "check") {
@@ -172,10 +221,11 @@ module.exports = {
       }
 
       return message.reply(
-        `ℹ️ Usage : \`${this.config.name} list\` ou \`${this.config.name} clean\``
+        `ℹ️ Usage : \`${this.config.name} list\`, \`${this.config.name} clean\` ou \`${this.config.name} debug\``
       );
     } catch (err) {
       return message.reply(`❌ Erreur : ${err.message || err}`);
     }
   }
 };
+         
