@@ -684,7 +684,7 @@ function generateBotAction(botFighter) {
     name: "rp",
     aliases: ["roleplay"],
     version: "4.2",
-    author: "Assistant",
+    author: "国︱PEDRI ぐ條",
     role: 0,
     category: "game",
     shortDescription: "Jeu RP final avec 2 transformations intelligentes, garde/contre, boss IA et top global",
