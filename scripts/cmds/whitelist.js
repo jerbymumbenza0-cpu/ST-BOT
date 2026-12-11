@@ -1,16 +1,61 @@
-
 const fs = require("fs-extra");
+const path = require("path");
+
+function normalizeId(val) {
+	if (val === null || val === undefined) return "";
+	return String(val).replace(/[^\d]/g, "").trim();
+}
+
+function getConfigPath() {
+	return global?.client?.dirConfig
+		|| global?.GoatBot?.dirConfig
+		|| path.join(process.cwd(), "config.json");
+}
+
+function ensureWhitelistConfig(config) {
+	if (!config.whiteListMode || typeof config.whiteListMode !== "object") {
+		config.whiteListMode = { enable: false, whiteListIds: [] };
+	}
+	if (!Array.isArray(config.whiteListMode.whiteListIds)) {
+		config.whiteListMode.whiteListIds = [];
+	}
+	config.whiteListMode.whiteListIds = [...new Set(config.whiteListMode.whiteListIds.map(normalizeId).filter(Boolean))];
+
+	if (!config.whiteListModeThread || typeof config.whiteListModeThread !== "object") {
+		config.whiteListModeThread = { enable: false, whiteListThreadIds: [] };
+	}
+	if (!Array.isArray(config.whiteListModeThread.whiteListThreadIds)) {
+		config.whiteListModeThread.whiteListThreadIds = [];
+	}
+	config.whiteListModeThread.whiteListThreadIds = [...new Set(config.whiteListModeThread.whiteListThreadIds.map(normalizeId).filter(Boolean))];
+}
+
+function saveConfig(config) {
+	if (global?.GoatBot?.config) {
+		global.GoatBot.config.whiteListMode = config.whiteListMode;
+		global.GoatBot.config.whiteListModeThread = config.whiteListModeThread;
+	}
+	if (global?.config) {
+		global.config.whiteListMode = config.whiteListMode;
+		global.config.whiteListModeThread = config.whiteListModeThread;
+	}
+	const cfgPath = getConfigPath();
+	if (cfgPath && fs.existsSync(cfgPath)) {
+		fs.writeFileSync(cfgPath, JSON.stringify(config, null, 2));
+	}
+}
 
 module.exports = {
 	config: {
 		name: "whitelist",
 		aliases: ["wl"],
-		version: "2.4.73",
+		version: "2.4.74",
 		author: "ST",
 		countDown: 5,
 		role: 2,
 		description: {
-			en: "Manage whitelist mode for users and threads"
+			en: "Manage whitelist mode for users and threads",
+			fr: "Gérer le mode liste blanche pour les utilisateurs et les groupes"
 		},
 		category: "owner",
 		guide: {
@@ -21,7 +66,15 @@ module.exports = {
 				+ "   {pn} list: Show whitelist users\n"
 				+ "   {pn} thread add [tid]: Add thread to whitelist\n"
 				+ "   {pn} thread remove [number]: Remove thread from whitelist\n"
-				+ "   {pn} thread list: Show whitelist threads"
+				+ "   {pn} thread list: Show whitelist threads",
+			fr: "   {pn} on/off : Activer/désactiver la liste blanche utilisateurs\n"
+				+ "   {pn} thread on/off : Activer/désactiver la liste blanche groupes\n"
+				+ "   {pn} add [uid] : Ajouter un utilisateur (réponse, @mention ou UID)\n"
+				+ "   {pn} remove [numéro] : Retirer un utilisateur par son numéro\n"
+				+ "   {pn} list : Lister les utilisateurs autorisés\n"
+				+ "   {pn} thread add [tid] : Ajouter un groupe (TID ou groupe actuel)\n"
+				+ "   {pn} thread remove [numéro] : Retirer un groupe par son numéro\n"
+				+ "   {pn} thread list : Lister les groupes autorisés"
 		}
 	},
 
@@ -42,53 +95,86 @@ module.exports = {
 			threadList: "📋 Whitelist Threads (%1):\n%2",
 			noUsers: "📋 No users in whitelist",
 			noThreads: "📋 No threads in whitelist",
-			noReply: "❌ Please reply to a message or mention a user",
+			noReply: "❌ Please reply to a message, mention a user, or provide a valid UID",
 			invalidUid: "❌ Invalid UID"
+		},
+		fr: {
+			userWlOn: "✅ Mode liste blanche utilisateurs ACTIVÉ.",
+			userWlOff: "❌ Mode liste blanche utilisateurs DÉSACTIVÉ.",
+			threadWlOn: "✅ Mode liste blanche groupes ACTIVÉ.",
+			threadWlOff: "❌ Mode liste blanche groupes DÉSACTIVÉ.",
+			userAdded: "✅ Utilisateur %1 ajouté à la liste blanche.",
+			userRemoved: "✅ Utilisateur retiré de la liste blanche.",
+			threadAdded: "✅ Groupe %1 ajouté à la liste blanche.",
+			threadRemoved: "✅ Groupe retiré de la liste blanche.",
+			userAlready: "⚠️ L'utilisateur %1 est déjà dans la liste blanche.",
+			threadAlready: "⚠️ Le groupe %1 est déjà dans la liste blanche.",
+			invalidNumber: "❌ Numéro invalide.",
+			userList: "📋 Utilisateurs en liste blanche (%1) :\n%2",
+			threadList: "📋 Groupes en liste blanche (%1) :\n%2",
+			noUsers: "📋 Aucun utilisateur dans la liste blanche.",
+			noThreads: "📋 Aucun groupe dans la liste blanche.",
+			noReply: "❌ Réponds à un message, @mentionne un utilisateur ou indique un UID valide.",
+			invalidUid: "❌ ID invalide."
 		}
 	},
 
 	onStart: async function ({ args, message, event, getLang, usersData, threadsData }) {
-		const { config } = global.GoatBot;
-		const { dirConfig } = global.client;
+		const config = global?.GoatBot?.config || global?.config;
+		if (!config) {
+			return message.reply("❌ Configuration introuvable.");
+		}
+		ensureWhitelistConfig(config);
 
-		if (!args[0]) return message.SyntaxError();
+		const safeArgs = Array.isArray(args) ? args : [];
+		if (!safeArgs[0]) {
+			return typeof message.SyntaxError === "function"
+				? message.SyntaxError()
+				: message.reply(getLang("invalidUid"));
+		}
 
 		// Thread whitelist commands
-		if (args[0].toLowerCase() === "thread") {
-			if (!args[1]) return message.SyntaxError();
+		if (String(safeArgs[0]).toLowerCase() === "thread") {
+			const sub = String(safeArgs[1] || "").toLowerCase();
+			if (!sub) {
+				return typeof message.SyntaxError === "function"
+					? message.SyntaxError()
+					: message.reply(getLang("invalidUid"));
+			}
 
-			switch (args[1].toLowerCase()) {
+			switch (sub) {
 				case "on":
 					config.whiteListModeThread.enable = true;
-					fs.writeFileSync(dirConfig, JSON.stringify(config, null, 2));
+					saveConfig(config);
 					return message.reply(getLang("threadWlOn"));
 
 				case "off":
 					config.whiteListModeThread.enable = false;
-					fs.writeFileSync(dirConfig, JSON.stringify(config, null, 2));
+					saveConfig(config);
 					return message.reply(getLang("threadWlOff"));
 
 				case "add": {
-					let tid = args[2] || event.threadID;
-					if (!tid || isNaN(tid)) return message.reply(getLang("invalidUid"));
-					
-					tid = tid.toString();
-					if (config.whiteListModeThread.whiteListThreadIds.includes(tid))
+					const tid = normalizeId(safeArgs[2] || event?.threadID);
+					if (!/^\d+$/.test(tid)) return message.reply(getLang("invalidUid"));
+
+					if (config.whiteListModeThread.whiteListThreadIds.includes(tid)) {
 						return message.reply(getLang("threadAlready", tid));
+					}
 
 					config.whiteListModeThread.whiteListThreadIds.push(tid);
-					fs.writeFileSync(dirConfig, JSON.stringify(config, null, 2));
+					saveConfig(config);
 					return message.reply(getLang("threadAdded", tid));
 				}
 
 				case "remove":
 				case "rm": {
-					const num = parseInt(args[2]);
-					if (isNaN(num) || num < 1 || num > config.whiteListModeThread.whiteListThreadIds.length)
+					const num = parseInt(safeArgs[2], 10);
+					if (isNaN(num) || num < 1 || num > config.whiteListModeThread.whiteListThreadIds.length) {
 						return message.reply(getLang("invalidNumber"));
+					}
 
 					config.whiteListModeThread.whiteListThreadIds.splice(num - 1, 1);
-					fs.writeFileSync(dirConfig, JSON.stringify(config, null, 2));
+					saveConfig(config);
 					return message.reply(getLang("threadRemoved"));
 				}
 
@@ -98,8 +184,8 @@ module.exports = {
 
 					const list = await Promise.all(threads.map(async (tid, i) => {
 						try {
-							const threadInfo = await threadsData.get(tid);
-							return `${i + 1}. ${threadInfo.threadName || tid} (${tid})`;
+							const threadInfo = await threadsData?.get(tid);
+							return `${i + 1}. ${threadInfo?.threadName || tid} (${tid})`;
 						} catch {
 							return `${i + 1}. ${tid}`;
 						}
@@ -107,52 +193,57 @@ module.exports = {
 
 					return message.reply(getLang("threadList", threads.length, list.join("\n")));
 				}
+
+				default:
+					return typeof message.SyntaxError === "function"
+						? message.SyntaxError()
+						: message.reply(getLang("invalidUid"));
 			}
 		}
 
 		// User whitelist commands
-		switch (args[0].toLowerCase()) {
+		const action = String(safeArgs[0]).toLowerCase();
+		switch (action) {
 			case "on":
 				config.whiteListMode.enable = true;
-				fs.writeFileSync(dirConfig, JSON.stringify(config, null, 2));
+				saveConfig(config);
 				return message.reply(getLang("userWlOn"));
 
 			case "off":
 				config.whiteListMode.enable = false;
-				fs.writeFileSync(dirConfig, JSON.stringify(config, null, 2));
+				saveConfig(config);
 				return message.reply(getLang("userWlOff"));
 
 			case "add": {
-				let uid = args[1];
-				
-				// Check for reply
-				if (event.messageReply) {
-					uid = event.messageReply.senderID;
-				}
-				// Check for mentions
-				else if (Object.keys(event.mentions).length > 0) {
-					uid = Object.keys(event.mentions)[0];
+				let uid = normalizeId(safeArgs[1]);
+
+				if (!uid && event?.messageReply?.senderID) {
+					uid = normalizeId(event.messageReply.senderID);
+				} else if (!uid && event?.mentions && typeof event.mentions === "object") {
+					const mentionKeys = Object.keys(event.mentions);
+					if (mentionKeys.length > 0) uid = normalizeId(mentionKeys[0]);
 				}
 
-				if (!uid || isNaN(uid)) return message.reply(getLang("noReply"));
+				if (!/^\d+$/.test(uid)) return message.reply(getLang("noReply"));
 
-				uid = uid.toString();
-				if (config.whiteListMode.whiteListIds.includes(uid))
+				if (config.whiteListMode.whiteListIds.includes(uid)) {
 					return message.reply(getLang("userAlready", uid));
+				}
 
 				config.whiteListMode.whiteListIds.push(uid);
-				fs.writeFileSync(dirConfig, JSON.stringify(config, null, 2));
+				saveConfig(config);
 				return message.reply(getLang("userAdded", uid));
 			}
 
 			case "remove":
 			case "rm": {
-				const num = parseInt(args[1]);
-				if (isNaN(num) || num < 1 || num > config.whiteListMode.whiteListIds.length)
+				const num = parseInt(safeArgs[1], 10);
+				if (isNaN(num) || num < 1 || num > config.whiteListMode.whiteListIds.length) {
 					return message.reply(getLang("invalidNumber"));
+				}
 
 				config.whiteListMode.whiteListIds.splice(num - 1, 1);
-				fs.writeFileSync(dirConfig, JSON.stringify(config, null, 2));
+				saveConfig(config);
 				return message.reply(getLang("userRemoved"));
 			}
 
@@ -162,8 +253,8 @@ module.exports = {
 
 				const list = await Promise.all(users.map(async (uid, i) => {
 					try {
-						const userName = await usersData.getName(uid);
-						return `${i + 1}. ${userName} (${uid})`;
+						const userName = await usersData?.getName(uid);
+						return `${i + 1}. ${userName || uid} (${uid})`;
 					} catch {
 						return `${i + 1}. ${uid}`;
 					}
@@ -173,7 +264,10 @@ module.exports = {
 			}
 
 			default:
-				return message.SyntaxError();
+				return typeof message.SyntaxError === "function"
+					? message.SyntaxError()
+					: message.reply(getLang("invalidUid"));
 		}
 	}
 };
+													 
