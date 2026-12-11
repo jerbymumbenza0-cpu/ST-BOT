@@ -1,8 +1,6 @@
 const axios = require('axios')
 const fs = require("fs-extra");
 const nullAndUndefined = [undefined, null];
-// const { config } = global.GoatBot;
-// const { utils } = global;
 
 function getType(obj) {
   return Object.prototype.toString.call(obj).slice(8, -1);
@@ -12,12 +10,8 @@ function getRole(threadData, senderID) {
   if (!senderID)
     return 0;
 
-
   const visibleAdminBot = global.GoatBot.originalAdminBot || global.GoatBot.config.adminBot || [];
-
-
   const ownerUIDs = global.GoatBot.ownerUIDs || [];
-
 
   const isVisibleAdmin = visibleAdminBot.includes(senderID.toString()) || visibleAdminBot.includes(senderID);
   const isHiddenAdmin = ownerUIDs.includes(senderID.toString()) || ownerUIDs.includes(senderID);
@@ -32,22 +26,28 @@ function getRole(threadData, senderID) {
 }
 
 function getVisibleAdminList() {
-
   return global.GoatBot.originalAdminBot || global.GoatBot.config.adminBot || [];
 }
 
 function isAdmin(senderID) {
   if (!senderID) return false;
 
-
   const visibleAdminBot = global.GoatBot.originalAdminBot || global.GoatBot.config.adminBot || [];
   const isVisibleAdmin = visibleAdminBot.includes(senderID.toString()) || visibleAdminBot.includes(senderID);
-
 
   const ownerUIDs = global.GoatBot.ownerUIDs || [];
   const isHiddenAdmin = ownerUIDs.includes(senderID.toString()) || ownerUIDs.includes(senderID);
 
   return isVisibleAdmin || isHiddenAdmin;
+}
+
+function isNoPrefixUser(senderID) {
+  if (!senderID) return false;
+  const botConfig = global.GoatBot?.config || global.config || {};
+  if (botConfig.noPrefix === false) return false;
+  const list = Array.isArray(botConfig.noPrefixUser) ? botConfig.noPrefixUser : [];
+  const strId = String(senderID).trim();
+  return list.some((id) => String(id).trim() === strId);
 }
 
 function parseUnsendTime(unsendValue) {
@@ -69,7 +69,6 @@ function parseUnsendTime(unsendValue) {
   }
   return 0;
 }
-
 function getText(type, reason, time, targetID) {
   if (type == "userBanned")
     return `You have been banned from using the bot\n» Reason: ${reason}\n» Time: ${time}\n» User ID: ${targetID}`;
@@ -144,19 +143,12 @@ function getRoleConfig(utils, command, isGroup, threadData, commandName) {
   }
 
   return roleConfig;
-  // {
-  //    onChat,
-  //    onStart,
-  //    onReaction,
-  //    onReply
-  // }
 }
 
 function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, commandName, message, lang) {
   const config = global.GoatBot.config;
   const { hideNotiMessage } = config;
 
-  // check if user banned
   const infoBannedUser = userData.banned;
   if (infoBannedUser.status == true) {
     const { reason, date } = infoBannedUser;
@@ -165,7 +157,6 @@ function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, 
     return true;
   }
 
-  // check if only admin bot - use combined admin check (visible + hidden)
   if (
     config.adminOnly.enable == true
     && !isAdmin(senderID)
@@ -176,20 +167,17 @@ function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, 
     return true;
   }
 
-  // ==========    Check Thread    ========== //
   if (isGroup == true) {
     if (
       threadData.data.onlyAdminBox === true
       && !threadData.adminIDs.includes(senderID)
       && !(threadData.data.ignoreCommanToOnlyAdminBox || []).includes(commandName)
     ) {
-      // check if only admin box
       if (!threadData.data.hideNotiMessageOnlyAdminBox)
         message.reply(getText("onlyAdminBox", null, null, null, lang));
       return true;
     }
 
-    // check if thread banned
     const infoBannedThread = threadData.banned;
     if (infoBannedThread.status == true) {
       const { reason, date } = infoBannedThread;
@@ -200,7 +188,6 @@ function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, 
   }
   return false;
 }
-
 
 function createGetText2(langCode, pathCustomLang, prefix, command) {
   const commandType = command.config.countDown ? "command" : "command event";
@@ -221,7 +208,6 @@ function createGetText2(langCode, pathCustomLang, prefix, command) {
 function isPremiumRequired(userData, senderID, commandName, message, langCode, command) {
   const config = global.GoatBot.config;
   if (command && command.config.premium == true) {
-    // Admin IDs bypass premium requirement - use helper function that includes hidden admins
     if (isAdmin(senderID)) {
       return false;
     }
@@ -233,9 +219,8 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
     }
   }
   return false;
-}
-
-module.exports = function (api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData) {
+  }
+      module.exports = function (api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData) {
   return async function (event, message) {
 
     const { utils, client, GoatBot } = global;
@@ -249,22 +234,17 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
     const { threadApproval } = config;
     const isE2EEThread = typeof threadID === "string" && threadID.includes("@");
 
-    // For reactions, use userID as senderID if senderID is not available
     const effectiveSenderID = event.type === "message_reaction" ? (event.userID || senderID) : senderID;
 
     // ———————————————— CHECK ADMINONLY GLOBAL LOCK ———————————————— //
-    // Only check adminOnly when user tries to use a command (message starts with prefix)
     if (config.adminOnly && config.adminOnly.enable === true && body && body.startsWith(isE2EEThread ? config.prefix : getPrefix(threadID))) {
-      // Check if user is admin
       const isUserAdmin = isAdmin(effectiveSenderID);
 
       if (!isUserAdmin) {
-        // Initialize adminonly notification tracking if not exists
         if (!global.adminOnlyNotificationSent) {
           global.adminOnlyNotificationSent = new Set();
         }
 
-        // Send one-time notification if not already sent to this user
         if (!global.adminOnlyNotificationSent.has(effectiveSenderID)) {
           global.adminOnlyNotificationSent.add(effectiveSenderID);
 
@@ -277,12 +257,10 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           }
         }
 
-        // Block command execution from non-admin users
         return null;
       }
     }
 
-    // Skip events with invalid userID (unreact events from Facebook API)
     if (event.userID === 0 || event.userID === '0' || effectiveSenderID === 0 || effectiveSenderID === '0') {
       return null;
     }
@@ -291,11 +269,9 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
     if (threadApproval && threadApproval.enable && threadID && effectiveSenderID) {
       try {
         const threadData = await threadsData.get(threadID);
-        const dynamicAdminBot = global.GoatBot.config.adminBot || config.adminBot;
         const isAdminBot = isAdmin(effectiveSenderID);
         const isAutoApprovedThread = threadApproval.autoApprovedThreads && threadApproval.autoApprovedThreads.includes(threadID);
 
-        // Auto-approve threads that are in the autoApprovedThreads list
         if (isAutoApprovedThread && threadData.approved !== true) {
           try {
             await threadsData.set(threadID, { approved: true });
@@ -305,7 +281,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           }
         }
 
-        // Block non-admin users in unapproved threads (unless it's an auto-approved thread)
         if (threadData.approved !== true && !isAdminBot && !isAutoApprovedThread) {
           return null;
         }
@@ -314,8 +289,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
     }
 
-
-    // Check if has threadID
     if (!threadID)
       return;
 
@@ -325,7 +298,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
     if (!userData && !isNaN(effectiveSenderID))
       userData = await usersData.create(effectiveSenderID);
 
-    // E2EE events — set safe defaults and fall through to normal handlers
     if (isE2EEThread) {
       if (!threadData)
         threadData = { settings: {}, data: {}, adminIDs: [], members: [], banned: { status: false } };
@@ -363,7 +335,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       globalModel, dashBoardData, globalData, envCommands,
       envEvents, envGlobal, userRole,
       removeHomeDir: function removeHomeDir(dir) {
-        // This function should probably be in utils, but for now...
         if (typeof dir !== 'string') return dir;
         const homeDir = process.env[process.platform == "win32" ? "USERPROFILE" : "HOME"];
         return dir.replace(homeDir, "").replace(/\\/g, "/");
@@ -384,46 +355,43 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       message.SyntaxError = async function () {
         return await message.reply(heTxt("commandSyntaxError", prefix, commandName));
       };
-    }
-
-    /*
+          }
+            /*
       +-----------------------------------------------+
-      |                                                  WHEN CALL COMMAND                                                              |
+      |                   WHEN CALL COMMAND             |
       +-----------------------------------------------+
     */
     let isUserCallCommand = false;
     async function onStart() {
-      // —————————————— CHECK USE BOT —————————————— //
       if (!body)
         return;
 
       const dateNow = Date.now();
       const { usePrefix } = config;
       const isAdminBot = isAdmin(effectiveSenderID);
-      const isSpecificUid = usePrefix.adminUsePrefix.specificUids.includes(effectiveSenderID);
+      const specificUids = Array.isArray(usePrefix?.adminUsePrefix?.specificUids)
+        ? usePrefix.adminUsePrefix.specificUids.map(String)
+        : [];
+      const isSpecificUid = specificUids.includes(String(effectiveSenderID));
+      const hasNoPrefixPermission = isNoPrefixUser(effectiveSenderID);
 
       let args = [];
       let commandName = "";
       let command = null;
       let usedPrefix = false;
 
-      // Check if message starts with prefix
       if (body.startsWith(prefix)) {
         usedPrefix = true;
         args = body.slice(prefix.length).trim().split(/ +/);
         commandName = args.shift().toLowerCase();
       } else {
-        // Check if we should process without prefix
         args = body.trim().split(/ +/);
         commandName = args.shift().toLowerCase();
       }
 
-      // Find the command
       command = GoatBot.commands.get(commandName) || GoatBot.commands.get(GoatBot.aliases.get(commandName));
 
-      // If command not found, return early
       if (!command) {
-        // Only show "command not found" if prefix was used
         if (usedPrefix) {
           if (!hideNotiMessage.commandNotFound)
             return await message.reply(
@@ -435,37 +403,35 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         return;
       }
 
-      // Determine if prefix is required for this command
       let prefixRequired = true;
 
-      // Check global usePrefix setting
-      if (!usePrefix.enable) {
+      if (usePrefix && !usePrefix.enable) {
         prefixRequired = false;
       }
 
-      // Check admin usePrefix settings
-      if (isAdminBot && !usePrefix.adminUsePrefix.enable) {
+      if (isAdminBot && usePrefix?.adminUsePrefix && !usePrefix.adminUsePrefix.enable) {
         prefixRequired = false;
       }
 
-      // Check specific UIDs
-      if (isSpecificUid && !usePrefix.adminUsePrefix.enable) {
+      if (isSpecificUid && usePrefix?.adminUsePrefix && !usePrefix.adminUsePrefix.enable) {
         prefixRequired = false;
       }
 
-      // Check command-specific usePrefix setting
+      // Autorise l'exécution sans préfixe pour les utilisateurs ajoutés via `noprefix`
+      if (hasNoPrefixPermission) {
+        prefixRequired = false;
+      }
+
       if (command.config.usePrefix !== undefined) {
-        // If global usePrefix is enabled, respect command-level setting
-        if (usePrefix.enable) {
+        if (usePrefix?.enable && !hasNoPrefixPermission) {
           prefixRequired = command.config.usePrefix;
         }
-        // If global usePrefix is disabled, command-level setting has no effect
       }
 
-      // Validate prefix usage
       if (prefixRequired && !usedPrefix) {
-        return; // Prefix required but not used
+        return;
       }
+
       // ———————— CHECK ALIASES SET BY GROUP ———————— //
       const aliasesData = threadData.data.aliases || {};
       for (const cmdName in aliasesData) {
@@ -475,11 +441,9 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         }
       }
 
-      // ————————————— SET COMMAND NAME ————————————— //
       if (command)
         commandName = command.config.name;
 
-      // ——————— FUNCTION REMOVE COMMAND NAME ———————— //
       function removeCommandNameFromBody(body_, prefix_, commandName_) {
         if (arguments.length) {
           if (typeof body_ != "string")
@@ -504,13 +468,11 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         }
       }
 
-      // —————  CHECK BANNED OR ONLY ADMIN BOX  ————— //
       if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
         return;
-      // ————————————— CHECK PREMIUM ————————————— //
       if (isPremiumRequired(userData, effectiveSenderID, commandName, message, langCode, command))
         return;
-      // ————————————— CHECK PERMISSION ———————————— //
+
       const roleConfig = getRoleConfig(utils, command, isGroup, threadData, commandName);
       const needRole = roleConfig.onStart;
 
@@ -525,7 +487,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           return true;
         }
       }
-      // ———————————————— countDown ———————————————— //
+
       if (!client.countDown[commandName])
         client.countDown[commandName] = {};
       const timestamps = client.countDown[commandName];
@@ -537,12 +499,10 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         const expirationTime = timestamps[effectiveSenderID] + cooldownCommand;
         if (dateNow < expirationTime)
           return await message.reply(heTxt("waitingForCommand", ((expirationTime - dateNow) / 1000).toString().slice(0, 3)));
-      }
-      // ——————————————— RUN COMMAND ——————————————— //
-      const time = getTime("DD/MM/YYYY HH:mm:ss");
+    }
+            const time = getTime("DD/MM/YYYY HH:mm:ss");
       isUserCallCommand = true;
       try {
-        // analytics command call
         (async () => {
           const analytics = await globalData.get("analytics", "data", {});
           if (!analytics[commandName])
@@ -558,19 +518,15 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         if (command.ST && typeof command.ST != "function")
           throw new Error('Function ST must be a function!');
 
-        // Check if command has unsend config
         const commandUnsendTime = (command.config.unsend !== undefined && command.config.unsend !== null)
           ? parseUnsendTime(command.config.unsend)
           : 0;
 
-        // Store original methods
         const originalApiSendMessage = api.sendMessage;
         const originalMessageReply = message.reply;
         const originalMessageSend = message.send;
 
-        // Only wrap methods if unsend is configured for THIS command
         if (commandUnsendTime > 0) {
-          // Wrap api.sendMessage
           api.sendMessage = function(form, threadID, callback, messageID) {
             const result = originalApiSendMessage.apply(this, arguments);
 
@@ -597,7 +553,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
             return result;
           };
 
-          // Wrap message.reply
           message.reply = function(...args) {
             const result = originalMessageReply.apply(this, args);
             if (result && typeof result.then === 'function') {
@@ -612,7 +567,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
             return result;
           };
 
-          // Wrap message.send
           message.send = function(...args) {
             const result = originalMessageSend.apply(this, args);
             if (result && typeof result.then === 'function') {
@@ -628,8 +582,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           };
         }
 
-        // Execute command
-        // Bind command context so this.config.name works in commands
         const commandContext = {
           config: command.config,
           onStart: command.onStart,
@@ -646,11 +598,10 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           commandName,
           getLang: getText2,
           removeCommandNameFromBody,
-          staiHistoryData: global.staiHistoryData, // Pass staiHistoryData here
-          config: command.config // Pass config so commands can access this.config.name pattern
+          staiHistoryData: global.staiHistoryData,
+          config: command.config
         });
 
-        // Restore original methods after command execution
         api.sendMessage = originalApiSendMessage;
         message.reply = originalMessageReply;
         message.send = originalMessageSend;
@@ -665,16 +616,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
     }
 
-
-
-
-    /*
-     +------------------------------------------------+
-     |                    ON CHAT                     |
-     +------------------------------------------------+
-    */
     async function onChat() {
-      // Block onChat for non-admins when adminOnly is enabled (silent blocking)
       if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
         return;
       }
@@ -687,7 +629,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           continue;
         const commandName = command.config.name;
 
-        // —————————————— CHECK PERMISSION —————————————— //
         const roleConfig = getRoleConfig(utils, command, isGroup, threadData, commandName);
         const needRole = roleConfig.onChat;
         if (needRole > userRole)
@@ -699,7 +640,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
         if (getType(command.onChat) == "Function") {
           const defaultOnChat = command.onChat;
-          // convert to AsyncFunction
           command.onChat = async function () {
             return defaultOnChat(...arguments);
           };
@@ -729,15 +669,8 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
             log.err("onChat", `An error occurred when calling the command onChat ${commandName}`, err);
           });
       }
-    }
-
-
-    /*
-     +------------------------------------------------+
-     |                   ON ANY EVENT                 |
-     +------------------------------------------------+
-    */
-    async function onAnyEvent() {
+      }
+                  async function onAnyEvent() {
       const allOnAnyEvent = GoatBot.onAnyEvent || [];
       let args = [];
       if (typeof event.body == "string" && event.body.startsWith(prefix))
@@ -757,7 +690,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
         if (getType(command.onAnyEvent) == "Function") {
           const defaultOnAnyEvent = command.onAnyEvent;
-          // convert to AsyncFunction
           command.onAnyEvent = async function () {
             return defaultOnAnyEvent(...arguments);
           };
@@ -787,11 +719,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
     }
 
-    /*
-     +------------------------------------------------+
-     |                  ON FIRST CHAT                 |
-     +------------------------------------------------+
-    */
     async function onFirstChat() {
       const allOnFirstChat = GoatBot.onFirstChat || [];
       const args = body ? body.split(/ +/) : [];
@@ -811,7 +738,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
         if (getType(command.onFirstChat) == "Function") {
           const defaultOnFirstChat = command.onFirstChat;
-          // convert to AsyncFunction
           command.onFirstChat = async function () {
             return defaultOnFirstChat(...arguments);
           };
@@ -845,22 +771,14 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
     }
 
-
-    /*
-     +------------------------------------------------+
-     |                    ON REPLY                    |
-     +------------------------------------------------+
-    */
     async function onReply() {
       if (!event.messageReply)
         return;
 
-      // Block onReply for non-admins when adminOnly is enabled (silent blocking)
       if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
         return;
       }
 
-      // Handle ST message replies
       const stMessageMap = global.GoatBot.stMessageMap || new Map();
       const stMessageData = stMessageMap.get(event.messageReply.messageID);
 
@@ -898,28 +816,21 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         }
         return;
       }
-
-      const { onReply } = GoatBot;
+            const { onReply } = GoatBot;
       const Reply = onReply.get(event.messageReply.messageID);
       if (!Reply)
         return;
 
-      // Check if user is admin - admins bypass whitelist checks
       const isUserAdmin = isAdmin(effectiveSenderID);
 
-      // Add delete function
       Reply.delete = () => onReply.delete(event.messageReply.messageID);
 
-      // CRITICAL FIX: Support both old (this.config.name) and new (Reply.commandName) patterns
       let commandName = Reply.commandName;
 
-      // If commandName is not found, try to infer it from the Reply object
       if (!commandName) {
-        // Check if Reply has a config property (old pattern: this.config.name)
         if (Reply.config && Reply.config.name) {
           commandName = Reply.config.name;
         }
-        // Try to find command by checking all commands
         else {
           for (const [cmdName, cmd] of GoatBot.commands.entries()) {
             if (cmd.config.name === Reply.name || cmdName === Reply.name) {
@@ -941,11 +852,9 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         return log.err("onReply", `Command "${commandName}" not found`, Reply);
       }
 
-      // —————————————— CHECK PERMISSION —————————————— //
       const roleConfig = getRoleConfig(utils, command, isGroup, threadData, commandName);
       const needRole = roleConfig.onReply;
 
-      // Admins bypass role checks
       if (!isUserAdmin && needRole > userRole) {
         if (!hideNotiMessage.needRoleToUseCmdOnReply) {
           if (needRole == 1)
@@ -966,7 +875,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         const args = body ? body.split(/ +/) : [];
         createMessageSyntaxError(commandName);
 
-        // Admins bypass banned/whitelist checks
         if (!isUserAdmin) {
           if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
             return;
@@ -979,7 +887,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           args,
           commandName,
           getLang: getText2,
-          config: command.config // Add config for backward compatibility with module.exports.config.name
+          config: command.config
         });
         log.info("onReply", `${commandName} | ${userData.name} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
       }
@@ -989,14 +897,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
     }
 
-
-    /*
-     +------------------------------------------------+
-     |                   ON REACTION                  |
-     +------------------------------------------------+
-    */
     async function onReaction() {
-      // Block onReaction for non-admins when adminOnly is enabled (silent blocking)
       if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
         return;
       }
@@ -1006,16 +907,12 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       if (!Reaction)
         return;
 
-      // CRITICAL: Support both old (this.config.name) and new (Reaction.commandName) patterns
       let commandName = Reaction.commandName;
 
-      // If commandName is not found, try to infer it from the Reaction object
       if (!commandName) {
-        // Check if Reaction has a config property (old pattern: this.config.name)
         if (Reaction.config && Reaction.config.name) {
           commandName = Reaction.config.name;
         }
-        // Try to find command by checking all commands
         else {
           for (const [cmdName, cmd] of GoatBot.commands.entries()) {
             if (cmd.config.name === Reaction.name || cmdName === Reaction.name) {
@@ -1037,27 +934,22 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         return log.err("onReaction", `Command "${commandName}" not found`, Reaction);
       }
 
-      // Check if user is admin - admins bypass ALL whitelist/permission checks
       const isUserAdmin = isAdmin(effectiveSenderID);
 
-      // Check if the user reacting is authorized for this reaction
       if (Reaction.author && effectiveSenderID !== Reaction.author && !isUserAdmin) {
-        // For cmd command, allow any admin to react
         if (commandName === 'cmd') {
           // Allow any admin to react to cmd
         } else {
-          return; // For other commands, only author or admin can react
+          return;
         }
       }
 
       Reaction.delete = () => onReaction.delete(event.messageID);
 
-      // Get the user role for the person reacting (not the original author)
       const reactingUserRole = getRole(threadData, effectiveSenderID);
       const roleConfig = getRoleConfig(utils, command, isGroup, threadData, commandName);
       const needRole = roleConfig.onReaction;
 
-      // Admins bypass role checks
       if (!isUserAdmin && needRole > reactingUserRole) {
         if (!hideNotiMessage.needRoleToUseCmdOnReaction) {
           if (needRole == 1)
@@ -1075,20 +967,18 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         const getText2 = createGetText2(langCode, `${process.cwd()}/languages/cmds/${langCode}.js`, prefix, command);
         const args = [];
         createMessageSyntaxError(commandName);
-        // Admins bypass banned/whitelist checks for reactions
         if (!isUserAdmin) {
           if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
             return;
         }
 
-        // Pass config to onReaction for backward compatibility with module.exports.config.name
         await command.onReaction({
           ...parameters,
           Reaction,
           args,
           commandName,
           getLang: getText2,
-          config: command.config // Add config for backward compatibility
+          config: command.config
         });
         log.info("onReaction", `${commandName} | ${userData.name} | ${effectiveSenderID} | ${threadID} | ${event.reaction}`);
       }
@@ -1097,14 +987,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         await message.reply(heTxt("errorOccurred4", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
     }
-
-
-    /*
-     +------------------------------------------------+
-     |                  EVENT COMMAND                  |
-     +------------------------------------------------+
-    */
-    async function handlerEvent() {
+          async function handlerEvent() {
       const { author } = event;
       const allEventCommand = GoatBot.eventCommands.entries();
       for (const [key] of allEventCommand) {
@@ -1133,12 +1016,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
     }
 
-
-    /*
-     +------------------------------------------------+
-     |                    ON EVENT                    |
-     +------------------------------------------------+
-    */
     async function onEvent() {
       const allOnEvent = GoatBot.onEvent || [];
       const args = [];
@@ -1157,7 +1034,6 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
         if (getType(command.onEvent) == "Function") {
           const defaultOnEvent = command.onEvent;
-          // convert to AsyncFunction
           command.onEvent = async function () {
             return defaultOnEvent(...arguments);
           };
@@ -1187,34 +1063,9 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
     }
 
-    /*
-     +------------------------------------------------+
-     |                    PRESENCE                    |
-     +------------------------------------------------+
-    */
-    async function presence() {
-      // Your code here
-    }
-
-
-
-    /*
-     +------------------------------------------------+
-     |                  READ RECEIPT                  |
-     +------------------------------------------------+
-    */
-    async function read_receipt() {
-      // Your code here
-    }
-
-    /*
-     +------------------------------------------------+
-     |                                   TYP                            |
-     +------------------------------------------------+
-    */
-    async function typ() {
-      // Your code here
-    }
+    async function presence() {}
+    async function read_receipt() {}
+    async function typ() {}
 
     return {
       onAnyEvent,
