@@ -219,7 +219,7 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
     }
   }
   return false;
-  }
+                            }
       module.exports = function (api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData) {
   return async function (event, message) {
 
@@ -355,8 +355,8 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
       message.SyntaxError = async function () {
         return await message.reply(heTxt("commandSyntaxError", prefix, commandName));
       };
-          }
-            /*
+             }
+        /*
       +-----------------------------------------------+
       |                   WHEN CALL COMMAND             |
       +-----------------------------------------------+
@@ -499,7 +499,7 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         const expirationTime = timestamps[effectiveSenderID] + cooldownCommand;
         if (dateNow < expirationTime)
           return await message.reply(heTxt("waitingForCommand", ((expirationTime - dateNow) / 1000).toString().slice(0, 3)));
-    }
+      }
             const time = getTime("DD/MM/YYYY HH:mm:ss");
       isUserCallCommand = true;
       try {
@@ -670,7 +670,7 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
           });
       }
       }
-                  async function onAnyEvent() {
+                                                                                               async function onAnyEvent() {
       const allOnAnyEvent = GoatBot.onAnyEvent || [];
       let args = [];
       if (typeof event.body == "string" && event.body.startsWith(prefix))
@@ -816,7 +816,7 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         }
         return;
       }
-            const { onReply } = GoatBot;
+              const { onReply } = GoatBot;
       const Reply = onReply.get(event.messageReply.messageID);
       if (!Reply)
         return;
@@ -986,8 +986,8 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
         log.err("onReaction", `An error occurred when calling the command onReaction ${commandName}`, err);
         await message.reply(heTxt("errorOccurred4", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
-    }
-          async function handlerEvent() {
+        }
+            async function handlerEvent() {
       const { author } = event;
       const allEventCommand = GoatBot.eventCommands.entries();
       for (const [key] of allEventCommand) {
