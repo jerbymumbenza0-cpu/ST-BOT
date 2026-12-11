@@ -1,3 +1,6 @@
+const fs = require("fs");
+const path = require("path");
+
 const characters = [
   {
     name: "国︱PEDRI ぐ條",
@@ -72,7 +75,7 @@ const characters = [
     basic: "Weather Manipulation • Foudre & Tornade ⚡🌪️",
     ultimate: "Cataclysme Climatique • Tempête Céleste 🌩️☄️"
   },
-    {
+  {
     name: "Dabi (Touya Todoroki - Phosphor)",
     power: 88,
     basic: "Flammes Bleues Infernales 🔥💙",
@@ -126,7 +129,7 @@ const characters = [
     basic: "Réorganisation • Pic de Pierre 🪨✋",
     ultimate: "Fusion & Déconstruction • Colosse d'Overhaul 💀🪨"
   },
-  {
+      {
     name: "Eijiro Kirishima (Red Riot Unbreakable)",
     power: 85,
     basic: "Red Counter • Poing Durci 🪨👊",
@@ -162,7 +165,7 @@ const characters = [
     basic: "Muscle Augmentation • Frappe Musculaire 💪💥",
     ultimate: "100% Muscle • Écrasement Colossal 👹💥"
   },
-    {
+  {
     name: "Thirteen (Treize)",
     power: 85,
     basic: "Black Hole • Vortex Aspirant 🕳️🌌",
@@ -252,7 +255,7 @@ const characters = [
     basic: "Chimera • Rugissement de Bête 🦁🔥",
     ultimate: "Furie Chimérique • Explosion Bestiale 🦁💥"
   },
-    {
+  {
     name: "Kamui Woods (Shinji Nishiya)",
     power: 84,
     basic: "Arbor • Branches Entravantes 🌳🌿",
@@ -270,7 +273,7 @@ const characters = [
     basic: "Steel • Corps d'Acier 🔩👊",
     ultimate: "Unbreakable Steel • Impact d'Acier Pur 🔩💥"
   },
-  {
+    {
     name: "Ochaco Uraraka (Uravity - Éveillée)",
     power: 83,
     basic: "Zero Gravity • Impact Flottant 🪐✋",
@@ -348,7 +351,7 @@ const characters = [
     basic: "Lame du Samouraï • Taille Éclair ⚔️💨",
     ultimate: "Frappe Ancestrale • Jugement du Sabre 🗡️⚡"
   },
-    {
+  {
     name: "Denki Kaminari (Chargebolt)",
     power: 82,
     basic: "1,3 Million Volts • Décharge ⚡",
@@ -436,7 +439,7 @@ const characters = [
     name: "Tiger (Yawara Chatora)",
     power: 82,
     basic: "Pliabody • Poing Élastique 🐯👊",
-    ultimate: "Frappe Souple • Enchaînement Féroce 💪💥"
+    ultimate: "Frappe Souple • Enchaînement Félin 🐾💥"
   },
   {
     name: "Mr. Compress (Atsuhiro Sako)",
@@ -453,7 +456,7 @@ const characters = [
   {
     name: "Ectoplasm",
     power: 81,
-    basic: "Clone • Projection d'Ectoplasme 👻💨",
+    basic: "Clone • Projection d'Ectoplasme <!-- ghost --> 👻💨",
     ultimate: "Armée d'Ectoplasme • Encerclement 👻💥"
   },
   {
@@ -468,7 +471,7 @@ const characters = [
     basic: "Tooth • Lames Dentaires 🦷⚔️",
     ultimate: "Dévoration Tranchante • Frénésie de Lames 🦷💥"
   },
-    {
+  {
     name: "Kinoko Komori (Shemage)",
     power: 81,
     basic: "Mushroom • Spores Fongiques 🍄🌫️",
@@ -631,7 +634,7 @@ const characters = [
     ultimate: "Hilarité Incontrôlable • Coup Précis 🤣💥"
   }
 ];
-const damageSystem = {
+    const damageSystem = {
   basic: { min: 8, max: 15, staminaCost: 0 },
   special: { min: 15, max: 25, staminaCost: 20 },
   ultimate: { min: 30, max: 45, staminaCost: 75, failChance: 0.3 },
@@ -689,7 +692,25 @@ async function safeGetUserName(api, uid, fallback) {
   }
 }
 
-module.exports = {
+async function getBannerAttachment(bannerURL) {
+  if (bannerURL && /^https?:\/\//i.test(bannerURL) && global.utils?.getStreamFromURL) {
+    try {
+      const stream = await Promise.race([
+        global.utils.getStreamFromURL(bannerURL),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 4000))
+      ]);
+      if (stream) return stream;
+    } catch (_) {}
+  }
+
+  const localBannerPath = path.join(__dirname, "assets", "deku-vs-bakugo.jpg");
+  if (fs.existsSync(localBannerPath)) {
+    return fs.createReadStream(localBannerPath);
+  }
+
+  return undefined;
+      }
+        module.exports = {
   config: {
     name: "mha",
     aliases: ["mha-battle", "bnha"],
@@ -708,7 +729,7 @@ module.exports = {
       if (!threadID) return;
 
       if (gameState[threadID]) {
-        return message.reply("⛔ 𝖴𝗇𝖾 𝗉𝖺𝗋𝗍𝗂𝖾 𝖾𝗌𝗍 𝖽𝖾́𝗃𝖺̀ 𝖾𝗇 𝖼𝗈𝗎𝗋𝗌 𝖽𝖺𝗇𝗌 𝖼𝖾 𝗀𝗋𝗈𝗎𝗉𝖾. 𝖳𝖺𝗉𝖾𝗓 'fin' 𝗉𝗈𝗎𝗋 𝗅𝖺 𝗍𝖾𝗋𝗆𝗂𝗇𝖾𝗋.");
+        return message.reply("⛔ 𝖴𝗇𝖾 𝗉𝖺𝗋𝗍𝗂𝖾 𝖾𝗌𝗍 𝖽𝖾́𝗃𝖺̀ 𝖾𝗇 𝖼𝗈𝗎𝗋𝗌 𝖽𝖺𝗇𝗌 𝖼𝖾 𝗀𝗋𝗈𝗎𝗉𝖾. 𝖳𝖺𝗉𝖾𝗓 'fin' 𝗉𝗈𝗎𝗋 𝗅𝖺 𝗍𝖾𝗋𝗆𝗂逃.");
       }
 
       gameState[threadID] = {
@@ -730,14 +751,23 @@ module.exports = {
       };
       touchGameTimer(threadID);
 
-      return message.reply(
-        `🎮 𝗠𝗛𝗔\n━━━━━━━━━━━━━━\n𝗘𝗻𝘃𝗼𝘆𝗲𝘇 "start" 𝗽𝗼𝘂𝗿 𝗰𝗼𝗺𝗺𝗲𝗻𝗰𝗲𝗿`
-      );
+      const mhaBannerURL = "";
+      const welcomeAttachment = await getBannerAttachment(mhaBannerURL);
+
+      const payload = {
+        body: `🎮 𝗠𝗛𝗔\n━━━━━━━━━━━━━━\n𝗘𝗻𝘃𝗼𝘆𝗲𝘇 "start" 𝗽𝗼𝘂𝗿 𝗰𝗼𝗺𝗺𝗲𝗻𝗰𝗲𝗿`
+      };
+      if (welcomeAttachment) {
+        payload.attachment = welcomeAttachment;
+      }
+
+      return message.reply(payload);
     } catch (_) {
       return;
     }
   },
-    onChat: async function ({ event, message, api }) {
+
+  onChat: async function ({ event, message, api }) {
     try {
       const threadID = String(event?.threadID || "");
       const userID = String(event?.senderID || "");
@@ -798,9 +828,8 @@ module.exports = {
           body: `${characterList}\n\n@${p1Name} 𝗝𝗼𝘂𝗲𝘂𝗿 𝟭, 𝗿𝗲́𝗽𝗼𝗻𝗱𝗲𝘇 𝗮𝘃𝗲𝗰 𝗹𝗲 𝗻𝘂𝗺𝗲́𝗿𝗼 𝗱𝘂 𝗽𝗲𝗿𝘀𝗼𝗻𝗻𝗮𝗴𝗲`,
           mentions: [{ tag: `@${p1Name}`, id: state.players.p1 }]
         });
-      }
-
-      if (state.step.startsWith("choose_characters")) {
+                                    }
+                                    if (state.step.startsWith("choose_characters")) {
         if (!/^\d+$/.test(body)) return;
         const index = parseInt(body, 10) - 1;
 
@@ -857,7 +886,7 @@ module.exports = {
         if (userID !== currentPlayer) return;
 
         if (body === "c" && state.lastAction === "c" && state.lastPlayer === userID) {
-          return message.reply("❌ 𝖵𝗈𝗎𝗌 𝗇𝖾 𝗉𝗈𝗎𝗏𝖾𝗓 𝗉𝖺𝗌 𝗋𝖾𝖼𝗁𝖺𝗋𝗀𝖾𝗋 𝗏𝗈𝗍𝗋𝖾 𝖾́𝗇𝖾𝗋𝗀𝗂𝖾 𝖽𝖾𝗎𝗑 𝖿𝗈𝗂𝗌 𝗅'𝗎𝗇𝖾 𝖺𝗉𝗋𝖾̀𝗌 𝗅'𝖺𝗎𝗍𝗋𝖾 !");
+          return message.reply("❌ 𝖵𝗈𝗎𝗌 𝗇𝖾 𝗉𝗈𝗎𝗏𝖾𝗓 𝗉𝖺𝗌 𝗋𝖾𝖼𝗁𝖺𝗋𝗀𝖾𝗋 𝗏𝗈𝗍𝗋𝖾 𝖾́𝗇𝖾𝗋𝗀𝗂𝖾 𝖽𝖾𝗎𝗑 𝖿𝗈𝗂ˢ 𝗅'𝗎𝗇𝖾 𝖺𝗉𝗋𝖾̀𝗌 𝗅'𝖺𝗎𝗍𝗋𝖾 !");
         }
 
         const attacker = state.turn === "p1" ? state.p1Character : state.p2Character;
@@ -1017,3 +1046,4 @@ module.exports = {
     }
   }
 };
+        
