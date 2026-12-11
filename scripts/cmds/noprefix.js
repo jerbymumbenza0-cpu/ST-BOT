@@ -62,7 +62,7 @@ module.exports = {
 		version: "1.1",
 		author: "pedri",
 		countDown: 5,
-		role: 6,
+		role: 2,
 		description: {
 			vi: "Thêm, xóa quyền dùng lệnh không cần prefix",
 			en: "Add, remove permission to use commands without prefix",
