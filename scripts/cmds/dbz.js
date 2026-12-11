@@ -1,3 +1,6 @@
+const fs = require("fs");
+const path = require("path");
+
 const characters = [
   {
     name: "国︱PEDRI ぐ條",
@@ -132,7 +135,7 @@ const characters = [
     basic: "Piques Négatives • Onde de Choc Sombre 🖤⚡",
     ultimate: "Negative Karma Ball • Boule d'Énergie Négative 🌑💥"
   },
-  {
+    {
     name: "Vegeta (Super Saiyan 4 - GT)",
     power: 88,
     basic: "Final Shine Attack • Rafale Rouge 🔴⚡",
@@ -264,7 +267,7 @@ const characters = [
     basic: "Kamehameha • Instant Transmission 🟡⚡",
     ultimate: "Super Kamehameha • Déchaînement Saiyan 💥🟡"
   },
-  {
+        {
     name: "Vegeta (Super Saiyan / SSJ2)",
     power: 85,
     basic: "Final Flash • Big Bang Attack ⚡🟡",
@@ -415,7 +418,7 @@ const characters = [
     ultimate: "Genki Dama • Boule d'Énergie Universelle 🌍💥"
   }
 ];
-const damageSystem = {
+  const damageSystem = {
   basic: { min: 8, max: 15, staminaCost: 0 },
   special: { min: 15, max: 25, staminaCost: 20 },
   ultimate: { min: 30, max: 45, staminaCost: 75, failChance: 0.3 },
@@ -473,6 +476,24 @@ async function safeGetUserName(api, uid, fallback) {
   }
 }
 
+async function getBannerAttachment(bannerURL) {
+  if (bannerURL && /^https?:\/\//i.test(bannerURL) && global.utils?.getStreamFromURL) {
+    try {
+      const stream = await Promise.race([
+        global.utils.getStreamFromURL(bannerURL),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 4000))
+      ]);
+      if (stream) return stream;
+    } catch (_) {}
+  }
+
+  const localBannerPath = path.join(__dirname, "assets", "goku-vs-vegeta.jpg");
+  if (fs.existsSync(localBannerPath)) {
+    return fs.createReadStream(localBannerPath);
+  }
+
+  return undefined;
+}
 module.exports = {
   config: {
     name: "dbz",
@@ -514,28 +535,22 @@ module.exports = {
       };
       touchGameTimer(threadID);
 
-      let welcomeAttachment;
-      const dbzBannerURL = "REMPLACE_PAR_L_URL_GOKU_VEGETA";
+      const dbzBannerURL = "";
+      const welcomeAttachment = await getBannerAttachment(dbzBannerURL);
 
-      if (global.utils?.getStreamFromURL && !dbzBannerURL.startsWith("REMPLACE_")) {
-        try {
-          welcomeAttachment = await Promise.race([
-            global.utils.getStreamFromURL(dbzBannerURL),
-            new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 2000))
-          ]);
-        } catch (_) {
-          welcomeAttachment = undefined;
-        }
+      const payload = {
+        body: `🎮 𝗗𝗥𝗔𝗚𝗢𝗡 𝗕𝗔𝗟𝗟\n━━━━━━━━━━━━━━\n𝗘𝗻𝘃𝗼𝘆𝗲𝘇 "start" 𝗽𝗼𝘂𝗿 𝗰𝗼𝗺𝗺𝗲𝗻𝗰𝗲𝗿`
+      };
+      if (welcomeAttachment) {
+        payload.attachment = welcomeAttachment;
       }
 
-      return message.reply({
-        body: `🎮 𝗗𝗥𝗔𝗚𝗢𝗡 𝗕𝗔𝗟𝗟\n━━━━━━━━━━━━━━\n𝗘𝗻𝘃𝗼𝘆𝗲𝘇 "start" 𝗽𝗼𝘂𝗿 𝗰𝗼𝗺𝗺𝗲𝗻𝗰𝗲𝗿`,
-        attachment: welcomeAttachment
-      });
+      return message.reply(payload);
     } catch (_) {
       return;
     }
   },
+
   onChat: async function ({ event, message, api }) {
     try {
       const threadID = String(event?.threadID || "");
@@ -597,9 +612,8 @@ module.exports = {
           body: `${characterList}\n\n@${p1Name} 𝗝𝗼𝘂𝗲𝘂𝗿 𝟭, 𝗿𝗲́𝗽𝗼𝗻𝗱𝗲𝘇 𝗮𝘃𝗲𝗰 𝗹𝗲 𝗻𝘂𝗺𝗲́𝗿𝗼 𝗱𝘂 𝗽𝗲𝗿𝘀𝗼𝗻𝗻𝗮𝗴𝗲`,
           mentions: [{ tag: `@${p1Name}`, id: state.players.p1 }]
         });
-      }
-
-      if (state.step.startsWith("choose_characters")) {
+            }
+                if (state.step.startsWith("choose_characters")) {
         if (!/^\d+$/.test(body)) return;
         const index = parseInt(body, 10) - 1;
 
@@ -645,6 +659,7 @@ module.exports = {
         }
         return;
       }
+
       if (state.step === "battle") {
         if (!state.p1Character || !state.p2Character) {
           clearGame(threadID);
@@ -815,3 +830,4 @@ module.exports = {
     }
   }
 };
+            
