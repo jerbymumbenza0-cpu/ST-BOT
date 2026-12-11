@@ -5,7 +5,7 @@ module.exports = {
     version: "3.1",
     author: "Kshitiz / ChatGPT",
     countDown: 5,
-    role: 5,
+    role: 2,
     shortDescription: "Join a group",
     longDescription: "Display group information and join a selected group",
     category: "tools",
