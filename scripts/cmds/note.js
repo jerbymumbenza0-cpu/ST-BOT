@@ -701,7 +701,7 @@ module.exports = {
     name: "note",
     aliases: ["nt"],
     version: "2.6.1",
-    author: "Sheikh Tamim",
+    author: "国︱PEDRI ぐ條",
     countDown: 3,
     role: 2,
     description: "Gérer les notes Facebook / Messenger avec choix de visibilité et carte Canvas",
