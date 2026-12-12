@@ -3,7 +3,7 @@ module.exports = {
   config: {
     name: "join",
     version: "3.1",
-    author: "Kshitiz / ChatGPT",
+    author: "Kshitiz / Pedro",
     countDown: 5,
     role: 2,
     shortDescription: "Join a group",
