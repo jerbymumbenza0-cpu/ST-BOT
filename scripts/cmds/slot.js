@@ -1,10 +1,128 @@
-const MIN_BET = 10;
-const MAX_BET = 1000000;
-const HIGH_BET_THRESHOLD = 10000;
-const HIGH_BET_BONUS = 2500;
-const JACKPOT_MULTIPLIER = 10;
-const PAIR_MULTIPLIER = 2.5;
+const MIN_BET = 10n;
+const MAX_BET = 10000000000000n;
+const HIGH_BET_THRESHOLD = 10000n;
+const HIGH_BET_BONUS = 2500n;
+const JACKPOT_MULTIPLIER = 10n;
+const PAIR_NUMERATOR = 25n;   // 2.5x = 25 / 10
+const PAIR_DENOMINATOR = 10n;
 const HOURLY_LIMIT = 10;
+
+function toBigInt(value, fallback = 0n) {
+  if (typeof value === "bigint") return value;
+  if (value === null || value === undefined || value === "") return fallback;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return fallback;
+    return BigInt(Math.trunc(value));
+  }
+  if (typeof value === "string") {
+    const cleaned = value.trim().replace(/,/g, "").replace(/\s+/g, "");
+    if (!cleaned) return fallback;
+    const sciMatch = cleaned.match(/^([+-]?)(\d+)(?:\.(\d+))?e([+-]?\d+)$/i);
+    if (sciMatch) {
+      const sign = sciMatch[1] === "-" ? "-" : "";
+      const intPart = sciMatch[2];
+      const fracPart = sciMatch[3] || "";
+      const exp = parseInt(sciMatch[4], 10);
+      const digits = intPart + fracPart;
+      const shift = exp - fracPart.length;
+      if (shift >= 0) {
+        return BigInt(`${sign}${digits}${"0".repeat(shift)}`);
+      }
+      const keepLen = digits.length + shift;
+      return keepLen > 0 ? BigInt(`${sign}${digits.slice(0, keepLen)}`) : 0n;
+    }
+    const intPart = cleaned.split(".")[0];
+    if (/^[+-]?\d+$/.test(intPart)) {
+      return BigInt(intPart);
+    }
+  }
+  return fallback;
+}
+
+function parseBetInput(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, "");
+  const match = cleaned.match(/^([\d,.]+)(sx|qi|qa|k|m|b|t|q)?$/i);
+  if (!match) return null;
+
+  const rawNum = match[1].replace(/,/g, ".");
+  const suffix = (match[2] || "").toLowerCase();
+  const suffixExp = {
+    "": 0,
+    k: 3,
+    m: 6,
+    b: 9,
+    t: 12,
+    q: 15,
+    qa: 15,
+    qi: 18,
+    sx: 21
+  };
+
+  if (!(suffix in suffixExp)) return null;
+  const parts = rawNum.split(".");
+  if (parts.length > 2) return null;
+
+  const intPart = parts[0] || "0";
+  const fracPart = parts[1] || "";
+  if (!/^\d+$/.test(intPart) || (fracPart && !/^\d+$/.test(fracPart))) {
+    return null;
+  }
+
+  const totalExp = suffixExp[suffix] - fracPart.length;
+  const digits = `${intPart}${fracPart}`.replace(/^0+(?=\d)/, "") || "0";
+
+  if (totalExp >= 0) {
+    return BigInt(`${digits}${"0".repeat(totalExp)}`);
+  }
+
+  const keepLen = digits.length + totalExp;
+  return keepLen > 0 ? BigInt(digits.slice(0, keepLen)) : 0n;
+}
+
+function formatBigMoney(amount) {
+  if (amount === null || amount === undefined) return "$0";
+  if (typeof amount === "number") {
+    if (amount === Infinity) return "$∞";
+    if (amount === -Infinity) return "-$∞";
+    if (!Number.isFinite(amount)) return "$NaN";
+  }
+
+  const big = toBigInt(amount, 0n);
+  const isNeg = big < 0n;
+  const absBig = isNeg ? -big : big;
+  const absStr = absBig.toString();
+  const len = absStr.length;
+
+  if (len > 24) {
+    const lead = absStr[0];
+    const decimals = absStr.slice(1, 3).padEnd(2, "0");
+    return `${isNeg ? "-" : ""}$${lead}.${decimals}e+${len - 1}`;
+  }
+
+  const scales = [
+    { minDigits: 22, divisor: 10n ** 21n, suffix: "Sx" },
+    { minDigits: 19, divisor: 10n ** 18n, suffix: "Qi" },
+    { minDigits: 16, divisor: 10n ** 15n, suffix: "Qa" },
+    { minDigits: 13, divisor: 10n ** 12n, suffix: "T" },
+    { minDigits: 10, divisor: 10n ** 9n, suffix: "B" },
+    { minDigits: 7, divisor: 10n ** 6n, suffix: "M" },
+    { minDigits: 4, divisor: 10n ** 3n, suffix: "K" }
+  ];
+
+  const scale = scales.find(s => len >= s.minDigits);
+  if (scale) {
+    const hundredths = (absBig * 100n) / scale.divisor;
+    const whole = hundredths / 100n;
+    const rem = hundredths % 100n;
+    const decStr = rem.toString().padStart(2, "0");
+    const formatted = rem === 0n ? `${whole}` : `${whole}.${decStr}`;
+    return `${isNeg ? "-" : ""}$${formatted}${scale.suffix}`;
+  }
+
+  const grouped = absStr.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${isNeg ? "-" : ""}$${grouped}`;
+}
 
 async function sendResult(api, message, threadID, senderID, payload) {
   if (typeof api.shareContact === "function") {
@@ -20,31 +138,30 @@ async function sendResult(api, message, threadID, senderID, payload) {
 module.exports = {
   config: {
     name: "slot",
-    version: "6.3",
+    version: "6.5",
     author: "Aryan Chauhan",
     countDown: 0,
     role: 0,
     shortDescription: "🎰 Slot Machine",
     longDescription: "Play a simple slot machine game and win coins",
     category: "game",
-    guide: `{pn} <${MIN_BET}-${MAX_BET}>`
+    guide: `{pn} <${formatBigMoney(MIN_BET)}-${formatBigMoney(MAX_BET)}>`
   },
 
   onStart: async function ({ args, event, usersData, api, message }) {
     const { senderID, threadID } = event;
     const user = await usersData.get(senderID);
-    const currentMoney = Number(user?.money || 0);
+    const currentMoney = toBigInt(user?.money, 0n);
 
-    const rawBet = args[0];
-    const bet = Number(rawBet);
+    const bet = parseBetInput(args[0]);
 
-    if (!rawBet || !Number.isInteger(bet) || bet < MIN_BET) {
+    if (bet === null || bet < MIN_BET) {
       return sendResult(
         api,
         message,
         threadID,
         senderID,
-        `❌ Enter a valid bet amount between $${MIN_BET.toLocaleString()} and $${MAX_BET.toLocaleString()}.\nUsage: slot <amount>`
+        `❌ Enter a valid bet amount between ${formatBigMoney(MIN_BET)} and ${formatBigMoney(MAX_BET)}.\nUsage: slot <amount>`
       );
     }
 
@@ -59,7 +176,7 @@ module.exports = {
         message,
         threadID,
         senderID,
-        `❌ Maximum bet is $${MAX_BET.toLocaleString()}.`
+        `❌ Maximum bet is ${formatBigMoney(MAX_BET)}.`
       );
     }
 
@@ -69,7 +186,7 @@ module.exports = {
         message,
         threadID,
         senderID,
-        `💸 Not enough balance!\nYour balance: $${currentMoney.toLocaleString()}`
+        `💸 Not enough balance!\nYour balance: ${formatBigMoney(currentMoney)}`
       );
     }
 
@@ -132,47 +249,48 @@ module.exports = {
     const isJackpot = maxMatch === 3;
     const isPair = maxMatch === 2;
 
-    const highBetBonus = bet >= HIGH_BET_THRESHOLD ? HIGH_BET_BONUS : 0;
-    let totalPayout = 0;
-    let bonusAmount = 0;
-    let cashbackAmount = 0;
-    let balanceDelta = 0;
+    const highBetBonus = bet >= HIGH_BET_THRESHOLD ? HIGH_BET_BONUS : 0n;
+    let totalPayout = 0n;
+    let bonusAmount = 0n;
+    let cashbackAmount = 0n;
+    let balanceDelta = 0n;
 
     let statusBlock = "";
 
     if (isJackpot) {
-      const baseWin = Math.round(bet * JACKPOT_MULTIPLIER);
-      bonusAmount = highBetBonus > 0 ? highBetBonus : 100;
+      const baseWin = bet * JACKPOT_MULTIPLIER;
+      bonusAmount = highBetBonus > 0n ? highBetBonus : 100n;
       totalPayout = baseWin + bonusAmount;
       balanceDelta = isSlotAdmin ? totalPayout : (totalPayout - bet);
 
       statusBlock =
-        `\n🎉 MEGA JACKPOT! x${JACKPOT_MULTIPLIER} WIN!\n` +
-        `🎁 Bonus Prime: +$${bonusAmount.toLocaleString()}\n` +
-        `✅ Total Won: +$${totalPayout.toLocaleString()}\n`;
+        `\n🎉 MEGA JACKPOT! x${JACKPOT_MULTIPLIER.toString()} WIN!\n` +
+        `🎁 Bonus Prime: +${formatBigMoney(bonusAmount)}\n` +
+        `✅ Total Won: +${formatBigMoney(totalPayout)}\n`;
     } else if (isPair) {
-      const baseWin = Math.round(bet * PAIR_MULTIPLIER);
+      const baseWin = (bet * PAIR_NUMERATOR) / PAIR_DENOMINATOR;
       bonusAmount = highBetBonus;
       totalPayout = baseWin + bonusAmount;
       balanceDelta = isSlotAdmin ? totalPayout : (totalPayout - bet);
 
       statusBlock =
-        `\n🎊 PAIR! x${PAIR_MULTIPLIER} WIN!\n` +
-        (bonusAmount > 0 ? `🎁 High-Roller Bonus: +$${bonusAmount.toLocaleString()}\n` : "") +
-        `✅ Won: +$${totalPayout.toLocaleString()}\n`;
+        `\n🎊 PAIR! x2.5 WIN!\n` +
+        (bonusAmount > 0n ? `🎁 High-Roller Bonus: +${formatBigMoney(bonusAmount)}\n` : "") +
+        `✅ Won: +${formatBigMoney(totalPayout)}\n`;
     } else {
-      cashbackAmount = bet >= HIGH_BET_THRESHOLD ? Math.round(bet * 0.10) : 0;
-      const netLoss = Math.max(0, bet - cashbackAmount);
-      balanceDelta = isSlotAdmin ? 0 : -netLoss;
+      cashbackAmount = bet >= HIGH_BET_THRESHOLD ? (bet * 10n) / 100n : 0n;
+      const netLoss = bet > cashbackAmount ? bet - cashbackAmount : 0n;
+      balanceDelta = isSlotAdmin ? 0n : -netLoss;
 
       statusBlock =
         `\n💔 No match — Better luck next time!\n` +
-        (cashbackAmount > 0 ? `🛡️ Cashback Bonus (10%): +$${cashbackAmount.toLocaleString()}\n` : "") +
-        `❌ Lost: -$${netLoss.toLocaleString()}\n`;
+        (cashbackAmount > 0n ? `🛡️ Cashback Bonus (10%): +${formatBigMoney(cashbackAmount)}\n` : "") +
+        `❌ Lost: -${formatBigMoney(netLoss)}\n`;
     }
 
-    const newBalance = Math.max(0, currentMoney + balanceDelta);
-    await usersData.set(senderID, { money: newBalance });
+    const rawNewBalance = currentMoney + balanceDelta;
+    const newBalance = rawNewBalance > 0n ? rawNewBalance : 0n;
+    await usersData.set(senderID, { money: newBalance.toString() });
 
     const playerName = user?.name || String(senderID);
     const msg =
@@ -181,9 +299,9 @@ module.exports = {
       `[ ${reels[0]} | ${reels[1]} | ${reels[2]} ]\n` +
       `━━━━━━━━━\n` +
       `👤 Player: ${playerName}\n` +
-      `💰 Bet: $${bet.toLocaleString()}\n` +
+      `💰 Bet: ${formatBigMoney(bet)}\n` +
       statusBlock +
-      `💳 Balance: $${newBalance.toLocaleString()}`;
+      `💳 Balance: ${formatBigMoney(newBalance)}`;
 
     return sendResult(api, message, threadID, senderID, msg);
   }
