@@ -1,6 +1,3 @@
-const { writeFileSync, existsSync } = require("fs-extra");
-const path = require("path");
-
 function normalizeId(val) {
 	if (val === null || val === undefined) return "";
 	if (typeof val === "object") {
@@ -35,13 +32,11 @@ function extractAdminIdsFromInfo(info) {
 }
 
 async function resolveUserName(uid, { usersData, threadsData, threadID, api, event }) {
-	// 1. Mention directe dans le message actuel
 	if (event?.mentions && typeof event.mentions === "object" && event.mentions[uid]) {
 		const mentionName = String(event.mentions[uid]).replace(/^@/, "").trim();
 		if (mentionName) return mentionName;
 	}
 
-	// 2. Base utilisateurs GoatBot
 	if (usersData && typeof usersData.getName === "function") {
 		try {
 			const name = await usersData.getName(uid);
@@ -51,7 +46,6 @@ async function resolveUserName(uid, { usersData, threadsData, threadID, api, eve
 		} catch (_) {}
 	}
 
-	// 3. Infos membres dans threadsData
 	if (threadsData && threadID) {
 		try {
 			const tData = typeof threadsData.get === "function" ? await threadsData.get(threadID) : null;
@@ -67,7 +61,6 @@ async function resolveUserName(uid, { usersData, threadsData, threadID, api, eve
 		} catch (_) {}
 	}
 
-	// 4. Appel direct API Facebook / Messenger
 	if (api && typeof api.getUserInfo === "function") {
 		try {
 			const info = await Promise.race([
@@ -113,26 +106,6 @@ function getTargetUids(event, args, subCommandIndex = 1) {
 	}
 
 	return [...new Set(found)];
-}
-
-function saveBotConfig(config) {
-	const candidates = [
-		global?.client?.dirConfig,
-		global?.GoatBot?.dirConfig,
-		path.join(process.cwd(), "config.json")
-	].filter(Boolean);
-
-	for (const filePath of candidates) {
-		try {
-			if (existsSync(filePath)) {
-				writeFileSync(filePath, JSON.stringify(config, null, 2));
-				return true;
-			}
-		} catch (err) {
-			console.error("ADMIN CONFIG SAVE ERROR:", filePath, err?.message || err);
-		}
-	}
-	return false;
 }
 
 module.exports = {
@@ -201,18 +174,19 @@ module.exports = {
 			boxRemoved: "🛡️ | Droits d'administrateur du groupe retirés à %1 membre(s) :\n%2",
 			boxFailed: "⚠️ | Impossible de modifier les admins du groupe (vérifie que le bot est bien admin du groupe)."
 		}
-	},
-
-	onStart: async function ({ message, args, usersData, threadsData, event, api, getLang }) {
+	},	onStart: async function ({ message, args, usersData, threadsData, event, api, getLang }) {
+		// GoatBot et les anciens modules peuvent lire l'une ou l'autre référence.
 		const config = global?.GoatBot?.config || global?.config;
 		if (!config) {
 			return message.reply("⚠️ | Configuration du bot introuvable.");
 		}
-		if (!Array.isArray(config.adminBot)) {
-			config.adminBot = [];
-		}
 
-		config.adminBot = [...new Set(config.adminBot.map(normalizeId).filter(Boolean))];
+		const currentAdmins = Array.isArray(config.adminBot) ? config.adminBot : [];
+		config.adminBot = [...new Set(currentAdmins.map(normalizeId).filter(id => /^\d+$/.test(id)))];
+
+		if (global?.GoatBot?.config) global.GoatBot.config.adminBot = config.adminBot;
+		if (global?.config) global.config.adminBot = config.adminBot;
+
 		const rawFirstArg = String(args?.[0] || "").trim().toLowerCase();
 
 		const knownSubs = [
@@ -251,10 +225,10 @@ module.exports = {
 		};
 
 		const syncAndSaveAdmins = () => {
-			config.adminBot = [...new Set(config.adminBot.map(normalizeId).filter(Boolean))];
+			config.adminBot = [...new Set(config.adminBot.map(normalizeId).filter(id => /^\d+$/.test(id)))];
+
 			if (global?.GoatBot?.config) global.GoatBot.config.adminBot = config.adminBot;
 			if (global?.config) global.config.adminBot = config.adminBot;
-			saveBotConfig(config);
 		};
 
 		switch (subCommand) {
@@ -269,7 +243,7 @@ module.exports = {
 				const newAdminIds = [];
 
 				for (const uid of uids) {
-					if (config.adminBot.includes(uid)) {
+					if (config.adminBot.some(id => normalizeId(id) === uid)) {
 						alreadyAdminIds.push(uid);
 					} else {
 						newAdminIds.push(uid);
@@ -303,7 +277,7 @@ module.exports = {
 				const notAdminIds = [];
 
 				for (const uid of uids) {
-					if (config.adminBot.includes(uid)) {
+					if (config.adminBot.some(id => normalizeId(id) === uid)) {
 						removedIds.push(uid);
 					} else {
 						notAdminIds.push(uid);
@@ -311,7 +285,7 @@ module.exports = {
 				}
 
 				if (removedIds.length > 0) {
-					config.adminBot = config.adminBot.filter((id) => !removedIds.includes(id));
+					config.adminBot = config.adminBot.filter((id) => !removedIds.includes(normalizeId(id)));
 					syncAndSaveAdmins();
 				}
 
@@ -342,7 +316,6 @@ module.exports = {
 
 				let adminIds = [];
 
-				// 1. Essai via api.getThreadInfo (données fraîchement récupérées du groupe)
 				if (typeof api?.getThreadInfo === "function") {
 					try {
 						const liveInfo = await Promise.race([
@@ -361,7 +334,6 @@ module.exports = {
 					}
 				}
 
-				// 2. Secours via threadsData si l'API n'a rien renvoyé
 				if (adminIds.length === 0 && threadsData && typeof threadsData.get === "function") {
 					try {
 						const cachedThread = await threadsData.get(threadID);
@@ -369,7 +341,6 @@ module.exports = {
 					} catch (_) {}
 				}
 
-				// 3. Secours via global.data.threadInfo si présent
 				if (adminIds.length === 0 && global?.data?.threadInfo?.get) {
 					try {
 						const mapInfo = await global.data.threadInfo.get(threadID);
@@ -383,9 +354,7 @@ module.exports = {
 
 				const formattedLines = await formatUserLines(adminIds);
 				return message.reply(getLang("boxList", adminIds.length, formattedLines));
-			}
-
-			case "boxadd":
+			}			case "boxadd":
 			case "-ba": {
 				const uids = getTargetUids(event, args, 1);
 				if (uids.length === 0) {
@@ -444,4 +413,3 @@ module.exports = {
 		}
 	}
 };
-				
