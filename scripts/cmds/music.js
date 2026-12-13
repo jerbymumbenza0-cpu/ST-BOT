@@ -1,28 +1,15 @@
 const fs = require("fs-extra");
 const ytSearch = require("yt-search");
 const path = require("path");
+const ytDlpExec = require("yt-dlp-exec");
 
-let ytdl = null;
-try {
-  const raw = require("@distube/ytdl-core");
-  ytdl = typeof raw === "function" ? raw : raw?.default || null;
-} catch (_) {
-  ytdl = null;
-}
-
-let ytDlpExec = null;
-try {
-  const rawDlp = require("yt-dlp-exec");
-  ytDlpExec = typeof rawDlp === "function" ? rawDlp : rawDlp?.default || null;
-} catch (_) {
-  ytDlpExec = null;
-}
+const runYtDlp = typeof ytDlpExec === "function" ? ytDlpExec : ytDlpExec?.default;
 
 module.exports = {
   config: {
     name: "music",
-    aliases: ["audio", "song", "media", "play"],
-    version: "2.0",
+    aliases: ["sing", "audio", "song", "media", "play"],
+    version: "2.2",
     author: "GoatBot Custom",
     countDown: 10,
     role: 0,
@@ -31,8 +18,8 @@ module.exports = {
       en: "Send an audio song or MP4 video"
     },
     longDescription: {
-      fr: "Recherche sur YouTube et envoie en audio ou vidéo MP4 (avec -v / video).",
-      en: "Search YouTube and send as audio or MP4 video (with -v / video)."
+      fr: "Recherche sur YouTube et envoie le résultat en audio ou en vidéo MP4 (avec -v).",
+      en: "Search YouTube and send the result as audio or MP4 video (with -v)."
     },
     category: "media",
     guide: {
@@ -63,8 +50,12 @@ module.exports = {
       return message.reply("⚠️ Ajoute un titre ou un lien YouTube.");
     }
 
-    const ext = isVideo ? "mp4" : "mp3";
-    const label = isVideo ? "vidéo (MP4)" : "audio (MP3)";
+    if (typeof runYtDlp !== "function") {
+      return message.reply("❌ `yt-dlp-exec` n'est pas utilisable. Vérifie `npm install yt-dlp-exec`.");
+    }
+
+    const ext = isVideo ? "mp4" : "m4a";
+    const label = isVideo ? "vidéo (MP4)" : "audio";
     const waitMsg = await message.reply(`🔍 Recherche ${label} de "${query}"...`);
 
     const cacheDir = path.join(__dirname, "cache");
@@ -89,89 +80,36 @@ module.exports = {
           cleanup();
           return message.reply("❌ Aucun résultat trouvé sur YouTube.");
         }
+
         const track = res.videos[0];
         if (Number(track.seconds || 0) > 600) {
           cleanup();
           return message.reply("⚠️ Contenu trop long (plus de 10 minutes).");
         }
+
         videoUrl = track.url;
         videoTitle = track.title || videoTitle;
       }
 
-      let downloaded = false;
-
-      // Méthode 1 : yt-dlp-exec (le plus fiable sur Codespaces / serveurs)
-      if (typeof ytDlpExec === "function") {
-        try {
-          const dlOptions = isVideo
-            ? {
-                output: filePath,
-                format: "best[ext=mp4][filesize<25M]/best[ext=mp4]/best",
-                noPlaylist: true,
-                noWarnings: true
-              }
-            : {
-                output: filePath,
-                format: "bestaudio[ext=m4a]/bestaudio/best",
-                noPlaylist: true,
-                noWarnings: true
-              };
-
-          await ytDlpExec(videoUrl, dlOptions);
-          if (fs.existsSync(filePath) && fs.statSync(filePath).size > 0) {
-            downloaded = true;
+      const dlOptions = isVideo
+        ? {
+            output: filePath,
+            format: "best[ext=mp4][filesize<25M]/best[ext=mp4]/best",
+            noPlaylist: true,
+            noWarnings: true
           }
-        } catch (dlpErr) {
-          console.warn("yt-dlp failed, trying ytdl fallback:", dlpErr.message);
-        }
-      }
-
-      // Méthode 2 : repli sur @distube/ytdl-core uniquement s'il est bien une fonction
-      if (!downloaded && typeof ytdl === "function") {
-        const streamOpts = isVideo
-          ? {
-              filter: (f) => f.hasAudio && f.hasVideo && f.container === "mp4",
-              quality: "highest"
-            }
-          : {
-              filter: "audioonly",
-              quality: "highestaudio"
-            };
-
-        const stream = ytdl(videoUrl, streamOpts);
-        const writeStream = fs.createWriteStream(filePath);
-
-        await new Promise((resolve, reject) => {
-          let done = false;
-          const onErr = (err) => {
-            if (!done) {
-              done = true;
-              stream.destroy();
-              writeStream.destroy();
-              reject(err);
-            }
+        : {
+            output: filePath,
+            format: "bestaudio[ext=m4a]/bestaudio/best",
+            noPlaylist: true,
+            noWarnings: true
           };
-          stream.on("error", onErr);
-          writeStream.on("error", onErr);
-          writeStream.on("finish", () => {
-            if (!done) {
-              done = true;
-              resolve();
-            }
-          });
-          stream.pipe(writeStream);
-        });
 
-        if (fs.existsSync(filePath) && fs.statSync(filePath).size > 0) {
-          downloaded = true;
-        }
-      }
+      await runYtDlp(videoUrl, dlOptions);
 
-      if (!downloaded) {
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).size === 0) {
         cleanup();
-        return message.reply(
-          "❌ Échec du téléchargement (installe `yt-dlp-exec` avec `npm install yt-dlp-exec` ou vérifie les logs)."
-        );
+        return message.reply("❌ Le fichier téléchargé est vide ou introuvable.");
       }
 
       const sizeMB = fs.statSync(filePath).size / (1024 * 1024);
@@ -195,7 +133,8 @@ module.exports = {
     } catch (error) {
       cleanup();
       console.error("Music cmd error:", error);
-      return message.reply(`❌ Erreur : ${error?.message || String(error)}`);
+      const detail = error?.stderr?.trim() || error?.shortMessage || error?.message || String(error);
+      return message.reply(`❌ Erreur : ${detail.slice(0, 500)}`);
     }
   }
 };
