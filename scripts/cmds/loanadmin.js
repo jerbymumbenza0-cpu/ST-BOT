@@ -7,7 +7,7 @@ const BAN_COOLDOWN_DAYS = 30;
 module.exports = {
 	config: {
 		name: "loanadmin",
-		aliases: ["la"],
+		aliases: [""],
 		version: "2.4.71",
 		author: "ST BOT",
 		countDown: 5,
