@@ -1,383 +1,388 @@
+
 const moment = require("moment-timezone");
 
-// Customizable loan duration (in days)
 const LOAN_DUE_DAYS = 7;
 const BAN_COOLDOWN_DAYS = 30;
 
 module.exports = {
-	config: {
-		name: "loanadmin",
-		aliases: [""],
-		version: "2.4.71",
-		author: "ST BOT",
-		countDown: 5,
-		role: 2,
-		description: {
-			en: "Manage bank loan requests and bans (Admin only)"
-		},
-		category: "economy",
-		guide: {
-			en: "   {pn} pending - View pending loan requests\n"
-				+ "   {pn} active - View active loans\n"
-				+ "   {pn} banned - View banned users\n"
-				+ "   {pn} unban <reply> - Unban a user\n"
-				+ "   Reply 'yes' or 'no' to approve/reject loan requests"
-		}
-	},
+  config: {
+    name: "loanadmin",
+    aliases: ["loanadm"],
+    version: "3.0.0",
+    author: "Fixed by Pedri",
+    countDown: 5,
+    role: 2,
+    description: {
+      en: "Manage bank loans and bans"
+    },
+    category: "economy",
+    guide: {
+      en:
+        "{pn} pending - View pending requests\n" +
+        "{pn} active - View active loans\n" +
+        "{pn} banned - View banned users\n" +
+        "{pn} unban - Reply to a banned user\n" +
+        "Reply to pending list: 1 yes / 1 no"
+    }
+  },
 
-	langs: {
-		en: {
-			noPending: "✅ No pending loan requests!",
-			noActive: "✅ No active loans!",
-			noBanned: "✅ No banned users!",
-			unbanSuccess: "✅ User unbanned successfully! Their loan has been cleared.",
-			cannotUnbanYet: "❌ User can only be unbanned after %1",
-			notBanned: "❌ User is not banned!"
-		}
-	},
+  onStart: async function ({
+    args,
+    message,
+    event,
+    usersData,
+    bankData,
+    api
+  }) {
+    const command = args[0]?.toLowerCase();
 
-	ST: async function ({ args, message, event, usersData, bankData, getLang, api }) {
-		const command = args[0]?.toLowerCase();
+    // Ignore empty command
+    if (!command) return;
 
-		switch (command) {
-			case "pending": {
-				const allBanks = global.db.allBankData;
-				const pending = [];
+    const allBanks = global.db.allBankData || [];
 
-				for (const bank of allBanks) {
-					const pendingRequests = bank.loanRequests.filter(r => r.status === "pending");
-					if (pendingRequests.length > 0) {
-						const user = await usersData.get(bank.userID);
-						for (const req of pendingRequests) {
-							const threadInfo = await api.getThreadInfo(req.threadID);
-							pending.push({
-								user: user.name,
-								userID: bank.userID,
-								amount: req.amount,
-								totalRepay: req.totalRepay,
-								requestID: req.requestID,
-								threadName: threadInfo.threadName || "Unknown",
-								threadID: req.threadID,
-								requestedAt: req.requestedAt
-							});
-						}
-					}
-				}
+    switch (command) {
 
-				if (pending.length === 0) {
-					return message.reply(getLang("noPending"));
-				}
+      // PENDING LOANS
+      case "pending": {
+        const pending = [];
 
-				let msg = "📋 PENDING LOAN REQUESTS\n━━━━━━━━━━━━━━━━\n";
-				pending.forEach((req, i) => {
-					msg += `\n${i + 1}. ${req.user}\n`;
-					msg += `   💰 Amount: $${req.amount.toLocaleString()}\n`;
-					msg += `   💳 Repay: $${req.totalRepay.toLocaleString()}\n`;
-					msg += `   📍 Thread: ${req.threadName}\n`;
-					msg += `   ⏰ ${moment(req.requestedAt).fromNow()}\n`;
-				});
+        for (const bank of allBanks) {
+          const requests = bank.loanRequests || [];
 
-				msg += `\n💡 Reply with serial number and 'yes' or 'no' to approve/reject\n`;
-				msg += `Example: 1 yes`;
+          for (const req of requests) {
+            if (req.status !== "pending") continue;
 
-				return message.reply(msg, (err, info) => {
-					if (!err) {
-						global.GoatBot.onReply.set(info.messageID, {
-							commandName: module.exports.config.name,
-							messageID: info.messageID,
-							author: event.senderID,
-							type: "loanApprovalList",
-							requests: pending
-						});
-					}
-				});
-			}
+            const user = await usersData.get(bank.userID);
 
-			case "active": {
-				const allBanks = global.db.allBankData;
-				const active = [];
+            let threadName = "Unknown";
 
-				for (const bank of allBanks) {
-					if (bank.loan.amount > 0) {
-						const user = await usersData.get(bank.userID);
-						const dueDate = new Date(bank.loan.dueDate);
-						const now = new Date();
-						const isOverdue = now > dueDate;
+            try {
+              const info = await api.getThreadInfo(req.threadID);
+              threadName = info.threadName || "Unknown";
+            } catch (e) {}
 
-						active.push({
-							user: user.name,
-							userID: bank.userID,
-							amount: bank.loan.amount,
-							takenAt: bank.loan.takenAt,
-							dueDate: bank.loan.dueDate,
-							isOverdue,
-							threadID: bank.loan.threadID
-						});
-					}
-				}
+            pending.push({
+              user: user?.name || "Unknown",
+              userID: bank.userID,
+              amount: Number(req.amount) || 0,
+              totalRepay: Number(req.totalRepay) || 0,
+              requestID: req.requestID,
+              threadID: req.threadID,
+              threadName,
+              requestedAt: req.requestedAt
+            });
+          }
+        }
 
-				if (active.length === 0) {
-					return message.reply(getLang("noActive"));
-				}
+        if (!pending.length) {
+          return message.reply("✅ No pending loan requests!");
+        }
 
-				let msg = "💳 ACTIVE LOANS\n━━━━━━━━━━━━━━━━\n";
-				active.forEach((loan, i) => {
-					const status = loan.isOverdue ? "⚠️ OVERDUE" : "✅ Active";
-					msg += `\n${i + 1}. ${loan.user} ${status}\n`;
-					msg += `   💰 Remaining: $${loan.amount.toLocaleString()}\n`;
-					msg += `   📅 Taken: ${moment(loan.takenAt).format("MMM DD, YYYY")}\n`;
-					msg += `   ⏰ Due: ${moment(loan.dueDate).format("MMM DD, YYYY")}\n`;
-					if (loan.isOverdue) {
-						msg += `   🚨 Overdue by ${moment().diff(moment(loan.dueDate), 'days')} days\n`;
-					}
-				});
+        let msg = "📋 PENDING LOAN REQUESTS\n";
+        msg += "━━━━━━━━━━━━━━━━━━\n";
 
-				return message.reply(msg);
-			}
+        pending.forEach((req, i) => {
+          msg += `\n${i + 1}. ${req.user}\n`;
+          msg += `🆔 ${req.userID}\n`;
+          msg += `💰 Amount: $${req.amount.toLocaleString()}\n`;
+          msg += `💳 Repay: $${req.totalRepay.toLocaleString()}\n`;
+          msg += `📍 Group: ${req.threadName}\n`;
+          msg += `⏰ ${req.requestedAt ? moment(req.requestedAt).fromNow() : "Unknown"}\n`;
+        });
 
-			case "banned": {
-				const allBanks = global.db.allBankData;
-				const banned = [];
+        msg += "\n━━━━━━━━━━━━━━━━━━\n";
+        msg += "Reply with: NUMBER yes / NUMBER no\n";
+        msg += "Example: 1 yes";
 
-				for (const bank of allBanks) {
-					if (bank.banned.isBanned) {
-						const user = await usersData.get(bank.userID);
-						banned.push({
-							user: user.name,
-							userID: bank.userID,
-							reason: bank.banned.reason,
-							bannedAt: bank.banned.bannedAt,
-							canUnbanAt: bank.banned.canUnbanAt
-						});
-					}
-				}
+        return message.reply(msg, (err, info) => {
+          if (!err && info?.messageID) {
+            global.GoatBot.onReply.set(info.messageID, {
+              commandName: module.exports.config.name,
+              author: event.senderID,
+              type: "loanApprovalList",
+              requests: pending
+            });
+          }
+        });
+      }
 
-				if (banned.length === 0) {
-					return message.reply(getLang("noBanned"));
-				}
+      // ACTIVE LOANS
+      case "active": {
+        const active = [];
 
-				let msg = "🚫 BANNED USERS\n━━━━━━━━━━━━━━━━\n";
-				banned.forEach((ban, i) => {
-					const canUnban = new Date(ban.canUnbanAt) < new Date();
-					msg += `\n${i + 1}. ${ban.user}\n`;
-					msg += `   📛 Reason: ${ban.reason}\n`;
-					msg += `   📅 Banned: ${moment(ban.bannedAt).format("MMM DD, YYYY")}\n`;
-					msg += `   ${canUnban ? "✅ Can unban now" : "⏰ Unban after: " + moment(ban.canUnbanAt).format("MMM DD, YYYY")}\n`;
-				});
+        for (const bank of allBanks) {
+          const loan = bank.loan || {};
 
-				msg += `\n💡 Reply to a banned user's message and use '{pn} unban' to unban them`;
+          if (Number(loan.amount) > 0) {
+            const user = await usersData.get(bank.userID);
+            const dueDate = loan.dueDate
+              ? new Date(loan.dueDate)
+              : null;
 
-				return message.reply(msg);
-			}
+            const isOverdue =
+              dueDate && !isNaN(dueDate) && new Date() > dueDate;
 
-			case "unban": {
-				if (!event.messageReply) {
-					return message.reply("❌ Please reply to a banned user's message!");
-				}
+            active.push({
+              user: user?.name || "Unknown",
+              userID: bank.userID,
+              amount: loan.amount,
+              takenAt: loan.takenAt,
+              dueDate: loan.dueDate,
+              isOverdue
+            });
+          }
+        }
 
-				const targetID = event.messageReply.senderID;
-				const targetBankData = await bankData.get(targetID);
+        if (!active.length) {
+          return message.reply("✅ No active loans!");
+        }
 
-				if (!targetBankData.banned.isBanned) {
-					return message.reply(getLang("notBanned"));
-				}
+        let msg = "💳 ACTIVE LOANS\n━━━━━━━━━━━━━━━━━━\n";
 
-				const canUnbanAt = new Date(targetBankData.banned.canUnbanAt);
-				const now = new Date();
+        active.forEach((loan, i) => {
+          msg += `\n${i + 1}. ${loan.user}\n`;
+          msg += `🆔 ${loan.userID}\n`;
+          msg += `💰 Remaining: $${Number(loan.amount).toLocaleString()}\n`;
+          msg += `📅 Taken: ${loan.takenAt ? moment(loan.takenAt).format("DD/MM/YYYY") : "Unknown"}\n`;
+          msg += `⏰ Due: ${loan.dueDate ? moment(loan.dueDate).format("DD/MM/YYYY") : "Unknown"}\n`;
 
-				if (now < canUnbanAt) {
-					return message.reply(getLang("cannotUnbanYet", moment(canUnbanAt).format("MMM DD, YYYY HH:mm")));
-				}
+          if (loan.isOverdue) {
+            msg += `🚨 Overdue by ${moment().diff(moment(loan.dueDate), "days")} days\n`;
+          } else {
+            msg += "✅ Loan active\n";
+          }
+        });
 
-				// Clear ban and loan
-				targetBankData.banned = {
-					isBanned: false,
-					reason: null,
-					bannedAt: null,
-					canUnbanAt: null
-				};
-				targetBankData.loan = {
-					amount: 0,
-					takenAt: null,
-					interestRate: 5,
-					dueDate: null,
-					threadID: null
-				};
+        return message.reply(msg);
+      }
 
-				await bankData.set(targetID, targetBankData);
-				await bankData.addTransaction(targetID, {
-					type: "unbanned",
-					amount: 0
-				});
+      // BANNED USERS
+      case "banned": {
+        const banned = [];
 
-				const targetUser = await usersData.get(targetID);
-				return message.reply(getLang("unbanSuccess"));
-			}
+        for (const bank of allBanks) {
+          const ban = bank.banned || {};
 
-			default:
-				return message.SyntaxError();
-		}
-	},
+          if (ban.isBanned) {
+            const user = await usersData.get(bank.userID);
 
-	onReply: async function ({ event, Reply, message, usersData, api }) {
-		const { author, type } = Reply;
-		const adminConfig = global.GoatBot.config.adminBot;
-		const bankData = global.db.bankData;
+            banned.push({
+              user: user?.name || "Unknown",
+              userID: bank.userID,
+              reason: ban.reason || "Not specified",
+              bannedAt: ban.bannedAt,
+              canUnbanAt: ban.canUnbanAt
+            });
+          }
+        }
 
-		if (!adminConfig.includes(event.senderID)) {
-			return;
-		}
+        if (!banned.length) {
+          return message.reply("✅ No banned users!");
+        }
 
-		if (type === "loanApproval") {
-			const response = event.body.toLowerCase().trim();
-			const { requestID, amount, totalRepay, threadID, author: requesterID } = Reply;
+        let msg = "🚫 BANNED USERS\n━━━━━━━━━━━━━━━━━━\n";
 
-			if (!["yes", "no"].includes(response)) {
-				return message.reply("❌ Reply 'yes' to approve or 'no' to reject!");
-			}
+        banned.forEach((ban, i) => {
+          const canUnban =
+            !ban.canUnbanAt || new Date() >= new Date(ban.canUnbanAt);
 
-			const requesterBankData = await bankData.get(requesterID);
-			const requestIndex = requesterBankData.loanRequests.findIndex(r => r.requestID === requestID);
+          msg += `\n${i + 1}. ${ban.user}\n`;
+          msg += `🆔 ${ban.userID}\n`;
+          msg += `📛 Reason: ${ban.reason}\n`;
+          msg += `📅 Banned: ${ban.bannedAt ? moment(ban.bannedAt).format("DD/MM/YYYY") : "Unknown"}\n`;
+          msg += canUnban
+            ? "✅ Can unban now\n"
+            : `⏰ Unban: ${moment(ban.canUnbanAt).format("DD/MM/YYYY HH:mm")}\n`;
+        });
 
-			if (requestIndex === -1) {
-				return message.reply("❌ Loan request not found!");
-			}
+        return message.reply(msg);
+      }
 
-			const requesterUserData = await usersData.get(requesterID);
+      // UNBAN
+      case "unban": {
+        if (!event.messageReply) {
+          return message.reply(
+            "❌ Reply to a banned user's message with !loanadmin unban"
+          );
+        }
 
-			if (response === "yes") {
-				// Approve loan
-				const dueDate = new Date();
-				dueDate.setDate(dueDate.getDate() + LOAN_DUE_DAYS);
+        const targetID = event.messageReply.senderID;
+        const target = await bankData.get(targetID);
 
-				requesterBankData.loan = {
-					amount: totalRepay,
-					takenAt: new Date(),
-					interestRate: 5,
-					dueDate,
-					threadID
-				};
-				requesterBankData.loanRequests[requestIndex].status = "approved";
-				requesterBankData.bankBalance += amount;
+        if (!target || !target.banned?.isBanned) {
+          return message.reply("❌ This user is not banned!");
+        }
 
-				await bankData.set(requesterID, requesterBankData);
-				await bankData.addTransaction(requesterID, {
-					type: "loan_approved",
-					amount,
-					totalRepay
-				});
+        const canUnbanAt = target.banned.canUnbanAt
+          ? new Date(target.banned.canUnbanAt)
+          : moment(target.banned.bannedAt)
+              .add(BAN_COOLDOWN_DAYS, "days")
+              .toDate();
 
-				// Notify user with mention
-				api.sendMessage(
-					{
-						body: `@${requesterUserData.name} ✅ LOAN APPROVED!\n━━━━━━━━━━━━━━━━\n` +
-							`💰 Amount: $${amount.toLocaleString()}\n` +
-							`💳 Total to Repay: $${totalRepay.toLocaleString()}\n` +
-							`📅 Due Date: ${moment(dueDate).format("MMM DD, YYYY")}\n` +
-							`⚠️ Pay within ${LOAN_DUE_DAYS} days or face ban!`,
-						mentions: [{
-							tag: `@${requesterUserData.name}`,
-							id: requesterID
-						}]
-					},
-					threadID
-				);
+        if (new Date() < canUnbanAt) {
+          return message.reply(
+            `❌ Cannot unban yet!\nAvailable: ${moment(canUnbanAt).format("DD/MM/YYYY HH:mm")}`
+          );
+        }
 
-				return message.reply(`✅ Loan approved for ${requesterUserData.name}!`);
-			} else {
-				// Reject loan
-				requesterBankData.loanRequests[requestIndex].status = "rejected";
-				await bankData.set(requesterID, requesterBankData);
+        target.banned = {
+          isBanned: false,
+          reason: null,
+          bannedAt: null,
+          canUnbanAt: null
+        };
 
-				// Notify user with mention
-				api.sendMessage(
-					{
-						body: `@${requesterUserData.name} ❌ LOAN REJECTED\n━━━━━━━━━━━━━━━━\n` +
-							`Your loan request for $${amount.toLocaleString()} was rejected.\n` +
-							`You can reapply for a loan anytime.`,
-						mentions: [{
-							tag: `@${requesterUserData.name}`,
-							id: requesterID
-						}]
-					},
-					threadID
-				);
+        target.loan = {
+          amount: 0,
+          takenAt: null,
+          interestRate: 5,
+          dueDate: null,
+          threadID: null
+        };
 
-				return message.reply(`❌ Loan rejected for ${requesterUserData.name}.`);
-			}
-		}
+        await bankData.set(targetID, target);
 
-		if (type === "loanApprovalList") {
-			const parts = event.body.trim().split(/\s+/);
-			const serialNum = parseInt(parts[0]);
-			const response = parts[1]?.toLowerCase();
+        if (typeof bankData.addTransaction === "function") {
+          await bankData.addTransaction(targetID, {
+            type: "unbanned",
+            amount: 0
+          });
+        }
 
-			if (!["yes", "no"].includes(response)) {
-				return message.reply("❌ Format: <serial number> yes/no");
-			}
+        return message.reply("✅ User successfully unbanned!");
+      }
 
-			if (isNaN(serialNum) || serialNum < 1 || serialNum > Reply.requests.length) {
-				return message.reply("❌ Invalid serial number!");
-			}
+      default:
+        return message.reply(
+          "❌ Unknown command!\nUse:\n" +
+          "!loanadmin pending\n" +
+          "!loanadmin active\n" +
+          "!loanadmin banned\n" +
+          "!loanadmin unban"
+        );
+    }
+  },
 
-			const request = Reply.requests[serialNum - 1];
+  // APPROVE / REJECT LOANS
+  onReply: async function ({
+    event,
+    Reply,
+    message,
+    usersData,
+    api
+  }) {
+    if (Reply.type !== "loanApprovalList") return;
 
-			const requesterBankData = await bankData.get(request.userID);
-			const requestIndex = requesterBankData.loanRequests.findIndex(r => r.requestID === request.requestID);
+    const adminConfig = global.GoatBot.config.adminBot || [];
 
-			if (response === "yes") {
-				const dueDate = new Date();
-				dueDate.setDate(dueDate.getDate() + LOAN_DUE_DAYS);
+    if (!adminConfig.includes(event.senderID)) return;
 
-				requesterBankData.loan = {
-					amount: request.totalRepay,
-					takenAt: new Date(),
-					interestRate: 5,
-					dueDate,
-					threadID: request.threadID
-				};
-				requesterBankData.loanRequests[requestIndex].status = "approved";
-				requesterBankData.bankBalance += request.amount;
+    const parts = event.body.trim().split(/\s+/);
+    const serial = Number(parts[0]);
+    const response = parts[1]?.toLowerCase();
 
-				await bankData.set(request.userID, requesterBankData);
+    if (!Number.isInteger(serial) || serial < 1 ||
+        serial > Reply.requests.length ||
+        !["yes", "no"].includes(response)) {
+      return message.reply(
+        "❌ Format incorrect!\nExample: 1 yes\nOr: 1 no"
+      );
+    }
 
-				// Notify user with mention
-				api.sendMessage(
-					{
-						body: `@${request.user} ✅ LOAN APPROVED!\n━━━━━━━━━━━━━━━━\n` +
-							`💰 Amount: $${request.amount.toLocaleString()}\n` +
-							`💳 Total to Repay: $${request.totalRepay.toLocaleString()}\n` +
-							`📅 Due Date: ${moment(dueDate).format("MMM DD, YYYY")}\n` +
-							`⚠️ Pay within ${LOAN_DUE_DAYS} days or face ban!`,
-						mentions: [{
-							tag: `@${request.user}`,
-							id: request.userID
-						}]
-					},
-					request.threadID
-				);
+    const request = Reply.requests[serial - 1];
+    const bankData = global.db.bankData;
 
-				return message.reply(`✅ Loan approved for ${request.user}!`);
-			} else {
-				requesterBankData.loanRequests[requestIndex].status = "rejected";
-				await bankData.set(request.userID, requesterBankData);
+    const userBank = await bankData.get(request.userID);
 
-				// Notify user with mention
-				api.sendMessage(
-					{
-						body: `@${request.user} ❌ LOAN REJECTED\n━━━━━━━━━━━━━━━━\n` +
-							`Your loan request for $${request.amount.toLocaleString()} was rejected.\n` +
-							`You can reapply for a loan anytime.`,
-						mentions: [{
-							tag: `@${request.user}`,
-							id: request.userID
-						}]
-					},
-					request.threadID
-				);
+    if (!userBank) {
+      return message.reply("❌ Bank account not found!");
+    }
 
-				return message.reply(`❌ Loan rejected for ${request.user}.`);
-			}
-		}
-	}
+    const requests = userBank.loanRequests || [];
+
+    const index = requests.findIndex(
+      r => r.requestID === request.requestID &&
+           r.status === "pending"
+    );
+
+    if (index === -1) {
+      return message.reply("❌ This request was already processed or no longer exists!");
+    }
+
+    const user = await usersData.get(request.userID);
+    const userName = user?.name || "User";
+
+    if (response === "yes") {
+      if (Number(userBank.loan?.amount) > 0) {
+        return message.reply("❌ This user already has an active loan!");
+      }
+
+      const dueDate = moment()
+        .add(LOAN_DUE_DAYS, "days")
+        .toDate();
+
+      userBank.loan = {
+        amount: request.totalRepay,
+        takenAt: new Date(),
+        interestRate: 5,
+        dueDate,
+        threadID: request.threadID
+      };
+
+      userBank.loanRequests[index].status = "approved";
+      userBank.bankBalance =
+        (Number(userBank.bankBalance) || 0) + request.amount;
+
+      await bankData.set(request.userID, userBank);
+
+      if (typeof bankData.addTransaction === "function") {
+        await bankData.addTransaction(request.userID, {
+          type: "loan_approved",
+          amount: request.amount,
+          totalRepay: request.totalRepay
+        });
+      }
+
+      try {
+        await api.sendMessage({
+          body:
+            `✅ LOAN APPROVED!\n━━━━━━━━━━━━━━━━\n` +
+            `💰 Amount: $${request.amount.toLocaleString()}\n` +
+            `💳 Total repayment: $${request.totalRepay.toLocaleString()}\n` +
+            `📅 Due date: ${moment(dueDate).format("DD/MM/YYYY")}\n` +
+            `⚠️ Repay within ${LOAN_DUE_DAYS} days.`,
+          mentions: [{
+            tag: `@${userName}`,
+            id: request.userID
+          }]
+        }, request.threadID);
+      } catch (e) {
+        console.error("Loan notification error:", e);
+      }
+
+      return message.reply(`✅ Loan approved for ${userName}!`);
+    }
+
+    userBank.loanRequests[index].status = "rejected";
+
+    await bankData.set(request.userID, userBank);
+
+    try {
+      await api.sendMessage({
+        body:
+          `❌ LOAN REJECTED\n━━━━━━━━━━━━━━━━\n` +
+          `Your loan request for $${request.amount.toLocaleString()} was rejected.`,
+        mentions: [{
+          tag: `@${userName}`,
+          id: request.userID
+        }]
+      }, request.threadID);
+    } catch (e) {
+      console.error("Loan notification error:", e);
+    }
+
+    return message.reply(`❌ Loan rejected for ${userName}.`);
+  }
 };
+						
