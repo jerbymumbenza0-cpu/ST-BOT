@@ -1,321 +1,170 @@
-const axios = require("axios");
 const fs = require("fs-extra");
+const ytdl = require("@distube/ytdl-core");
+const ytSearch = require("yt-search");
 const path = require("path");
-const { execFile } = require("child_process");
-const { promisify } = require("util");
-
-const execFileAsync = promisify(execFile);
-
-function nettoyerNomFichier(nom) {
-  return String(nom || "video_musique")
-    .replace(/[\\/:*?"<>|]/g, "")
-    .replace(/\s+/g, "_")
-    .slice(0, 60);
-}
-
-function getCustomVideoApiBase() {
-  const cfgUrl =
-    global.GoatBot?.config?.musicVideoApiUrl ||
-    global.config?.musicVideoApiUrl ||
-    process.env.MUSIC_VIDEO_API_URL ||
-    "";
-  return String(cfgUrl).trim().replace(/\/+$/, "");
-}
-
-async function rechercherVideoApiPerso(requete) {
-  const base = getCustomVideoApiBase();
-  if (!base) return null;
-
-  try {
-    const res = await axios.get(`${base}/search`, {
-      params: { q: requete },
-      timeout: 15000
-    });
-    const item = Array.isArray(res.data)
-      ? res.data[0]
-      : res.data?.results?.[0] || res.data?.data?.[0] || res.data;
-
-    const videoUrl = item?.videoUrl || item?.url || item?.downloadUrl || item?.streamUrl;
-    if (videoUrl) {
-      return {
-        titre: item.title || item.name || requete,
-        artiste: item.artist || item.author || "Artiste inconnu",
-        videoUrl,
-        source: "Custom Video API"
-      };
-    }
-  } catch (_) {}
-
-  return null;
-}
-
-async function rechercherArchiveVideo(requete) {
-  try {
-    const q = encodeURIComponent(`(${requete}) AND mediatype:movies`);
-    const searchUrl =
-      `https://archive.org/advancedsearch.php?q=${q}` +
-      `&fl[]=identifier,title,creator&rows=5&page=1&output=json`;
-
-    const res = await axios.get(searchUrl, { timeout: 14000 });
-    const docs = res.data?.response?.docs || [];
-
-    for (const doc of docs) {
-      if (!doc.identifier) continue;
-      try {
-        const metaUrl = `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}`;
-        const metaRes = await axios.get(metaUrl, { timeout: 12000 });
-        const files = metaRes.data?.files || [];
-
-        const videoFile = files.find((f) => {
-          const name = String(f.name || "").toLowerCase();
-          return (
-            (name.endsWith(".mp4") || name.endsWith(".webm") || name.endsWith(".mkv") || name.endsWith(".mov")) &&
-            !name.includes("_preview")
-          );
-        });
-
-        if (videoFile?.name) {
-          const directUrl = `https://archive.org/download/${encodeURIComponent(doc.identifier)}/${encodeURIComponent(videoFile.name)}`;
-          const rawTitle = Array.isArray(doc.title) ? doc.title[0] : doc.title;
-          const rawCreator = Array.isArray(doc.creator) ? doc.creator[0] : doc.creator;
-
-          return {
-            titre: rawTitle || videoFile.name.replace(/\.[^.]+$/, ""),
-            artiste: rawCreator || "Archive Vidéo / Rare",
-            videoUrl: directUrl,
-            source: "Internet Archive"
-          };
-        }
-      } catch (_) {}
-    }
-  } catch (_) {}
-
-  return null;
-}
-
-async function rechercherItunesVideoSecours(requete) {
-  try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(requete)}&media=musicVideo&entity=musicVideo&limit=1`;
-    const res = await axios.get(url, { timeout: 10000 });
-    const item = res.data?.results?.[0];
-    if (item?.previewUrl) {
-      return {
-        titre: item.trackName || requete,
-        artiste: item.artistName || "Artiste inconnu",
-        videoUrl: item.previewUrl,
-        source: "iTunes Video"
-      };
-    }
-  } catch (_) {}
-
-  return null;
-}
-
-async function telechargerVideoYtDlp(requete, outputMp4Path) {
-  const tempBase = outputMp4Path.replace(/\.mp4$/, "");
-  try {
-    await execFileAsync(
-      "yt-dlp",
-      [
-        `ytsearch1:${requete} official video`,
-        "-f",
-        "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]/best",
-        "--merge-output-format",
-        "mp4",
-        "--no-playlist",
-        "-o",
-        `${tempBase}.%(ext)s`
-      ],
-      { timeout: 90000 }
-    );
-
-    const candidates = [`${tempBase}.mp4`, `${tempBase}.mkv`, `${tempBase}.webm`];
-    for (const c of candidates) {
-      if (await fs.pathExists(c)) {
-        if (c.endsWith(".mp4")) return c;
-        await execFileAsync(
-          "ffmpeg",
-          ["-y", "-i", c, "-c:v", "libx264", "-preset", "fast", "-crf", "24", "-c:a", "aac", outputMp4Path],
-          { timeout: 90000 }
-        );
-        return (await fs.pathExists(outputMp4Path)) ? outputMp4Path : c;
-      }
-    }
-  } catch (_) {}
-
-  return null;
-}
-
-async function normaliserEnMp4(inputPath, outputMp4Path) {
-  try {
-    await execFileAsync(
-      "ffmpeg",
-      [
-        "-y",
-        "-i",
-        inputPath,
-        "-vf",
-        "scale='min(1280,iw)':-2",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "fast",
-        "-crf",
-        "24",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-movflags",
-        "+faststart",
-        outputMp4Path
-      ],
-      { timeout: 90000 }
-    );
-    return (await fs.pathExists(outputMp4Path)) ? outputMp4Path : inputPath;
-  } catch (_) {
-    return inputPath;
-  }
-}
 
 module.exports = {
   config: {
     name: "music",
-    aliases: ["mvideo", "mv", "clip"],
-    version: "1.0.0",
-    author: "国︱PEDRI ぐ條",
-    countDown: 5,
+    aliases: ["sing", "audio", "song", "media"],
+    version: "1.2",
+    author: "GoatBot Custom",
+    countDown: 10,
     role: 0,
     shortDescription: {
-      fr: "Recherche et envoie une musique en vidéo uniquement",
-      en: "Search and send music as video only"
+      fr: "Envoyer une musique audio ou une vidéo MP4",
+      en: "Send an audio song or MP4 video"
     },
     longDescription: {
-      fr: "Recherche un titre musical (y compris peu connu) et envoie uniquement la vidéo (.mp4)",
-      en: "Searches for a song (including lesser-known tracks) and sends video only"
+      fr: "Recherche sur YouTube et envoie le résultat en audio (.mp3) ou en vidéo (.mp4) avec l'option -v / video.",
+      en: "Search YouTube and send the result as audio (.mp3) or video (.mp4) using -v / video."
     },
     category: "media",
     guide: {
-      fr: "{pn} <titre ou artiste>\nExemple : {pn} clip rare indé",
-      en: "{pn} <song or artist>"
+      fr: "{pn} <titre ou lien> -> envoie l'audio\n{pn} -v <titre ou lien> -> envoie la vidéo MP4",
+      en: "{pn} <title or url> -> sends audio\n{pn} -v <title or url> -> sends MP4 video"
     }
   },
 
-  onStart: async function ({ args, event, api, message }) {
-    const query = (args || []).join(" ").trim();
-    if (!query) {
-      return message.reply("❌ Indique le nom d'une musique ou d'un artiste.\nExemple : music Fally Ipupa");
+  onStart: async function ({ api, event, args, message }) {
+    if (!args.length) {
+      return message.reply(
+        "⚠️ Indique un titre ou un lien YouTube.\n" +
+        "• Audio : /music Fally Ipupa - Eloko Oyo\n" +
+        "• Vidéo : /music -v Fally Ipupa - Eloko Oyo"
+      );
     }
 
-    const { threadID, messageID } = event;
-    const cacheDir = path.join(process.cwd(), "cache");
-    const stamp = `${event.senderID || "user"}_${Date.now()}`;
-    const rawFile = path.join(cacheDir, `mvid_raw_${stamp}`);
-    const mp4File = path.join(cacheDir, `mvid_${stamp}.mp4`);
+    let isVideo = false;
+    const firstArg = args[0].toLowerCase();
 
-    let loadingMsg = null;
+    if (firstArg === "-v" || firstArg === "--video" || firstArg === "video") {
+      isVideo = true;
+      args.shift();
+    }
+
+    const query = args.join(" ").trim();
+    if (!query) {
+      return message.reply("⚠️ Ajoute un titre ou un lien YouTube après l'option vidéo.");
+    }
+
+    const formatLabel = isVideo ? "vidéo (MP4)" : "audio (MP3)";
+    const ext = isVideo ? "mp4" : "mp3";
+    const waitMsg = await message.reply(`🔍 Recherche ${formatLabel} de "${query}"...`);
+
+    const cacheDir = path.join(__dirname, "cache");
+    await fs.ensureDir(cacheDir);
+    const filePath = path.join(cacheDir, `${event.senderID}_${Date.now()}.${ext}`);
+
+    const cleanup = () => {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    };
 
     try {
-      await fs.ensureDir(cacheDir);
+      let videoUrl = query;
+      let videoTitle = isVideo ? "Vidéo" : "Audio";
 
-      loadingMsg = await api.sendMessage(
-        `🔎 Recherche de la musique vidéo (${query}) en cours...`,
-        threadID,
-        messageID
-      );
+      const isUrl = /^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(query);
 
-      let track = await rechercherVideoApiPerso(query);
-      let finalVideoPath = null;
-
-      if (!track) {
-        track = await rechercherArchiveVideo(query);
-      }
-
-      if (!track) {
-        const ytdlpPath = await telechargerVideoYtDlp(query, mp4File);
-        if (ytdlpPath) {
-          finalVideoPath = ytdlpPath;
-          track = {
-            titre: query,
-            artiste: "Vidéo Musicale",
-            videoUrl: null,
-            source: "yt-dlp Video"
-          };
-        }
-      }
-
-      if (!track && !finalVideoPath) {
-        track = await rechercherItunesVideoSecours(query);
-      }
-
-      if (!track && !finalVideoPath) {
-        if (loadingMsg?.messageID && typeof api.editMessage === "function") {
-          await api.editMessage(`❌ Aucune vidéo musicale trouvée pour "${query}".`, loadingMsg.messageID).catch(() => {});
-          return;
-        }
-        return message.reply(`❌ Aucune vidéo musicale trouvée pour "${query}".`);
-      }
-
-      if (loadingMsg?.messageID && typeof api.editMessage === "function") {
-        await api.editMessage(
-          `⏳ Téléchargement de la vidéo "${track.titre}" en cours...`,
-          loadingMsg.messageID
-        ).catch(() => {});
-      }
-
-      if (!finalVideoPath) {
-        if (!track.videoUrl) {
-          throw new Error("Aucun lien vidéo disponible");
+      if (!isUrl) {
+        const res = await ytSearch(query);
+        if (!res || !res.videos || !res.videos.length) {
+          cleanup();
+          return message.reply("❌ Aucun résultat trouvé sur YouTube.");
         }
 
-        const videoRes = await axios.get(track.videoUrl, {
-          responseType: "arraybuffer",
-          timeout: 45000,
-          maxContentLength: 100 * 1024 * 1024,
-          headers: { "User-Agent": "Mozilla/5.0" }
-        });
-
-        const buffer = Buffer.from(videoRes.data);
-        if (!buffer.length || buffer.length < 2000) {
-          throw new Error("Fichier vidéo vide ou invalide");
+        const track = res.videos[0];
+        if (track.seconds > 600) {
+          cleanup();
+          return message.reply("⚠️ Contenu trop long (plus de 10 minutes). Choisis un titre plus court.");
         }
 
-        await fs.writeFile(rawFile, buffer);
-        finalVideoPath = await normaliserEnMp4(rawFile, mp4File);
-      }
-
-      const cleanTitle = nettoyerNomFichier(`${track.titre} - ${track.artiste}`);
-      const stream = fs.createReadStream(finalVideoPath);
-      stream.path = `${cleanTitle}.mp4`;
-
-      // Envoi strictement en vidéo (une seule pièce jointe .mp4, sans fichier audio)
-      await api.sendMessage(
-        {
-          body: `🎬 **${track.titre}**\n👤 Artiste : ${track.artiste}\n📡 Source : ${track.source}`,
-          attachment: stream
-        },
-        threadID,
-        messageID
-      );
-
-      if (loadingMsg?.messageID && typeof api.unsendMessage === "function") {
-        api.unsendMessage(loadingMsg.messageID).catch(() => {});
-      }
-    } catch (error) {
-      console.error("Erreur commande music :", error?.message || error);
-      if (loadingMsg?.messageID && typeof api.editMessage === "function") {
-        await api.editMessage("❌ Impossible d'envoyer la vidéo musicale pour le moment.", loadingMsg.messageID).catch(() => {});
+        videoUrl = track.url;
+        videoTitle = track.title;
       } else {
-        await message.reply("❌ Impossible d'envoyer la vidéo musicale pour le moment.");
+        const info = await ytdl.getInfo(videoUrl);
+        videoTitle = info.videoDetails.title;
+        const lengthSec = Number(info.videoDetails.lengthSeconds || 0);
+        if (lengthSec > 600) {
+          cleanup();
+          return message.reply("⚠️ Vidéo trop longue (plus de 10 minutes).");
+        }
       }
-    } finally {
-      setTimeout(() => {
-        fs.remove(rawFile).catch(() => {});
-        fs.remove(mp4File).catch(() => {});
-        fs.remove(mp4File.replace(/\.mp4$/, ".mkv")).catch(() => {});
-        fs.remove(mp4File.replace(/\.mp4$/, ".webm")).catch(() => {});
-      }, 3500);
+
+      // Options de téléchargement selon audio ou vidéo MP4
+      // Note : audioandvideo avec container "mp4" évite d'avoir besoin de ffmpeg pour muxer
+      const ytdlOptions = isVideo
+        ? {
+            filter: (format) => format.hasAudio && format.hasVideo && format.container === "mp4",
+            quality: "highest"
+          }
+        : {
+            filter: "audioonly",
+            quality: "highestaudio"
+          };
+
+      let stream;
+      try {
+        stream = ytdl(videoUrl, ytdlOptions);
+      } catch (_) {
+        // Repli si aucun format mp4 progressif avec audio n'est trouvé directement
+        stream = ytdl(videoUrl, isVideo ? { quality: "18" } : { filter: "audioonly", quality: "highestaudio" });
+      }
+
+      const writeStream = fs.createWriteStream(filePath);
+      stream.pipe(writeStream);
+
+      stream.on("error", (err) => {
+        console.error("ytdl stream error:", err);
+        cleanup();
+        message.reply(`❌ Impossible de télécharger le flux ${formatLabel} depuis YouTube.`);
+      });
+
+      writeStream.on("finish", async () => {
+        try {
+          const stats = fs.statSync(filePath);
+          const sizeMB = stats.size / (1024 * 1024);
+
+          if (stats.size === 0) {
+            cleanup();
+            return message.reply("❌ Le fichier téléchargé est vide.");
+          }
+
+          if (sizeMB > 24.5) {
+            cleanup();
+            return message.reply(
+              `❌ Le fichier ${formatLabel} (${sizeMB.toFixed(1)} Mo) dépasse la limite de 25 Mo de Messenger.`
+            );
+          }
+
+          await message.reply({
+            body: `${isVideo ? "🎬" : "🎵"} ${videoTitle}`,
+            attachment: fs.createReadStream(filePath)
+          });
+
+          if (waitMsg && waitMsg.messageID) {
+            api.unsendMessage(waitMsg.messageID).catch(() => {});
+          }
+        } catch (sendErr) {
+          console.error("Send error:", sendErr);
+          message.reply(`❌ Erreur lors de l'envoi du fichier ${formatLabel} sur Messenger.`);
+        } finally {
+          cleanup();
+        }
+      });
+
+      writeStream.on("error", (writeErr) => {
+        console.error("Write error:", writeErr);
+        cleanup();
+        message.reply("❌ Erreur d'écriture sur le disque.");
+      });
+    } catch (error) {
+      console.error("Command music error:", error);
+      cleanup();
+      message.reply("❌ Une erreur est survenue pendant le traitement.");
     }
   }
 };
-           
+        
