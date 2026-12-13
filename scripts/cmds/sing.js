@@ -1,1 +1,379 @@
-function _0x5ee1(){const _0x10f808=['y2f0y2G','zMLUza','DxjS','4PQG77IpiezVDxjUAxmGBguGBM9TigqNDw5LignOyw5ZB24U','D3jPDgvgAwXL','C2v0twvZC2fNzvjLywn0Aw9U','odKZmZa1A0fgC0no','odK4odm2wuLTyLbt','yNL0zuXLBMD0Aa','Ahr0Chm6lY9HCgLZy2HYAxn0DxmUDMvYy2vSlMfWCa','y2fJAgu','BxvZAwm','BwvZC2fNzq','ndKXntuYBgLbuuL4','z2v0','8j+oTsdWNzEw8j2xTFcDL7/WNzE28j2yGpcDMihWNzIc8j2yGcdWNzEM8j2xTVcDL7VWNzE0cUkuGEkuGEkuGEkuGEkuGEkuGEkuGEkuGEkuGqOk','AxnbCNjHEq','C3vJy2vZCW','mte3otG3C1Hpsuj6','BwvZC2fNzuLe','AM9PBG','yxHPB3m','zgf0yq','mtq4mZm3swzbqwLl','DgL0Bgu','y3jLyxrLuMvHzfn0CMvHBq','C3rHDhvZ','DhLWzq','q2HYAxn0Dxm','BgvUz3rO','uMvJAgvYy2HLigv0ihtdQwZdQwnOyxjNzsbHDxrVBwf0Axf1zw1LBNqGBcDHDwrPBYbKj3vUzsbJAgfUC29UifLVDvr1yMuSihnHBNmGBwvUDsbKzsbZW6LSzwn0Aw9UlG','lM1WmW','zNmTzxH0CMe','CMvWBhK','yxjYyxLIDwzMzxi','C3rYAw5NAwz5','BxaZ','mtGZmde0wKnzzwfq','4P2mieLTCg9ZC2LIBguGzguGCSoPy3vWW6LYzxiGBguGBgLLBIbKzsb0W6LSW6LJAgfYz2vTzw50lG','sw1WB3nZAwjSzsbKzsbYW6LJDxddQxjLCIbSzsbSAwvUigrLihtdQwZdQwnOyxjNzw1LBNqU','mtuWmdiWC0nmChvi','C2LUzW','C29UzW','yxvKAw8','4P2mienOCMLZDhvZifnPBMCGzxjYB3i6','4P2mimojy2HLyYbKDsb0W6LSW6LJAgfYz2vTzw50igfWCSoOCYbWBhvZAwv1CNmGDgvUDgf0AxzLCY4','zxjYB3i','l2fWAs9ZzwfYy2GVEw91DhvIzq','Cgf0Aa','BwvKAwfZ','zxHWB3j0CW','DMLKzw9Z','E3bUFsa8BM9TigrLigXHignOyw5ZB24+'];_0x5ee1=function(){return _0x10f808;};return _0x5ee1();}function _0x7e98(_0x56cfa8,_0x26e3fb){const _0x5ee134=_0x5ee1();return _0x7e98=function(_0x7e9889,_0x49211d){_0x7e9889=_0x7e9889-0x116;let _0x20235b=_0x5ee134[_0x7e9889];if(_0x7e98['wtvpwB']===undefined){var _0x5d9a51=function(_0x3148c3){const _0x9984b1='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=';let _0x4f871d='',_0x40344e='';for(let _0x5c13b5=0x0,_0x52a02b,_0x5cd31c,_0x7c06fe=0x0;_0x5cd31c=_0x3148c3['charAt'](_0x7c06fe++);~_0x5cd31c&&(_0x52a02b=_0x5c13b5%0x4?_0x52a02b*0x40+_0x5cd31c:_0x5cd31c,_0x5c13b5++%0x4)?_0x4f871d+=String['fromCharCode'](0xff&_0x52a02b>>(-0x2*_0x5c13b5&0x6)):0x0){_0x5cd31c=_0x9984b1['indexOf'](_0x5cd31c);}for(let _0x4d22ac=0x0,_0x1e5c54=_0x4f871d['length'];_0x4d22ac<_0x1e5c54;_0x4d22ac++){_0x40344e+='%'+('00'+_0x4f871d['charCodeAt'](_0x4d22ac)['toString'](0x10))['slice'](-0x2);}return decodeURIComponent(_0x40344e);};_0x7e98['ODBgpx']=_0x5d9a51,_0x56cfa8=arguments,_0x7e98['wtvpwB']=!![];}const _0x202320=_0x5ee134[0x0],_0xf9facb=_0x7e9889+_0x202320,_0x198b63=_0x56cfa8[_0xf9facb];return!_0x198b63?(_0x20235b=_0x7e98['ODBgpx'](_0x20235b),_0x56cfa8[_0xf9facb]=_0x20235b):_0x20235b=_0x198b63,_0x20235b;},_0x7e98(_0x56cfa8,_0x26e3fb);}const _0x3b4eed=_0x7e98;(function(_0x4cfa36,_0x1874dd){const _0x3fdf18=_0x7e98,_0x86218d=_0x4cfa36();while(!![]){try{const _0x1b3028=parseInt(_0x3fdf18(0x118))/0x1+parseInt(_0x3fdf18(0x126))/0x2+parseInt(_0x3fdf18(0x148))/0x3+-parseInt(_0x3fdf18(0x143))/0x4+-parseInt(_0x3fdf18(0x129))/0x5+-parseInt(_0x3fdf18(0x13d))/0x6+parseInt(_0x3fdf18(0x13c))/0x7;if(_0x1b3028===_0x1874dd)break;else _0x86218d['push'](_0x86218d['shift']());}catch(_0x9d53fb){_0x86218d['push'](_0x86218d['shift']());}}}(_0x5ee1,0x1969a));const axios=require(_0x3b4eed(0x116)),fs=require(_0x3b4eed(0x121)),path=require(_0x3b4eed(0x131)),BASE_URL=_0x3b4eed(0x13f),SEARCH_URL=BASE_URL+_0x3b4eed(0x130),DOWNLOAD_URL=BASE_URL+'/api/download/youtube',HEADER=_0x3b4eed(0x145);module[_0x3b4eed(0x133)]={'config':{'name':_0x3b4eed(0x12a),'aliases':[_0x3b4eed(0x12b),_0x3b4eed(0x141)],'version':'2.0','author':_0x3b4eed(0x11d),'countDown':0x5,'role':0x0,'shortDescription':{'fr':'Cherche\x20et\x20télécharge\x20un\x20son\x20YouTube'},'longDescription':{'fr':_0x3b4eed(0x11f)},'category':'media','guide':{'fr':_0x3b4eed(0x135)}},'onStart':async function({message:_0x3148c3,args:_0x9984b1,event:_0x4f871d,api:_0x40344e}){const _0x432027=_0x3b4eed,_0x5c13b5=_0x9984b1[_0x432027(0x14a)]('\x20');if(!_0x5c13b5)return _0x3148c3['reply'](HEADER+_0x432027(0x139));_0x40344e['setMessageReaction']('⏳',_0x4f871d[_0x432027(0x149)],()=>{},!![]);try{const _0x52a02b=await axios[_0x432027(0x144)](SEARCH_URL,{'params':{'q':_0x5c13b5,'limit':0x5},'timeout':0x61a8}),_0x5cd31c=_0x52a02b[_0x432027(0x117)]?.[_0x432027(0x134)];if(!Array[_0x432027(0x146)](_0x5cd31c)||_0x5cd31c[_0x432027(0x11e)]===0x0)return console[_0x432027(0x12f)]('❌\x20Christus\x20Sing\x20-\x20réponse\x20recherche\x20inattendue\x20:\x0a'+JSON[_0x432027(0x124)](_0x52a02b[_0x432027(0x117)],null,0x2)),_0x40344e[_0x432027(0x13b)]('❌️',_0x4f871d['messageID'],()=>{},!![]),_0x3148c3['reply'](HEADER+'❌\x20Aucune\x20chanson\x20trouvée\x20pour\x20cette\x20recherche.');const _0x7c06fe=_0x5cd31c[0x0],_0x4d22ac=_0x7c06fe[_0x432027(0x138)],_0x1e5c54=await axios[_0x432027(0x144)](DOWNLOAD_URL,{'params':{'url':_0x4d22ac},'timeout':0x7530,'validateStatus':()=>!![]});if(!_0x1e5c54[_0x432027(0x117)]?.[_0x432027(0x147)])return console[_0x432027(0x12f)]('❌\x20Christus\x20Sing\x20-\x20réponse\x20download\x20inattendue\x20:\x0a'+JSON['stringify'](_0x1e5c54['data'],null,0x2)),_0x40344e[_0x432027(0x13b)]('❌️',_0x4f871d[_0x432027(0x149)],()=>{},!![]),_0x3148c3[_0x432027(0x122)](HEADER+'❌\x20'+(_0x1e5c54['data']?.[_0x432027(0x142)]||_0x432027(0x128)));const _0x49d97e=_0x1e5c54['data'][_0x432027(0x132)]?.[_0x432027(0x137)](_0x1dc95c=>_0x1dc95c[_0x432027(0x11c)]===_0x432027(0x12c))?.[_0x432027(0x138)]||_0x1e5c54[_0x432027(0x117)][_0x432027(0x117)]?.[_0x432027(0x125)],_0x2fe130=_0x1e5c54['data'][_0x432027(0x117)]?.[_0x432027(0x119)]||_0x1e5c54[_0x432027(0x117)][_0x432027(0x119)]||_0x7c06fe[_0x432027(0x119)];if(!_0x49d97e)return _0x40344e[_0x432027(0x13b)]('❌️',_0x4f871d['messageID'],()=>{},!![]),_0x3148c3[_0x432027(0x122)](HEADER+_0x432027(0x127));const _0xec8bc1=path[_0x432027(0x14a)](__dirname,_0x432027(0x140));await fs['ensureDir'](_0xec8bc1);const _0x56dfd1=path['join'](_0xec8bc1,Date['now']()+_0x432027(0x120));let _0x115c3d=null;for(let _0xcea75=0x1;_0xcea75<=0x3;_0xcea75++){try{const _0x137f24=await axios[_0x432027(0x144)](_0x49d97e,{'responseType':_0x432027(0x123),'timeout':0xea60,'maxContentLength':0x1900000,'maxBodyLength':0x1900000,'headers':{'User-Agent':'Mozilla/5.0\x20(Windows\x20NT\x2010.0;\x20Win64;\x20x64)\x20AppleWebKit/537.36\x20(KHTML,\x20like\x20Gecko)\x20Chrome/124.0\x20Safari/537.36','Referer':BASE_URL}});if(_0x137f24[_0x432027(0x117)]&&_0x137f24['data']['byteLength']>0x0){if(_0x137f24[_0x432027(0x117)][_0x432027(0x13e)]>0x1900000)return _0x40344e[_0x432027(0x13b)]('❌️',_0x4f871d[_0x432027(0x149)],()=>{},!![]),_0x3148c3[_0x432027(0x122)](HEADER+'❌\x20Le\x20fichier\x20dépasse\x20la\x20limite\x20de\x2025\x20Mo\x20de\x20Messenger.');_0x115c3d=_0x137f24[_0x432027(0x117)];break;}}catch(_0x50ed50){console[_0x432027(0x12f)]('❌\x20Christus\x20Sing\x20-\x20tentative\x20'+_0xcea75+'/3\x20échouée\x20:',_0x50ed50['response']?.[_0x432027(0x11b)]||_0x50ed50[_0x432027(0x142)]);if(_0xcea75===0x3)throw _0x50ed50;await new Promise(_0x587b88=>setTimeout(_0x587b88,0x7d0));}}if(!_0x115c3d)return _0x40344e[_0x432027(0x13b)]('❌️',_0x4f871d[_0x432027(0x149)],()=>{},!![]),_0x3148c3[_0x432027(0x122)](HEADER+_0x432027(0x12e));await fs[_0x432027(0x13a)](_0x56dfd1,Buffer['from'](_0x115c3d)),await _0x3148c3['reply']({'body':HEADER+'✅\x20'+_0x2fe130,'attachment':fs[_0x432027(0x11a)](_0x56dfd1)}),_0x40344e['setMessageReaction']('✅️',_0x4f871d[_0x432027(0x149)],()=>{},!![]),fs['remove'](_0x56dfd1)[_0x432027(0x136)](()=>{});}catch(_0x55fadd){console[_0x432027(0x12f)](_0x432027(0x12d),_0x55fadd?.['response']?.[_0x432027(0x117)]||_0x55fadd[_0x432027(0x142)]||_0x55fadd),_0x40344e[_0x432027(0x13b)]('❌️',_0x4f871d[_0x432027(0x149)],()=>{},!![]),_0x3148c3[_0x432027(0x122)](HEADER+'❌\x20Une\x20erreur\x20est\x20survenue\x20pendant\x20le\x20téléchargement.');}}};
+const axios = require("axios");
+const fs = require("fs");
+const path = require("path");
+const { pipeline } = require("stream/promises");
+
+const PER_QUERY_LIMIT = 10;
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const PREFERRED_MIN_DURATION = 45;
+
+const seenByQuery = new Map();
+const processedEvents = new Set();
+const activeLocks = new Set();
+
+function safeString(value) {
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+function formatStat(num) {
+  const n = Number(num);
+  return Number.isFinite(n) ? n.toLocaleString("fr-FR") : "0";
+}
+
+function formatDuration(sec) {
+  const s = Number(sec);
+  if (!Number.isFinite(s) || s <= 0) return null;
+  const mins = Math.floor(s / 60);
+  const rem = Math.floor(s % 60);
+  return `${mins}:${String(rem).padStart(2, "0")}`;
+}
+
+function normalizeQuery(query) {
+  return safeString(query).toLowerCase().replace(/\s+/g, " ");
+}
+
+function buildSingQuery(rawQuery) {
+  const cleaned = safeString(rawQuery).replace(/\s+/g, " ");
+  if (/\b(song|audio|sound|music|lyrics|full\s*song|instrumental)\b/i.test(cleaned)) {
+    return cleaned;
+  }
+  return `${cleaned} song audio`;
+}
+
+function getMediaKey(item) {
+  const audioUrl = safeString(item?.audio_url || item?.music_url || item?.sound_url);
+  const videoUrl = safeString(item?.video_url);
+  if (audioUrl || videoUrl) return `${audioUrl}__${videoUrl}`;
+  return `${safeString(item?.title)}__${safeString(item?.author)}`.toLowerCase();
+}
+
+function getQueryHistory(queryKey) {
+  if (!seenByQuery.has(queryKey)) {
+    seenByQuery.set(queryKey, new Set());
+  }
+  return seenByQuery.get(queryKey);
+}
+
+function rememberForQuery(queryKey, mediaKey) {
+  if (!queryKey || !mediaKey) return;
+  const history = getQueryHistory(queryKey);
+
+  if (history.has(mediaKey)) {
+    history.delete(mediaKey);
+  }
+  history.add(mediaKey);
+
+  if (history.size > PER_QUERY_LIMIT) {
+    const oldest = history.values().next().value;
+    history.delete(oldest);
+  }
+}
+
+function getItemDuration(item) {
+  return Number(
+    item?.duration ||
+      item?.video_duration ||
+      item?.music_duration ||
+      item?.audio_duration ||
+      0
+  );
+}
+
+function extractAudioUrl(item) {
+  const raw =
+    item?.audio_url ||
+    item?.music_url ||
+    item?.sound_url ||
+    item?.music?.play_url ||
+    item?.music?.playUrl ||
+    item?.music?.url ||
+    "";
+  return safeString(raw).replace(/^\[|\]$/g, "");
+}
+
+function extractVideoUrl(item) {
+  return safeString(item?.video_url).replace(/^\[|\]$/g, "");
+}
+
+function isMusicTitleMatch(item) {
+  const title = safeString(item?.title || item?.music_title || item?.music?.title);
+  return /\b(song|audio|sound|music|lyrics|paroles|full|official|officiel)\b/i.test(title);
+}
+
+function pickBestAudioCandidates(queryKey, items) {
+  const history = getQueryHistory(queryKey);
+  const unseen = items.filter((v) => !history.has(getMediaKey(v)));
+  const candidates = unseen.length > 0 ? unseen : items;
+
+  const longOnes = candidates.filter((v) => getItemDuration(v) >= PREFERRED_MIN_DURATION);
+  const pool = longOnes.length > 0 ? longOnes : candidates;
+
+  return [...pool].sort((a, b) => {
+    const durDiff = getItemDuration(b) - getItemDuration(a);
+    if (durDiff !== 0) return durDiff;
+    return Number(isMusicTitleMatch(b)) - Number(isMusicTitleMatch(a));
+  });
+}
+
+function isDuplicateEvent(event) {
+  const safeEvent = event && typeof event === "object" ? event : {};
+  const msgId = safeString(safeEvent.messageID || safeEvent.messageId);
+  const fallbackKey = `${safeString(safeEvent.threadID)}:${safeString(safeEvent.senderID)}:${safeString(safeEvent.body)}:${safeString(safeEvent.timestamp || "")}`;
+  const key = msgId || fallbackKey;
+
+  if (!key) return false;
+  if (processedEvents.has(key)) return true;
+
+  processedEvents.add(key);
+  if (processedEvents.size > 500) {
+    const oldest = processedEvents.values().next().value;
+    processedEvents.delete(oldest);
+  }
+  return false;
+}
+
+function removeFileSafe(filePath) {
+  try {
+    if (filePath && fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch (_) {}
+}
+
+function guessAudioExtension(url, contentType) {
+  const lowerUrl = safeString(url).toLowerCase();
+  const lowerType = safeString(contentType).toLowerCase();
+
+  if (lowerType.includes("mpeg") || lowerType.includes("mp3") || lowerUrl.includes(".mp3")) {
+    return ".mp3";
+  }
+  if (lowerType.includes("ogg") || lowerUrl.includes(".ogg")) {
+    return ".ogg";
+  }
+  if (lowerType.includes("wav") || lowerUrl.includes(".wav")) {
+    return ".wav";
+  }
+  return ".m4a";
+}
+
+async function downloadWithinLimit(mediaUrl, destPath, maxBytes) {
+  const response = await axios({
+    url: mediaUrl,
+    method: "GET",
+    responseType: "stream",
+    timeout: 45000,
+    headers: { "User-Agent": "Mozilla/5.0" },
+  });
+
+  const contentLength = Number(response.headers?.["content-length"] || 0);
+  if (contentLength > maxBytes) {
+    if (typeof response.data?.destroy === "function") {
+      response.data.destroy();
+    }
+    return { ok: false, reason: "TOO_LARGE" };
+  }
+
+  let downloaded = 0;
+  response.data.on("data", (chunk) => {
+    downloaded += chunk.length;
+    if (downloaded > maxBytes) {
+      response.data.destroy(new Error("MAX_BYTES_EXCEEDED"));
+    }
+  });
+
+  const writer = fs.createWriteStream(destPath);
+  try {
+    await pipeline(response.data, writer);
+    return {
+      ok: true,
+      size: downloaded,
+      contentType: safeString(response.headers?.["content-type"]),
+    };
+  } catch (err) {
+    removeFileSafe(destPath);
+    if (err?.message === "MAX_BYTES_EXCEEDED") {
+      return { ok: false, reason: "TOO_LARGE" };
+    }
+    throw err;
+  }
+}
+
+async function handleSing({ message, args, event }) {
+  const safeEvent = event && typeof event === "object" ? event : {};
+  if (isDuplicateEvent(safeEvent)) return;
+
+  const lockKey = `${safeString(safeEvent.threadID)}:${safeString(safeEvent.senderID)}`;
+  if (lockKey !== ":" && activeLocks.has(lockKey)) {
+    return;
+  }
+  if (lockKey !== ":") {
+    activeLocks.add(lockKey);
+  }
+
+  let filePath = "";
+
+  try {
+    const rawQuery = Array.isArray(args) ? args.join(" ").trim() : "";
+    if (!rawQuery) {
+      return await message.reply("🎤 Ajoute un titre ou artiste ! Exemple : sing tiakola");
+    }
+
+    const searchQuery = buildSingQuery(rawQuery);
+    await message.reply(`🎧 Recherche audio TikTok pour « ${rawQuery} »...`);
+
+    const queryKey = normalizeQuery(searchQuery);
+    const apiUrl = `https://azadx69x-all-apis-top.vercel.app/api/tiktok?query=${encodeURIComponent(searchQuery)}`;
+    const { data } = await axios.get(apiUrl, { timeout: 20000 });
+
+    if (!data?.data || !Array.isArray(data.data) || !data.data.length) {
+      return await message.reply("🌑 Aucun audio trouvé sur TikTok pour cette recherche.");
+    }
+
+    const items = data.data.slice(0, 20);
+    const ranked = pickBestAudioCandidates(queryKey, items);
+
+    let selectedItem = null;
+    let isAudioFile = false;
+
+    // 1. Tente d'abord d'extraire et télécharger une piste audio directe si l'API la fournit
+    for (const candidate of ranked) {
+      const audioUrl = extractAudioUrl(candidate);
+      if (!audioUrl) continue;
+
+      const baseTemp = path.join(
+        __dirname,
+        `pedri_sing_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      );
+      const rawTempPath = `${baseTemp}.tmp`;
+
+      try {
+        const dl = await downloadWithinLimit(audioUrl, rawTempPath, MAX_AUDIO_BYTES);
+        if (dl.ok && fs.statSync(rawTempPath).size > 1024) {
+          const ext = guessAudioExtension(audioUrl, dl.contentType);
+          const finalAudioPath = `${baseTemp}${ext}`;
+          fs.renameSync(rawTempPath, finalAudioPath);
+          filePath = finalAudioPath;
+          selectedItem = candidate;
+          isAudioFile = true;
+          break;
+        }
+      } catch (_) {}
+      removeFileSafe(rawTempPath);
+    }
+
+    // 2. Repli sur la vidéo si l'API ne renvoie pas d'URL audio exploitable
+    if (!selectedItem || !filePath) {
+      for (const candidate of ranked) {
+        const videoUrl = extractVideoUrl(candidate);
+        if (!videoUrl) continue;
+
+        const tempVidPath = path.join(
+          __dirname,
+          `pedri_sing_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.mp4`
+        );
+
+        try {
+          const dl = await downloadWithinLimit(videoUrl, tempVidPath, MAX_AUDIO_BYTES);
+          if (dl.ok && fs.statSync(tempVidPath).size > 1024) {
+            filePath = tempVidPath;
+            selectedItem = candidate;
+            isAudioFile = false;
+            break;
+          }
+        } catch (_) {}
+        removeFileSafe(tempVidPath);
+      }
+    }
+
+    if (!selectedItem || !filePath) {
+      return await message.reply(
+        `📦 Impossible de récupérer un fichier audio sous ${Math.round(MAX_AUDIO_BYTES / (1024 * 1024))} Mo.`
+      );
+    }
+
+    rememberForQuery(queryKey, getMediaKey(selectedItem));
+
+    const rawTitle =
+      safeString(selectedItem.music_title || selectedItem.music?.title || selectedItem.title) ||
+      "Sans titre";
+    const cleanTitle =
+      rawTitle.replace(/#[\w\u00C0-\u017F]+/g, "").replace(/\s{2,}/g, " ").trim() || "Sans titre";
+    const durationText = formatDuration(getItemDuration(selectedItem));
+
+    const likes = formatStat(selectedItem.stats?.likes);
+    const comments = formatStat(selectedItem.stats?.comments);
+    const shares = formatStat(selectedItem.stats?.shares);
+
+    const bodyLines = [
+      "────────────────────",
+      isAudioFile ? "🎧 TIKTOK AUDIO 🎧" : "🎵 TIKTOK SON (MP4) 🎵",
+      "────────────────────",
+      "",
+      `🎶 Titre : ${cleanTitle}`,
+      `👤 Créateur : @${safeString(selectedItem.author || selectedItem.music?.author) || "inconnu"}`,
+    ];
+
+    if (durationText) {
+      bodyLines.push(`⏱️ Durée : ${durationText}`);
+    }
+
+    bodyLines.push(
+      `📦 Format : ${isAudioFile ? path.extname(filePath).slice(1).toUpperCase() : "MP4 (repli)"}`,
+      "",
+      `♡ ${likes}   •   💬 ${comments}   •   ⇄ ${shares}`,
+      "────────────────────",
+      "⚡ Powered by PEDRI",
+      "────────────────────"
+    );
+
+    const readStream = fs.createReadStream(filePath);
+    try {
+      await message.reply({
+        body: bodyLines.join("\n"),
+        attachment: readStream,
+      });
+    } finally {
+      if (typeof readStream.destroy === "function") {
+        readStream.destroy();
+      }
+    }
+  } catch (err) {
+    console.error("Sing error:", err);
+    return await message.reply("🛑 Impossible de récupérer l'audio pour l'instant.");
+  } finally {
+    removeFileSafe(filePath);
+    if (lockKey !== ":") {
+      activeLocks.delete(lockKey);
+    }
+  }
+}
+
+module.exports = {
+  config: {
+    name: "sing",
+    aliases: ["audio", "song"],
+    version: "1.0",
+    author: "国︱PEDRI ぐ條",
+    role: 0,
+    shortDescription: "Cherche et envoie une musique au format audio depuis TikTok",
+    longDescription: "Extrait l'URL audio si disponible sur l'API TikTok, avec repli sur le fichier média si nécessaire",
+    category: "media",
+  },
+
+  onStart: async function ({ message, args, event }) {
+    return handleSing({ message, args, event });
+  },
+
+  onChat: async function ({ message, event }) {
+    const rawBody = safeString(event?.body);
+    if (!rawBody) return;
+
+    const match = rawBody.match(/^(?:sing|audio|song)\s+([\s\S]+)$/i);
+    if (!match) return;
+
+    const args = safeString(match[1]).split(/\s+/);
+    return handleSing({ message, args, event });
+  },
+};
+      
