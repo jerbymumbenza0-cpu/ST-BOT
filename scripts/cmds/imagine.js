@@ -9,7 +9,7 @@ module.exports = {
     name: "imagine",
     aliases: ["img", "polli", "aiimage"],
     version: "2.0",
-    author: "Jerby",
+    author: "国︱PEDRI ぐ條",
     countDown: 15,
     role: 0,
     shortDescription: "Génération d'images IA",
