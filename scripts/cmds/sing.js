@@ -5,7 +5,7 @@ const path = require("path");
 module.exports = {
   config: {
     name: "sing",
-    aliases: [""],
+    aliases: [],
     version: "0.0.7",
     author: "Azadx69x",
     countDown: 5,
@@ -16,15 +16,15 @@ module.exports = {
   },
 
   onStart: async function ({ api, args, event }) {
-    const query = args.join(" ");
-    
+    const query = args.join(" ").trim();
+
     if (!query) {
-      return api.sendMessage("Provide a song name", event.threadID, event.messageID);
+      return;
     }
 
     try {
       api.setMessageReaction("🔍", event.messageID, event.threadID, () => {}, true);
-      
+
       const apiUrl = `https://azadx69x-all-apis-top.vercel.app/api/sing?song=${encodeURIComponent(query)}`;
       const res = await axios.get(apiUrl, { timeout: 30000 });
 
@@ -55,7 +55,7 @@ module.exports = {
           attachment: fs.createReadStream(filePath)
         },
         event.threadID,
-        () => { 
+        () => {
           if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
           api.setMessageReaction("✅", event.messageID, event.threadID, () => {}, true);
         },
