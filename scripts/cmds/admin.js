@@ -1,3 +1,6 @@
+const fs = require("fs");
+const path = require("path");
+
 function normalizeId(val) {
 	if (val === null || val === undefined) return "";
 	if (typeof val === "object") {
@@ -7,6 +10,44 @@ function normalizeId(val) {
 	const str = String(val).trim();
 	const digits = str.replace(/[^\d]/g, "");
 	return digits || str;
+}
+
+function getConfigPaths() {
+	const paths = [
+		global?.GoatBot?.dirConfig,
+		global?.client?.dirConfig,
+		path.join(process.cwd(), "config.json"),
+		path.join(process.cwd(), "configCommands.json")
+	].filter(Boolean);
+
+	return [...new Set(paths)];
+}
+
+function getAllConfigs() {
+	const configs = [
+		global?.GoatBot?.config,
+		global?.client?.config,
+		global?.config
+	].filter((c) => c && typeof c === "object");
+
+	return [...new Set(configs)];
+}
+
+function isBotAdmin(uid) {
+	const target = normalizeId(uid);
+	if (!target) return false;
+
+	const configs = getAllConfigs();
+	const roleKeys = ["adminBot", "owner", "owners", "superAdmin", "devUsers", "creator"];
+
+	for (const cfg of configs) {
+		for (const key of roleKeys) {
+			if (Array.isArray(cfg[key]) && cfg[key].some((id) => normalizeId(id) === target)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 function extractAdminIdsFromInfo(info) {
@@ -111,10 +152,10 @@ function getTargetUids(event, args, subCommandIndex = 1) {
 module.exports = {
 	config: {
 		name: "admin",
-		version: "2.0",
+		version: "2.2",
 		author: "国︱PEDRI ぐ條",
 		countDown: 5,
-		role: 2,
+		role: 0,
 		description: {
 			vi: "Thêm, xóa quyền admin bot hoặc admin nhóm",
 			en: "Add, remove bot admin or group admin role",
@@ -130,6 +171,7 @@ module.exports = {
 
 	langs: {
 		vi: {
+			notAllowed: "⛔ | Bạn không có quyền sử dụng lệnh này!",
 			added: "✅ | Đã thêm quyền admin bot cho %1 người dùng:\n%2",
 			alreadyAdmin: "\n⚠️ | %1 người dùng đã có quyền admin bot:\n%2",
 			missingIdAdd: "⚠️ | Vui lòng nhập ID, tag hoặc trả lời tin nhắn",
@@ -145,6 +187,7 @@ module.exports = {
 			boxFailed: "⚠️ | Không thể thay đổi quyền quản trị nhóm (hãy chắc chắn bot là quản trị viên của nhóm)."
 		},
 		en: {
+			notAllowed: "⛔ | You do not have permission to use this command!",
 			added: "✅ | Added bot admin role for %1 users:\n%2",
 			alreadyAdmin: "\n⚠️ | %1 users already have bot admin role:\n%2",
 			missingIdAdd: "⚠️ | Please enter ID, tag, or reply to a user",
@@ -160,6 +203,7 @@ module.exports = {
 			boxFailed: "⚠️ | Failed to update group admin status (make sure the bot is a group admin)."
 		},
 		fr: {
+			notAllowed: "⛔ | Tu n'as pas la permission d'utiliser cette commande !",
 			added: "✅ | Rôle admin du bot ajouté à %1 utilisateur(s) :\n%2",
 			alreadyAdmin: "\n⚠️ | %1 utilisateur(s) déjà admin du bot :\n%2",
 			missingIdAdd: "⚠️ | Indique un UID, @tag ou réponds au message de la personne.",
@@ -174,18 +218,75 @@ module.exports = {
 			boxRemoved: "🛡️ | Droits d'administrateur du groupe retirés à %1 membre(s) :\n%2",
 			boxFailed: "⚠️ | Impossible de modifier les admins du groupe (vérifie que le bot est bien admin du groupe)."
 		}
-	},	onStart: async function ({ message, args, usersData, threadsData, event, api, getLang }) {
-		// GoatBot et les anciens modules peuvent lire l'une ou l'autre référence.
-		const config = global?.GoatBot?.config || global?.config;
-		if (!config) {
+	},
+
+	onStart: async function ({ message, args, usersData, threadsData, event, api, getLang, role }) {
+		const configs = getAllConfigs();
+		const mainConfig = configs[0];
+
+		if (!mainConfig) {
 			return message.reply("⚠️ | Configuration du bot introuvable.");
 		}
 
-		const currentAdmins = Array.isArray(config.adminBot) ? config.adminBot : [];
-		config.adminBot = [...new Set(currentAdmins.map(normalizeId).filter(id => /^\d+$/.test(id)))];
+		// Fusionner les admins depuis toutes les références en mémoire et sur le disque
+		const mergedAdmins = new Set();
+		for (const cfg of configs) {
+			if (Array.isArray(cfg.adminBot)) {
+				cfg.adminBot.forEach((id) => {
+					const norm = normalizeId(id);
+					if (/^\d+$/.test(norm)) mergedAdmins.add(norm);
+				});
+			}
+		}
 
-		if (global?.GoatBot?.config) global.GoatBot.config.adminBot = config.adminBot;
-		if (global?.config) global.config.adminBot = config.adminBot;
+		for (const cfgPath of getConfigPaths()) {
+			try {
+				if (fs.existsSync(cfgPath)) {
+					const diskData = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+					if (Array.isArray(diskData.adminBot)) {
+						diskData.adminBot.forEach((id) => {
+							const norm = normalizeId(id);
+							if (/^\d+$/.test(norm)) mergedAdmins.add(norm);
+						});
+					}
+				}
+			} catch (_) {}
+		}
+
+		let adminList = Array.from(mergedAdmins);
+
+		const syncAndSaveAdmins = (updatedList) => {
+			const cleanList = [...new Set(updatedList.map(normalizeId).filter((id) => /^\d+$/.test(id)))];
+			adminList = cleanList;
+
+			// 1. Mettre à jour toutes les références en mémoire
+			for (const cfg of configs) {
+				cfg.adminBot = [...cleanList];
+			}
+
+			// 2. Sauvegarder physiquement dans config.json
+			for (const cfgPath of getConfigPaths()) {
+				try {
+					if (fs.existsSync(cfgPath)) {
+						const diskData = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+						if (Array.isArray(diskData.adminBot) || cfgPath.endsWith("config.json")) {
+							diskData.adminBot = [...cleanList];
+							fs.writeFileSync(cfgPath, JSON.stringify(diskData, null, 2), "utf8");
+						}
+					}
+				} catch (err) {
+					console.error("ADMIN SAVE ERROR:", cfgPath, err?.message || err);
+				}
+			}
+		};
+
+		// Synchronisation initiale
+		for (const cfg of configs) {
+			cfg.adminBot = [...adminList];
+		}
+
+		const senderID = normalizeId(event?.senderID);
+		const callerIsAdmin = role >= 2 || isBotAdmin(senderID);
 
 		const rawFirstArg = String(args?.[0] || "").trim().toLowerCase();
 
@@ -224,16 +325,13 @@ module.exports = {
 			return items.join("\n");
 		};
 
-		const syncAndSaveAdmins = () => {
-			config.adminBot = [...new Set(config.adminBot.map(normalizeId).filter(id => /^\d+$/.test(id)))];
-
-			if (global?.GoatBot?.config) global.GoatBot.config.adminBot = config.adminBot;
-			if (global?.config) global.config.adminBot = config.adminBot;
-		};
-
 		switch (subCommand) {
 			case "add":
 			case "-a": {
+				if (!callerIsAdmin) {
+					return message.reply(getLang("notAllowed"));
+				}
+
 				const uids = getTargetUids(event, args, argOffset);
 				if (uids.length === 0) {
 					return message.reply(getLang("missingIdAdd"));
@@ -243,7 +341,7 @@ module.exports = {
 				const newAdminIds = [];
 
 				for (const uid of uids) {
-					if (config.adminBot.some(id => normalizeId(id) === uid)) {
+					if (adminList.includes(uid)) {
 						alreadyAdminIds.push(uid);
 					} else {
 						newAdminIds.push(uid);
@@ -251,8 +349,7 @@ module.exports = {
 				}
 
 				if (newAdminIds.length > 0) {
-					config.adminBot.push(...newAdminIds);
-					syncAndSaveAdmins();
+					syncAndSaveAdmins([...adminList, ...newAdminIds]);
 				}
 
 				let output = "";
@@ -268,6 +365,10 @@ module.exports = {
 
 			case "remove":
 			case "-r": {
+				if (!callerIsAdmin) {
+					return message.reply(getLang("notAllowed"));
+				}
+
 				const uids = getTargetUids(event, args, 1);
 				if (uids.length === 0) {
 					return message.reply(getLang("missingIdRemove"));
@@ -277,7 +378,7 @@ module.exports = {
 				const notAdminIds = [];
 
 				for (const uid of uids) {
-					if (config.adminBot.some(id => normalizeId(id) === uid)) {
+					if (adminList.includes(uid)) {
 						removedIds.push(uid);
 					} else {
 						notAdminIds.push(uid);
@@ -285,8 +386,7 @@ module.exports = {
 				}
 
 				if (removedIds.length > 0) {
-					config.adminBot = config.adminBot.filter((id) => !removedIds.includes(normalizeId(id)));
-					syncAndSaveAdmins();
+					syncAndSaveAdmins(adminList.filter((id) => !removedIds.includes(id)));
 				}
 
 				let output = "";
@@ -302,14 +402,22 @@ module.exports = {
 
 			case "list":
 			case "-l": {
-				if (config.adminBot.length === 0) {
+				if (!callerIsAdmin) {
+					return message.reply(getLang("notAllowed"));
+				}
+
+				if (adminList.length === 0) {
 					return message.reply(getLang("emptyList"));
 				}
-				return message.reply(getLang("listAdmin", config.adminBot.length, await formatUserLines(config.adminBot)));
+				return message.reply(getLang("listAdmin", adminList.length, await formatUserLines(adminList)));
 			}
 
 			case "boxlist":
 			case "-bl": {
+				if (!callerIsAdmin) {
+					return message.reply(getLang("notAllowed"));
+				}
+
 				if (!threadID) {
 					return message.reply(getLang("emptyBoxList"));
 				}
@@ -354,8 +462,14 @@ module.exports = {
 
 				const formattedLines = await formatUserLines(adminIds);
 				return message.reply(getLang("boxList", adminIds.length, formattedLines));
-			}			case "boxadd":
+			}
+
+			case "boxadd":
 			case "-ba": {
+				if (!callerIsAdmin) {
+					return message.reply(getLang("notAllowed"));
+				}
+
 				const uids = getTargetUids(event, args, 1);
 				if (uids.length === 0) {
 					return message.reply(getLang("missingIdAdd"));
@@ -382,6 +496,10 @@ module.exports = {
 
 			case "boxremove":
 			case "-br": {
+				if (!callerIsAdmin) {
+					return message.reply(getLang("notAllowed"));
+				}
+
 				const uids = getTargetUids(event, args, 1);
 				if (uids.length === 0) {
 					return message.reply(getLang("missingIdRemove"));
@@ -413,3 +531,4 @@ module.exports = {
 		}
 	}
 };
+					   
