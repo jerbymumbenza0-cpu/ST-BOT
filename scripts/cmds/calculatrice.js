@@ -134,35 +134,8 @@ async function generateMathCanvas(expr, answer, userID = "default") {
   return imgPath;
 }
 
-const recentExecutions = new Map();
-
-function shouldSkipDuplicate(event, expr) {
-  const msgID = event?.messageID || event?.messageId;
-  const key = msgID
-    ? `msg:${msgID}`
-    : `fallback:${event?.threadID || ""}:${event?.senderID || ""}:${expr}`;
-
-  const now = Date.now();
-  for (const [k, ts] of recentExecutions.entries()) {
-    if (now - ts > 4000) {
-      recentExecutions.delete(k);
-    }
-  }
-
-  if (recentExecutions.has(key)) {
-    return true;
-  }
-
-  recentExecutions.set(key, now);
-  return false;
-}
-
 async function solveMathExpression({ event, message, args }) {
   const expr = args.join(" ").trim();
-  if (shouldSkipDuplicate(event, expr)) {
-    return;
-  }
-
   if (!expr) {
     return await message.reply(
       "⚠️ Entre une expression. Exemple : `math 2x + 5 = 15` ou `math sqrt(144)`"
@@ -209,8 +182,8 @@ module.exports = {
   config: {
     name: "calculatrice",
     aliases: ["math", "calc", "calculatrice"],
-    version: "1.3",
-    author: "Assistant",
+    version: "1.2",
+    author: "Pedro",
     countDown: 5,
     role: 0,
     shortDescription: "Résoudre un calcul ou une équation",
@@ -221,34 +194,5 @@ module.exports = {
 
   onStart: async function ({ event, message, args }) {
     return solveMathExpression({ event, message, args });
-  },
-
-  onChat: async function ({ event, message }) {
-    const body = typeof event?.body === "string" ? event.body.trim() : "";
-    if (!body) return;
-
-    // Évite le double déclenchement quand la commande est déjà prise par le routeur principal
-    if (event?.isCommand || event?.commandName) return;
-
-    const prefixes = [];
-    if (typeof event?.prefix === "string" && event.prefix) prefixes.push(event.prefix);
-    if (typeof global.config?.prefix === "string" && global.config.prefix) {
-      prefixes.push(global.config.prefix);
-    }
-    prefixes.push("");
-
-    const aliasList = ["math", "calc", "calculatrice"];
-
-    for (const p of [...new Set(prefixes)]) {
-      const lower = body.toLowerCase();
-      for (const alias of aliasList) {
-        const trigger = `${p}${alias}`.toLowerCase();
-        if (lower === trigger || lower.startsWith(`${trigger} `)) {
-          const rest = body.slice(trigger.length).trim();
-          const args = rest ? rest.split(/\s+/) : [];
-          return solveMathExpression({ event, message, args });
-        }
-      }
-    }
   }
 };
