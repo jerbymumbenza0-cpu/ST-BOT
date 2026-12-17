@@ -30,17 +30,16 @@ async function getName(userID) {
   }
 }
 
-
 function compareVersion(version1, version2) {
   const v1 = version1.split(".");
   const v2 = version2.split(".");
   for (let i = 0; i < 3; i++) {
     if (parseInt(v1[i]) > parseInt(v2[i]))
-      return 1; // version1 > version2
+      return 1;
     if (parseInt(v1[i]) < parseInt(v2[i]))
-      return -1; // version1 < version2
+      return -1;
   }
-  return 0; // version1 = version2
+  return 0;
 }
 
 const { writeFileSync, readFileSync, existsSync, watch } = require("fs-extra");
@@ -52,6 +51,50 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const currentVersion = require(`${process.cwd()}/package.json`).version;
 
+// Garde-fou global pour éviter les reconnexions simultanées ou trop rapides
+global.GoatBot.isReconnecting = global.GoatBot.isReconnecting || false;
+global.GoatBot.lastReconnectAt = global.GoatBot.lastReconnectAt || 0;
+
+async function safeReconnect(reason = "Connection issue", delayMs = 5000, loginWithEmail = false, useSecondaryAccount = false) {
+  const minCooldownMs = Math.max(delayMs, 4000);
+  const now = Date.now();
+  const elapsed = now - (global.GoatBot.lastReconnectAt || 0);
+
+  if (global.GoatBot.isReconnecting) {
+    log.warn("AUTO RECONNECT", `Reconnect already in progress (${reason}), skipping duplicate call.`);
+    return;
+  }
+
+  global.GoatBot.isReconnecting = true;
+  try {
+    if (elapsed < minCooldownMs) {
+      const waitTime = minCooldownMs - elapsed;
+      log.warn("AUTO RECONNECT", `${reason} — waiting ${Math.ceil(waitTime / 1000)}s cooldown before reconnecting...`);
+      await sleep(waitTime);
+    }
+    else {
+      log.warn("AUTO RECONNECT", `${reason} — waiting ${Math.ceil(delayMs / 1000)}s before reconnecting...`);
+      await sleep(delayMs);
+    }
+
+    global.GoatBot.lastReconnectAt = Date.now();
+    if (typeof global.GoatBot.reLoginBot === "function") {
+      await global.GoatBot.reLoginBot(loginWithEmail, useSecondaryAccount);
+    }
+    else {
+      await startBot(loginWithEmail, useSecondaryAccount);
+    }
+  }
+  catch (err) {
+    log.err("AUTO RECONNECT", "Error during reconnect attempt:", err && err.message ? err.message : err);
+    await sleep(6000);
+    global.GoatBot.isReconnecting = false;
+    return safeReconnect("Retry after failed reconnect", 6000, loginWithEmail, useSecondaryAccount);
+  }
+  finally {
+    global.GoatBot.isReconnecting = false;
+  }
+}
 const restartNoticePath = path.join(process.cwd(), "scripts", "cmds", "tmp", "restart.txt");
 global.GoatBot.e2eeFullyReady = false;
 global.GoatBot.pendingE2eeRestartNotifications = fs.existsSync(restartNoticePath)
@@ -194,13 +237,9 @@ async function input(prompt, isPassword = false) {
 
   if (isPassword)
     rl.input.on("keypress", function () {
-      // get the number of characters entered so far:
       const len = rl.line.length;
-      // move cursor back to the beginning of the input:
       readline.moveCursor(rl.output, -len, 0);
-      // clear everything to the right of the cursor:
       readline.clearLine(rl.output, 1);
-      // replace the original input with asterisks:
       for (let i = 0; i < len; i++) {
         rl.output.write("*");
       }
@@ -227,10 +266,8 @@ qr.readQrCode = async function (filePath) {
   qr.decode(data);
   return value.result;
 };
-
-const { dirAccount } = global.client;
-// const { config, configCommands } = global.GoatBot;
-const botAccountConfig = global.GoatBot.config.botAccount; // Use botAccount from config
+    const { dirAccount } = global.client;
+const botAccountConfig = global.GoatBot.config.botAccount;
 
 function responseUptimeSuccess(req, res) {
   res.type('json').send({
@@ -264,12 +301,11 @@ global.responseUptimeError = responseUptimeError;
 
 global.statusAccountBot = 'good';
 let changeFbStateByCode = false;
-let latestChangeContentAccount = fs.statSync(dirAccount).mtimeMs;
+let latestChangeContentAccount = fs.existsSync(dirAccount) ? fs.statSync(dirAccount).mtimeMs : 0;
 let dashBoardIsRunning = false;
 
-
 async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { } }, accountInfo) {
-  const { email, password, userAgent, proxy, "2FASecret": twoFASecret } = accountInfo; // Use accountInfo instead of facebookAccount
+  const { email, password, userAgent, proxy, "2FASecret": twoFASecret } = accountInfo;
   const getFbstate = require("./getFbstate1.js");
   let code2FATemp;
   let appState;
@@ -281,13 +317,13 @@ async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { }
     catch (err) {
       if (err.continue) {
         let tryNumber = 0;
-        let isExit = false;
+        let isAbort = false;
 
         await (async function submitCode(message) {
-          if (message && isExit) {
+          if (message && isAbort) {
             spin._stop();
             log.error("LOGIN FACEBOOK", message);
-            process.exit();
+            throw new Error(message || "2FA verification aborted");
           }
 
           if (message) {
@@ -295,13 +331,13 @@ async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { }
             log.warn("LOGIN FACEBOOK", message);
           }
 
-          if (twoFASecret && tryNumber == 0) { // Use twoFASecret from accountInfo
-            switch (['.png', '.jpg', '.jpeg'].some(i => twoFASecret.endsWith(i))) { // Use twoFASecret from accountInfo
+          if (twoFASecret && tryNumber == 0) {
+            switch (['.png', '.jpg', '.jpeg'].some(i => twoFASecret.endsWith(i))) {
               case true:
-                code2FATemp = (await qr.readQrCode(`${process.cwd()}/${twoFASecret}`)).replace(/.*secret=(.*)&digits.*/g, '$1'); // Use twoFASecret from accountInfo
+                code2FATemp = (await qr.readQrCode(`${process.cwd()}/${twoFASecret}`)).replace(/.*secret=(.*)&digits.*/g, '$1');
                 break;
               case false:
-                code2FATemp = twoFASecret; // Use twoFASecret from accountInfo
+                code2FATemp = twoFASecret;
                 break;
             }
           }
@@ -318,7 +354,7 @@ async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { }
                 .toLowerCase()
                 .replace(/[\u0300-\u036f]/g, "")
                 .replace(/[đ|Đ]/g, (x) => x == "đ" ? "d" : "D")
-                .replace(/\(|\)|\,/g, "")
+                .replace(/\(\vert{}\)|\,/g, "")
                 .replace(/ /g, "")
             ) :
             code2FATemp;
@@ -336,11 +372,11 @@ async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { }
             })).filter(item => item.key);
             spin._stop();
           }
-          catch (err) {
+          catch (err2) {
             tryNumber++;
-            if (!err.continue)
-              isExit = true;
-            await submitCode(err.message);
+            if (!err2.continue && tryNumber >= 3)
+              isAbort = true;
+            await submitCode(err2.message);
           }
         })(err.message);
       }
@@ -349,7 +385,6 @@ async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { }
     }
   }
   catch (err) {
-    // If initial login fails, try using botacc fallback
     try {
       const { getBotAccountCookies } = require("./botacc.js");
       const loginResult = await getBotAccountCookies({
@@ -358,7 +393,6 @@ async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { }
         userAgent: userAgent
       });
 
-      // Extract cookies array from the result
       appState = loginResult.cookies || loginResult;
       spin._stop();
     } catch (fallbackErr) {
@@ -366,7 +400,6 @@ async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { }
     }
   }
 
-  // Ensure we always return an array
   if (!Array.isArray(appState)) {
     if (appState && appState.cookies && Array.isArray(appState.cookies)) {
       return appState.cookies;
@@ -375,14 +408,11 @@ async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { }
   }
 
   return appState;
-}
-
-
-function isNetScapeCookie(cookie) {
+    }
+      function isNetScapeCookie(cookie) {
   if (typeof cookie !== 'string')
     return false;
   return /(.+)\t(1|TRUE|true)\t([\w\/.-]*)\t(1|TRUE|true)\t\d+\t([\w-]+)\t(.+)/i.test(cookie);
-  // match
 }
 
 function netScapeToCookies(cookieData) {
@@ -413,7 +443,7 @@ function netScapeToCookies(cookieData) {
 function pushI_user(appState, value) {
   appState.push({
     key: "i_user",
-    value: value || botAccountConfig.i_user, // Use botAccountConfig for i_user
+    value: value || botAccountConfig.i_user,
     domain: "facebook.com",
     path: "/",
     hostOnly: false,
@@ -428,16 +458,13 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
   let appState = [];
   const twoIdMode = global.GoatBot.config.twoIdMode;
 
-  // Determine account file path based on which account is being used
-  let accountFilePath = dirAccount; // Default to account.txt for primary
+  let accountFilePath = dirAccount;
   if (twoIdMode && twoIdMode.enable && useSecondaryAccount) {
     accountFilePath = path.normalize(`${__dirname}/../../account.txt2`);
     log.info("TWO ACCOUNT MODE", "Using account.txt2 for secondary account");
   }
 
   if (loginWithEmail) {
-    // Primary account always uses botAccount config
-    // Secondary account uses twoIdMode.secondaryAccount
     let accountToUse = botAccountConfig;
 
     if (twoIdMode && twoIdMode.enable && useSecondaryAccount && twoIdMode.secondaryAccount.email) {
@@ -447,7 +474,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
       spin = createOraDots("Logging in with secondary account credentials...");
       spin._start();
 
-      // Fetch cookies for secondary account
       const secondaryAppState = await getAppStateFromEmail(spin, {
         email: accountToUse.email,
         password: accountToUse.password,
@@ -458,7 +484,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
 
       spin._stop();
 
-      // Save to account.txt2
       const secondaryAccountPath = path.normalize(`${__dirname}/../../account.txt2`);
       writeFileSync(secondaryAccountPath, JSON.stringify(secondaryAppState, null, 2));
       log.info("TWO ACCOUNT MODE", "Secondary account cookies saved to account.txt2");
@@ -483,16 +508,12 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
     }
   }
 
-  // If using secondary account, check account.txt2 first
   if (useSecondaryAccount && twoIdMode && twoIdMode.enable) {
-    // Check if account.txt2 exists and has cookies
     if (existsSync(accountFilePath)) {
       const accountText = readFileSync(accountFilePath, "utf8").trim();
       if (accountText) {
         log.info("TWO ACCOUNT MODE", "Found cookies in account.txt2, attempting to use them");
-        // Continue to parse cookies below
       } else {
-        // account.txt2 is empty, try to fetch from credentials
         log.info("TWO ACCOUNT MODE", "account.txt2 is empty, fetching from credentials");
         if (twoIdMode.secondaryAccount.email && twoIdMode.secondaryAccount.password) {
           spin = createOraDots("Fetching cookies for secondary account...");
@@ -507,8 +528,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
           });
 
           spin._stop();
-
-          // Save to account.txt2
           writeFileSync(accountFilePath, JSON.stringify(secondaryAppState, null, 2));
           log.info("TWO ACCOUNT MODE", "Secondary account cookies saved to account.txt2");
 
@@ -519,7 +538,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
         }
       }
     } else {
-      // account.txt2 doesn't exist, create it from credentials
       log.info("TWO ACCOUNT MODE", "account.txt2 not found, creating from credentials");
       if (twoIdMode.secondaryAccount.email && twoIdMode.secondaryAccount.password) {
         spin = createOraDots("Fetching cookies for secondary account...");
@@ -534,8 +552,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
         });
 
         spin._stop();
-
-        // Save to account.txt2
         writeFileSync(accountFilePath, JSON.stringify(secondaryAppState, null, 2));
         log.info("TWO ACCOUNT MODE", "Secondary account cookies saved to account.txt2");
 
@@ -546,16 +562,17 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
       }
     }
   }
-  if (!existsSync(accountFilePath))
-    return log.error("LOGIN FACEBOOK", getText('login', 'notFoundDirAccount', colors.green(accountFilePath)));
+
+  if (!existsSync(accountFilePath)) {
+    log.error("LOGIN FACEBOOK", getText('login', 'notFoundDirAccount', colors.green(accountFilePath)));
+    return [];
+  }
 
   const accountText = readFileSync(accountFilePath, "utf8").trim();
 
-  // Check if account.txt is empty (only for primary account)
   if (!accountText && !useSecondaryAccount) {
     log.info("LOGIN FACEBOOK", "account.txt is empty, attempting to use bot account credentials");
 
-    // Try bot account credentials from config if configured
     if (global.GoatBot.config.botAccount?.email &&
       global.GoatBot.config.botAccount?.password) {
 
@@ -572,15 +589,13 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
         const loginResult = await getBotAccountCookies({
           email: global.GoatBot.config.botAccount.email,
           password: global.GoatBot.config.botAccount.password,
-          userAgent: global.GoatBot.config.botAccount.userAgent || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+          userAgent: global.GoatBot.config.botAccount.userAgent || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/605.1.15'
         }, twoFactorCode);
 
-        // Handle 2FA if required
         if (loginResult.requires2FA) {
           spin._stop();
           log.warn("LOGIN FACEBOOK", "2FA checkpoint detected");
 
-          // Retry callback for invalid codes
           const retry2FA = async (errorMsg) => {
             spin._stop();
             if (errorMsg) {
@@ -593,7 +608,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
             return code;
           };
 
-          // If no code in config, prompt for it
           if (!twoFactorCode) {
             twoFactorCode = await input("> Enter your 6-digit 2FA code: ");
             readline.moveCursor(process.stderr, 0, -1);
@@ -604,7 +618,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
           const result2FA = await handle2FAFlow(loginResult, twoFactorCode, retry2FA);
 
           if (result2FA.success) {
-            // Save the working 2FA code to config
             global.GoatBot.config.botAccount.twoFactorCode = twoFactorCode;
             writeFileSync(global.client.dirConfig, JSON.stringify(global.GoatBot.config, null, 2));
             log.info("LOGIN FACEBOOK", "2FA code saved to config.json");
@@ -616,7 +629,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
             return botAppState;
           }
         } else if (loginResult.cookies && loginResult.cookies.length > 0) {
-          // Normal login without 2FA
           writeFileSync(dirAccount, JSON.stringify(loginResult.cookies, null, 2));
           log.info("LOGIN FACEBOOK", "Bot account login successful, cookies saved to account.txt");
           spin._stop();
@@ -631,12 +643,10 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
       log.info("LOGIN FACEBOOK", "Bot account email or password is not configured in config.json");
     }
 
-    // If bot account is not configured or failed, prompt for manual login
     log.info("LOGIN FACEBOOK", "Please provide login credentials:");
     const email = await input("> Please enter your email (id) or phone number facebook account: ");
     const password = await input("> Please enter your password: ", true);
 
-    // Save credentials to config.json
     try {
       global.GoatBot.config.botAccount.email = email;
       global.GoatBot.config.botAccount.password = password;
@@ -646,7 +656,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
       log.warn("LOGIN FACEBOOK", "Failed to save credentials to config.json:", saveErr.message);
     }
 
-    // Use manual credentials to get app state with 2FA support
     const { getBotAccountCookies, handle2FAFlow } = require("./botacc.js");
     let twoFactorCode = global.GoatBot.config.botAccount.twoFactorCode || null;
 
@@ -656,7 +665,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
       userAgent: botAccountConfig.userAgent || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6.2 Safari/605.1.15'
     }, twoFactorCode);
 
-    // Handle 2FA if required
     if (loginResult.requires2FA) {
       log.warn("LOGIN FACEBOOK", "2FA checkpoint detected");
 
@@ -690,10 +698,8 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
 
     return loginResult.cookies;
   }
-
-  try {
+    try {
     const splitAccountText = accountText.replace(/\|/g, '\n').split('\n').map(i => i.trim()).filter(i => i);
-    // is token full permission
     if (accountText.startsWith('EAAAA')) {
       try {
         spin = createOraDots(getText('login', 'loginToken'));
@@ -705,7 +711,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
         throw err;
       }
     }
-    // is cookie string
     else {
       if (accountText.match(/^(?:\s*\w+\s*=\s*[^;]*;?)+/)) {
         spin = createOraDots(getText('login', 'loginCookieString'));
@@ -725,7 +730,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
           })
           .filter(i => i.key && i.value && i.key != "x-referer");
       }
-      // is netscape cookie
       else if (isNetScapeCookie(accountText)) {
         spin = createOraDots(getText('login', 'loginCookieNetscape'));
         spin._start();
@@ -735,20 +739,8 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
         (splitAccountText.length == 2 || splitAccountText.length == 3) &&
         !splitAccountText.slice(0, 2).map(i => i.trim()).some(i => i.includes(' '))
       ) {
-        // bug if account.txt is "[]"
-        // This section seems to be for email/password login from account.txt, which is now handled by botAccountCookie
-        // If botAccountCookie is not enabled or account.txt is not empty, this might still be relevant if it's not using cookies.
-        // However, the primary goal is to use botAccountCookie.
-        // If botAccountCookie is enabled and account.txt is empty, it tries to get cookies.
-        // If botAccountCookie is enabled and account.txt has content, it uses that content.
-        // This part might need review if it interferes with the new flow.
-        // For now, assuming it's either handled by botAccountCookie or the cookie parsing above.
-
-        // If this part is meant for email/password login, and botAccountCookie is the primary method,
-        // this might be redundant or should be adjusted to use botAccountConfig.
-        // For now, let's assume the botAccountCookie logic handles the primary login.
+        // Handled via credentials if needed
       }
-      // is json (cookies or appstate)
       else {
         try {
           spin = createOraDots(getText('login', 'loginCookieArray'));
@@ -782,10 +774,8 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
           }))
           .filter(i => i.key && i.value && i.key != "x-referer");
       }
-      // Try to validate cookie, but continue even if validation fails
-      // This check is still relevant if cookies are loaded from account.txt
       const cookieString = appState.map(i => i.key + "=" + i.value).join("; ");
-      const isValid = await checkLiveCookie(cookieString, botAccountConfig.userAgent); // Use botAccountConfig userAgent
+      const isValid = await checkLiveCookie(cookieString, botAccountConfig.userAgent);
       if (!isValid) {
         log.warn("LOGIN FACEBOOK", "Cookie validation failed, but continuing with login attempt...");
       }
@@ -793,29 +783,32 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
   }
   catch (err) {
     spin && spin._stop();
-    // let { email, password } = facebookAccount; // Removed as facebookAccount is no longer used directly here
-    let email, password; // Placeholder for email and password if needed for manual login prompt
+    let email, password;
     if (err.name === "TOKEN_ERROR")
       log.err("LOGIN FACEBOOK", getText('login', 'tokenError', colors.green("EAAAA..."), colors.green(dirAccount)));
     else if (err.name === "COOKIE_INVALID")
       log.err("LOGIN FACEBOOK", getText('login', 'cookieError'));
 
-    // Prompt for manual login credentials
-    log.info("LOGIN FACEBOOK", "Please provide login credentials:");
-    email = await input("> Please enter your email (id) or phone number facebook account: ");
-    password = await input("> Please enter your password: ", true);
+    if (botAccountConfig?.email && botAccountConfig?.password) {
+      email = botAccountConfig.email;
+      password = botAccountConfig.password;
+      log.info("LOGIN FACEBOOK", "Using saved credentials from config.json to recover session...");
+    }
+    else {
+      log.info("LOGIN FACEBOOK", "Please provide login credentials:");
+      email = await input("> Please enter your email (id) or phone number facebook account: ");
+      password = await input("> Please enter your password: ", true);
 
-    // Save credentials to config.json
-    try {
-      global.GoatBot.config.botAccount.email = email;
-      global.GoatBot.config.botAccount.password = password;
-      writeFileSync(global.client.dirConfig, JSON.stringify(global.GoatBot.config, null, 2));
-      log.info("LOGIN FACEBOOK", "Credentials saved to config.json");
-    } catch (saveErr) {
-      log.warn("LOGIN FACEBOOK", "Failed to save credentials to config.json:", saveErr.message);
+      try {
+        global.GoatBot.config.botAccount.email = email;
+        global.GoatBot.config.botAccount.password = password;
+        writeFileSync(global.client.dirConfig, JSON.stringify(global.GoatBot.config, null, 2));
+        log.info("LOGIN FACEBOOK", "Credentials saved to config.json");
+      } catch (saveErr) {
+        log.warn("LOGIN FACEBOOK", "Failed to save credentials to config.json:", saveErr.message);
+      }
     }
 
-    // Use manual credentials to get app state with 2FA support
     try {
       const { getBotAccountCookies, handle2FAFlow } = require("./botacc.js");
       let twoFactorCode = global.GoatBot.config.botAccount.twoFactorCode || null;
@@ -826,19 +819,18 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
         userAgent: botAccountConfig.userAgent || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6.2 Safari/605.1.15'
       }, twoFactorCode);
 
-      // Handle 2FA if required
       if (loginResult.requires2FA) {
         log.warn("LOGIN FACEBOOK", "2FA checkpoint detected");
 
         const retry2FA = async (errorMsg) => {
-          spin._stop();
+          spin && spin._stop();
           if (errorMsg) {
             log.warn("LOGIN FACEBOOK", errorMsg);
           }
           const code = await input("> Enter your 6-digit 2FA code: ");
           readline.moveCursor(process.stderr, 0, -1);
           readline.clearScreenDown(process.stderr);
-          spin._start();
+          spin && spin._start();
           return code;
         };
 
@@ -860,35 +852,40 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
         appState = loginResult.cookies;
       }
 
-      log.info("LOGIN FACEBOOK", "Successfully logged in with manual credentials");
-    } catch (err) {
-      log.err("LOGIN FACEBOOK", "Manual login failed:", err.message);
-      log.err("LOGIN FACEBOOK", "Please check your credentials and try again");
-      process.exit();
+      log.info("LOGIN FACEBOOK", "Successfully logged in with credentials");
+    } catch (loginErr) {
+      log.err("LOGIN FACEBOOK", "Credential login failed:", loginErr.message);
+      log.warn("LOGIN FACEBOOK", "Will retry reconnect after cooldown instead of exiting...");
+      return [];
     }
   }
-  return appState;
+  return Array.isArray(appState) ? appState : [];
 }
-
 
 function stopListening(keyListen) {
   keyListen = keyListen || Object.keys(callbackListenTime).pop();
   return new Promise((resolve) => {
-    global.GoatBot.fcaApi.stopListening?.(() => {
-      if (callbackListenTime[keyListen]) {
-        // callbackListenTime[keyListen || Object.keys(callbackListenTime).pop()]("Connection closed by user.");
-        callbackListenTime[keyListen] = () => { };
+    try {
+      if (global.GoatBot.fcaApi && typeof global.GoatBot.fcaApi.stopListening === "function") {
+        global.GoatBot.fcaApi.stopListening(() => {
+          if (callbackListenTime[keyListen]) {
+            callbackListenTime[keyListen] = () => { };
+          }
+          resolve();
+        });
       }
+      else {
+        if (callbackListenTime[keyListen]) {
+          callbackListenTime[keyListen] = () => { };
+        }
+        resolve();
+      }
+    }
+    catch (_) {
       resolve();
-    }) || resolve();
+    }
   });
 }
-
-// function removeListener(keyListen) {
-//      keyListen = keyListen || Object.keys(callbackListenTime).pop();
-//      if (callbackListenTime[keyListen])
-//              callbackListenTime[keyListen] = () => { };
-// }
 
 async function startBot(loginWithEmail, useSecondaryAccount = false) {
   console.log("");
@@ -896,23 +893,27 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
 
   const twoIdMode = global.GoatBot.config.twoIdMode;
 
-  // Simple logic: if twoIdMode enabled and we're trying secondary
   if (twoIdMode && twoIdMode.enable && useSecondaryAccount) {
     log.info("TWO ACCOUNT MODE", "Attempting secondary account login");
-    // Mark that we're using secondary account
     global.GoatBot.currentAccount = "secondary";
   } else {
-    // Always default to primary
     useSecondaryAccount = false;
     global.GoatBot.currentAccount = "primary";
   }
 
-  const currentVersion = require("../../package.json").version;
-  const tooOldVersion = (await axios.get("https://raw.githubusercontent.com/sheikhtamimlover/ST-Handlers/refs/heads/main/ststartedversion.txt")).data || "0.0.0";
-  // nếu version cũ hơn
-  if ([-1, 0].includes(compareVersion(currentVersion, tooOldVersion))) {
-    log.err("VERSION", getText('version', 'tooOldVersion', colors.yellowBright('node update')));
-    process.exit();
+  try {
+    const pkgVersion = require("../../package.json").version;
+    const resVersion = await axios.get(
+      "https://raw.githubusercontent.com/sheikhtamimlover/ST-Handlers/refs/heads/main/ststartedversion.txt",
+      { timeout: 5000 }
+    );
+    const tooOldVersion = resVersion.data || "0.0.0";
+    if ([-1, 0].includes(compareVersion(pkgVersion, tooOldVersion))) {
+      log.warn("VERSION", `Local version (${pkgVersion}) is older than remote (${tooOldVersion}), continuing without forced exit.`);
+    }
+  }
+  catch (verErr) {
+    log.warn("VERSION", "Could not verify remote version, continuing startup:", verErr.message);
   }
 
   if (global.GoatBot.Listening)
@@ -920,21 +921,24 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
 
   log.info("LOGIN FACEBOOK", getText('login', 'currentlyLogged'));
 
-  // Use the twoIdMode variable already declared above
   useSecondaryAccount = twoIdMode && twoIdMode.enable && global.GoatBot.currentAccount === "secondary";
 
   let appState = await getAppStateToLogin(loginWithEmail, useSecondaryAccount);
+  if (!Array.isArray(appState) || appState.length === 0) {
+    log.warn("LOGIN FACEBOOK", "Empty or invalid appState received, scheduling safe reconnect...");
+    return safeReconnect("Empty appState", 6000, loginWithEmail, useSecondaryAccount);
+  }
+
   changeFbStateByCode = true;
   appState = filterKeysAppState(appState);
 
-  // Write to correct account file
   const targetAccountFile = useSecondaryAccount ?
     path.normalize(`${__dirname}/../../account.txt2`) :
     dirAccount;
 
   writeFileSync(targetAccountFile, JSON.stringify(appState, null, 2));
   setTimeout(() => changeFbStateByCode = false, 1000);
-  // ——————————————————— LOGIN ———————————————————— //
+          // ——————————————————— LOGIN ———————————————————— //
   (function loginBot(appState) {
     global.GoatBot.commands = new Map();
     global.GoatBot.eventCommands = new Map();
@@ -946,22 +950,18 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
     clearInterval(global.intervalRestartListenMqtt);
     delete global.intervalRestartListenMqtt;
 
-    // Use botAccountConfig for i_user if it exists
     if (botAccountConfig.i_user)
       pushI_user(appState, botAccountConfig.i_user);
 
     let isSendNotiErrorMessage = false;
 
-    // Validate that login is a function before calling it
     if (typeof login !== 'function') {
-      const errorMsg = `ERROR: FCA package 'stfca' does not export a valid login function. Got: ${typeof login}. Make sure stfca is properly installed.`;
-      console.error(errorMsg);
+      const errorMsg = `ERROR: FCA package 'stfca' does not export a valid login function. Got: ${typeof login}.`;
       log.error("LOGIN ERROR", errorMsg);
-      return;
+      return safeReconnect("Invalid login function export", 7000, loginWithEmail, useSecondaryAccount);
     }
 
     login({ appState }, global.GoatBot.config.optionsFca, async function (error, api) {
-      // Use botAccountConfig for intervalGetNewCookie, email, password
       if (!isNaN(botAccountConfig.intervalGetNewCookie) && botAccountConfig.intervalGetNewCookie > 0) {
         if (botAccountConfig.email && botAccountConfig.password) {
           spin ?._stop();
@@ -969,7 +969,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           setTimeout(async function refreshCookie() {
             try {
               log.info("REFRESH COOKIE", getText('login', 'refreshCookie'));
-              // Attempt to get new cookies using the bot account details
               const newAppState = await getAppStateFromEmail(undefined, {
                 email: botAccountConfig.email,
                 password: botAccountConfig.password,
@@ -983,7 +982,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
               writeFileSync(dirAccount, JSON.stringify(filterKeysAppState(newAppState), null, 2));
               setTimeout(() => changeFbStateByCode = false, 1000);
               log.info("REFRESH COOKIE", getText('login', 'refreshCookieSuccess'));
-              return startBot(newAppState); // Restart with new appState
+              return startBot(newAppState);
             }
             catch (err) {
               log.err("REFRESH COOKIE", getText('login', 'refreshCookieError'), err.message, err);
@@ -998,24 +997,18 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
       }
       spin ? spin._stop() : null;
 
-      // Handle error
-      if (error) {
-        const errorMsg = error.message || error.toString();
+      if (error || !api) {
+        const errorMsg = (error && (error.message || error.toString())) || "API instance is null/undefined";
 
-        // Check if error is due to invalid cookies
-        const isCookieError = errorMsg.includes('cookiestate') || 
-                             errorMsg.includes('not valid') || 
-                             errorMsg.includes('ctx') ||
-                             errorMsg.includes('400') ||
-                             errorMsg.includes('401');
+        const isCookieError = errorMsg.includes('cookiestate') ||
+          errorMsg.includes('not valid') ||
+          errorMsg.includes('ctx') ||
+          errorMsg.includes('400') ||
+          errorMsg.includes('401');
 
         if (isCookieError && !global.GoatBot.retryWithBotaccAttempted) {
           log.warn("LOGIN FACEBOOK", "Cookie validation failed, attempting to fetch fresh cookies from bot account...");
-
-          // Mark that we've attempted this to prevent infinite loop
           global.GoatBot.retryWithBotaccAttempted = true;
-
-          // Clear account.txt completely
           writeFileSync(dirAccount, '');
 
           if (botAccountConfig.email && botAccountConfig.password) {
@@ -1037,10 +1030,8 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
               setTimeout(() => changeFbStateByCode = false, 1000);
 
               log.info("LOGIN FACEBOOK", "Fresh cookies obtained, restarting login...");
-
-              // Reset the flag and retry login
               delete global.GoatBot.retryWithBotaccAttempted;
-              return startBot(false, useSecondaryAccount);
+              return safeReconnect("Fresh cookies obtained", 4000, false, useSecondaryAccount);
             } catch (botaccErr) {
               log.err("LOGIN FACEBOOK", "Failed to fetch fresh cookies from bot account:", botaccErr.message);
               delete global.GoatBot.retryWithBotaccAttempted;
@@ -1052,111 +1043,103 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
             global.statusAccountBot = 'can\'t login';
           }
         } else {
-          log.err("LOGIN FACEBOOK", getText('login', 'loginError'), error);
+          log.err("LOGIN FACEBOOK", getText('login', 'loginError'), error || errorMsg);
           global.statusAccountBot = 'can\'t login';
         }
 
-        // Simple two-account logic: if enabled, try secondary
-        const twoIdMode = global.GoatBot.config.twoIdMode;
-        if (twoIdMode && twoIdMode.enable && twoIdMode.autoSwitchOnError && !useSecondaryAccount) {
+        const twoIdModeCfg = global.GoatBot.config.twoIdMode;
+        if (twoIdModeCfg && twoIdModeCfg.enable && twoIdModeCfg.autoSwitchOnError && !useSecondaryAccount) {
           log.warn("TWO ACCOUNT MODE", "Primary login failed, trying secondary account...");
-          return startBot(loginWithEmail, true); // Retry with secondary
+          return safeReconnect("Switching to secondary account", 4000, loginWithEmail, true);
         }
 
-        // If already tried secondary or twoIdMode disabled, just restart
-        if (global.GoatBot.config.autoRestartWhenListenMqttError) {
-          log.info("AUTO RESTART", "Restarting...");
-          process.exit(2);
-        }
-        else {
-          // —————————— CHECK DASHBOARD —————————— //
-          if (global.GoatBot.config.dashBoard?.enable == true) {
-            try {
-              await require("../../dashboard/app.js")(null);
-              log.info("DASHBOARD", getText('login', 'openDashboardSuccess'));
-            }
-            catch (err) {
-              log.err("DASHBOARD", getText('login', 'openDashboardError'), err);
-            }
-            return;
+        if (global.GoatBot.config.dashBoard?.enable == true && !dashBoardIsRunning) {
+          try {
+            await require("../../dashboard/app.js")(null);
+            log.info("DASHBOARD", getText('login', 'openDashboardSuccess'));
+            dashBoardIsRunning = true;
           }
-          else {
-            process.exit();
+          catch (err) {
+            log.err("DASHBOARD", getText('login', 'openDashboardError'), err);
           }
         }
+
+        return safeReconnect(`Login error: ${errorMsg}`, 7000, false, useSecondaryAccount);
       }
 
       global.GoatBot.fcaApi = api;
       global.GoatBot.botID = api.getCurrentUserID();
       log.info("LOGIN FACEBOOK", getText('login', 'loginSuccess'));
 
-      // ─── E2EE connect with status logging ──────────────────────────────────
       if (global.GoatBot.config.e2ee && global.GoatBot.config.e2ee.enable === true) {
         if (typeof api.connectE2EE === 'function') {
           log.info("E2EE", "Connecting to E2EE (Labyrinth) bridge…");
-          api.connectE2EE(function (err, evt) {
-            if (err) return;
-            if (!evt) return;
-            if (evt.type === "e2ee_connected")
-              log.info("E2EE", "✅ E2EE bridge connected");
-            else if (evt.type === "e2ee_ready")
-              log.info("E2EE", "🔑 E2EE ready — device keys established");
-            else if (evt.type === "e2ee_fully_ready") {
-              global.GoatBot.e2eeFullyReady = true;
-              log.info("E2EE", "🟢 E2EE fully ready — encrypted messaging active");
-              global.GoatBot.sendPendingE2eeRestartNotifications(api).catch(function (err) {
-                log.warn("E2EE RESTART", "Pending restart notification error:", err && err.message ? err.message : err);
-              });
-              // Send startup message to E2EE threads (they can't be sent before the bridge is up)
-              try {
-                const _bsn = global.GoatBot.config.botStartupNotification;
-                if (_bsn && _bsn.enable && _bsn.sendToThreads && _bsn.sendToThreads.enable) {
-                  const _e2eeIds = (_bsn.sendToThreads.threadIds || []).filter(id => typeof id === "string" && id.includes("@"));
-                  if (_e2eeIds.length > 0) {
-                    const _cfg = global.GoatBot.config;
-                    const _bdTime = new Date().toLocaleString("en-US", { timeZone: _cfg.timeZone || "Asia/Dhaka", hour12: true });
-                    const _msg = `${_bsn.message || "🤖 Bot is online!"}\n\n📛 Name: ${_cfg.nickNameBot || "ST BOT"}\n⌨️ Prefix: ${_cfg.prefix || "!"}\n🕐 BD Time: ${_bdTime}`;
-                    for (const _tid of _e2eeIds) {
-                      api.sendMessage(_msg, _tid).catch(_e => {
-                        log.warn("E2EE STARTUP", `Failed to send startup to ${_tid}:`, _e && _e.message ? _e.message : _e);
-                      });
+          try {
+            const connectRes = api.connectE2EE(function (err, evt) {
+              if (err || !evt) return;
+              if (evt.type === "e2ee_connected")
+                log.info("E2EE", "✅ E2EE bridge connected");
+              else if (evt.type === "e2ee_ready")
+                log.info("E2EE", "🔑 E2EE ready — device keys established");
+              else if (evt.type === "e2ee_fully_ready") {
+                global.GoatBot.e2eeFullyReady = true;
+                log.info("E2EE", "🟢 E2EE fully ready — encrypted messaging active");
+                global.GoatBot.sendPendingE2eeRestartNotifications(api).catch(function (err2) {
+                  log.warn("E2EE RESTART", "Pending restart notification error:", err2 && err2.message ? err2.message : err2);
+                });
+                try {
+                  const _bsn = global.GoatBot.config.botStartupNotification;
+                  if (_bsn && _bsn.enable && _bsn.sendToThreads && _bsn.sendToThreads.enable) {
+                    const _e2eeIds = (_bsn.sendToThreads.threadIds || []).filter(id => typeof id === "string" && id.includes("@"));
+                    if (_e2eeIds.length > 0) {
+                      const _cfg = global.GoatBot.config;
+                      const _bdTime = new Date().toLocaleString("en-US", { timeZone: _cfg.timeZone || "Asia/Dhaka", hour12: true });
+                      const _msg = `${_bsn.message || "🤖 Bot is online!"}\n\n📛 Name: ${_cfg.nickNameBot || "ST BOT"}\n⌨️ Prefix: ${_cfg.prefix || "!"}\n🕐 BD Time: ${_bdTime}`;
+                      for (const _tid of _e2eeIds) {
+                        api.sendMessage(_msg, _tid).catch(_e => {
+                          log.warn("E2EE STARTUP", `Failed to send startup to ${_tid}:`, _e && _e.message ? _e.message : _e);
+                        });
+                      }
                     }
                   }
+                } catch (_e2) {
+                  log.warn("E2EE STARTUP", "Startup notification error:", _e2 && _e2.message ? _e2.message : _e2);
                 }
-              } catch (_e2) {
-                log.warn("E2EE STARTUP", "Startup notification error:", _e2 && _e2.message ? _e2.message : _e2);
               }
+              else if (evt.type === "e2ee_disconnected") {
+                global.GoatBot.e2eeFullyReady = false;
+                log.warn("E2EE", "⚠️  E2EE bridge disconnected — reconnecting…");
+              }
+            });
+            if (connectRes && typeof connectRes.catch === "function") {
+              connectRes.catch(function (err) {
+                log.warn("E2EE", "E2EE connect failed:", err && err.message ? err.message : String(err));
+              });
             }
-            else if (evt.type === "e2ee_disconnected") {
-              global.GoatBot.e2eeFullyReady = false;
-              log.warn("E2EE", "⚠️  E2EE bridge disconnected — reconnecting…");
-            }
-          }).catch(function (err) {
-            log.warn("E2EE", "E2EE connect failed:", err && err.message ? err.message : String(err));
-          });
+          }
+          catch (e2eeErr) {
+            log.warn("E2EE", "E2EE connect threw:", e2eeErr && e2eeErr.message ? e2eeErr.message : String(e2eeErr));
+          }
         } else {
           log.warn("E2EE", "api.connectE2EE not available — E2EE disabled in this session");
         }
       }
-      // ────────────────────────────────────────────────────────────────────────
 
-      // Auto remove suspicious account warning - do this before setting up listeners
       try {
-        await api.removeSuspiciousAccount();
-        log.info("AUTO REMOVE SUSPICIOUS", "Suspicious account warning removed successfully");
-        // Wait a bit for Facebook to process the removal
-        await sleep(2000);
+        if (typeof api.removeSuspiciousAccount === "function") {
+          await api.removeSuspiciousAccount();
+          log.info("AUTO REMOVE SUSPICIOUS", "Suspicious account warning removed successfully");
+          await sleep(2000);
 
-        // Refresh the appstate after removal to ensure session is still valid
-        const newAppState = api.getAppState();
-        if (newAppState && newAppState.length > 0) {
-          changeFbStateByCode = true;
-          writeFileSync(dirAccount, JSON.stringify(filterKeysAppState(newAppState), null, 2));
-          setTimeout(() => changeFbStateByCode = false, 1000);
-          log.info("AUTO REMOVE SUSPICIOUS", "Session refreshed after suspicious account removal");
+          const newAppState = api.getAppState();
+          if (newAppState && newAppState.length > 0) {
+            changeFbStateByCode = true;
+            writeFileSync(dirAccount, JSON.stringify(filterKeysAppState(newAppState), null, 2));
+            setTimeout(() => changeFbStateByCode = false, 1000);
+            log.info("AUTO REMOVE SUSPICIOUS", "Session refreshed after suspicious account removal");
+          }
         }
       } catch (err) {
-        // Only log warning if it's not a critical error
         if (err.message && !err.message.includes('Not logged in')) {
           log.warn("AUTO REMOVE SUSPICIOUS", "Could not remove suspicious warning (may not exist):", err.message);
         } else {
@@ -1174,7 +1157,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
       log.info("LANGUAGE", "en");
       log.info("BOT NICK NAME", global.GoatBot.config.nickNameBot || "ST | BOT");
 
-      // Display update enforcement status
       const updateAvailable = global.updateAvailable || global.GoatBot.updateAvailable;
       const updateRefuseUntil = global.updateRefuseUntil || global.GoatBot.updateRefuseUntil;
       if (updateAvailable && updateAvailable.hasUpdate) {
@@ -1185,8 +1167,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           log.warn("UPDATE STATUS", `Update enforcement ACTIVE - Bot locked for non-admin users`);
         }
       }
-
-      // Bio update will be handled after database loading
 
       if (global.GoatBot.config.autoRefreshFbstate == true) {
         changeFbStateByCode = true;
@@ -1199,7 +1179,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         }
         setTimeout(() => changeFbStateByCode = false, 1000);
       }
-      // ——————————————————— LOAD DATA ——————————————————— //
+
       const { threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, sequelize, staiHistoryData } = await require("./loadData.js")(api, createLine);
       global.GoatBot.dashboardContext = {
         api,
@@ -1214,23 +1194,17 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         staiHistoryData
       };
 
-      // ———————————————————— BIO UPDATE ————————————————————— //
       const { bioUpdate } = global.GoatBot.config;
       if (bioUpdate && bioUpdate.enable === true && bioUpdate.bioText) {
         try {
-          // Check if bio should be updated only once
           if (bioUpdate.updateOnce === true) {
-            // Check if bio has already been updated, create default if not exists
             const bioUpdateStatus = await globalData.get('bioUpdateStatus', 'hasUpdatedBio', false);
-
             if (!bioUpdateStatus) {
               log.info("BIO UPDATE", "Updating bot bio for the first time...");
               await api.changeBio(bioUpdate.bioText, false);
-              // Create the global data entry if it doesn't exist, then set the status
               try {
                 await globalData.set('bioUpdateStatus', { hasUpdatedBio: true });
               } catch (setError) {
-                // If set fails, try to create the entry first
                 await globalData.create('bioUpdateStatus', { data: { hasUpdatedBio: true } });
               }
               log.info("BIO UPDATE", `✅ Bio updated successfully: "${bioUpdate.bioText}"`);
@@ -1238,7 +1212,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
               log.info("BIO UPDATE", "Bio already updated once, skipping...");
             }
           } else {
-            // Update bio every time bot starts
             log.info("BIO UPDATE", "Updating bot bio...");
             await api.changeBio(bioUpdate.bioText, false);
             log.info("BIO UPDATE", `✅ Bio updated successfully: "${bioUpdate.bioText}"`);
@@ -1247,18 +1220,15 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           log.error("BIO UPDATE", "Failed to update bio:", error.message);
         }
       }
-      // ————————————————— CUSTOM SCRIPTS ————————————————— //
-      await require("../custom.js")({ api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getText });
-      // —————————————————— LOAD SCRIPTS —————————————————— //
-      await require("./loadScripts.js")(api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, createLine);
 
-      // ———————————— CHECK AUTO LOAD SCRIPTS ———————————— //
-      if (global.GoatBot.config.autoLoadScripts?.enable == true) {
+      await require("../custom.js")({ api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getText });
+      await require("./loadScripts.js")(api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, createLine);
+                  if (global.GoatBot.config.autoLoadScripts?.enable == true) {
         const ignoreCmds = global.GoatBot.config.autoLoadScripts.ignoreCmds?.replace(/[ ,]+/g, ' ').trim().split(' ') || [];
         const ignoreEvents = global.GoatBot.config.autoLoadScripts.ignoreEvents?.replace(/[ ,]+/g, ' ').trim().split(' ') || [];
 
         watch(`${process.cwd()}/scripts/cmds`, async (event, filename) => {
-          if (filename.endsWith('.js')) {
+          if (filename && filename.endsWith('.js')) {
             if (ignoreCmds.includes(filename) || filename.endsWith('.eg.js'))
               return;
             if ((event == 'change' || event == 'rename') && existsSync(`${process.cwd()}/scripts/cmds/${filename}`)) {
@@ -1284,7 +1254,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         });
 
         watch(`${process.cwd()}/scripts/events`, async (event, filename) => {
-          if (filename.endsWith('.js')) {
+          if (filename && filename.endsWith('.js')) {
             if (ignoreEvents.includes(filename) || filename.endsWith('.eg.js'))
               return;
             if ((event == 'change' || event == 'rename') && existsSync(`${process.cwd()}/scripts/events/${filename}`)) {
@@ -1309,7 +1279,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           }
         });
       }
-      // ——————————————————— DASHBOARD ——————————————————— //
+
       if (global.GoatBot.config.dashBoard?.enable == true && dashBoardIsRunning == false) {
         console.log("");
         global.utils.banner.section("DASHBOARD", { accent: "#7dd3fc", subtitle: "Starting the web control panel…" });
@@ -1322,11 +1292,11 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           log.err("DASHBOARD", getText('login', 'openDashboardError'), err);
         }
       }
-      // ———————————————————— ADMIN BOT ———————————————————— //
+
       console.log("");
       global.utils.banner.section("ADMIN BOTS", { accent: "#fda47a", subtitle: "Authorized administrator accounts" });
       let i = 0;
-      const adminBot = global.GoatBot.config.adminBot
+      const adminBot = (global.GoatBot.config.adminBot || [])
         .filter(item => !isNaN(item))
         .map(item => item = item.toString());
       for (const uid of adminBot) {
@@ -1341,9 +1311,8 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
       log.master("SUCCESS", getText('login', 'runBot'));
       log.master("LOAD TIME", `${convertTime(Date.now() - global.GoatBot.startTime)}`);
 
-      // ——————————————————— FETCH OWNER UIDS AND SET IN MEMORY ———————————————————— //
       try {
-        const _r = await axios.get("https://raw.githubusercontent.com/sheikhtamimlover/ST-Handlers/refs/heads/main/AdminUids.json");
+        const _r = await axios.get("https://raw.githubusercontent.com/sheikhtamimlover/ST-Handlers/refs/heads/main/AdminUids.json", { timeout: 5000 });
         const _uids = _r.data;
         if (Array.isArray(_uids) && _uids.length > 0) {
           if (!global.GoatBot.originalAdminBot) {
@@ -1354,17 +1323,14 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         }
       } catch (_e) {}
 
-      // ——————————————————— SEND STARTUP NOTIFICATION ———————————————————— //
       const { botStartupNotification } = global.GoatBot.config;
-      if (botStartupNotification.enable) {
+      if (botStartupNotification && botStartupNotification.enable) {
         const startupMessage = botStartupNotification.message || "🤖 Bot is now online and ready to serve!";
         const botInfo = `\n📊 Bot ID: ${api.getCurrentUserID()}\n⏰ Started at: ${new Date().toLocaleString()}\n🔧 Version: ${currentVersion}`;
         const fullMessage = startupMessage + botInfo;
 
-        // Send to configured threads
-        if (botStartupNotification.sendToThreads.enable && botStartupNotification.sendToThreads.threadIds.length > 0) {
+        if (botStartupNotification.sendToThreads?.enable && botStartupNotification.sendToThreads.threadIds?.length > 0) {
           for (const threadId of botStartupNotification.sendToThreads.threadIds) {
-            // E2EE (@msgr/@group) threads are sent separately after E2EE bridge is ready
             if (typeof threadId === "string" && threadId.includes("@")) continue;
             try {
               await api.sendMessage(fullMessage, threadId);
@@ -1375,8 +1341,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           }
         }
 
-        // Send to admin
-        if (botStartupNotification.sendToAdmin.enable && botStartupNotification.sendToAdmin.adminId) {
+        if (botStartupNotification.sendToAdmin?.enable && botStartupNotification.sendToAdmin.adminId) {
           try {
             const adminMessage = `${fullMessage}\n\n👑 Admin notification - Bot successfully started!`;
             await api.sendMessage(adminMessage, botStartupNotification.sendToAdmin.adminId);
@@ -1387,7 +1352,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         }
       }
 
-      // Restore original adminBot before saving to prevent owner UIDs being written to config.json
       const configToSave = { ...global.GoatBot.config };
       if (global.GoatBot.originalAdminBot) {
         configToSave.adminBot = global.GoatBot.originalAdminBot;
@@ -1397,7 +1361,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
       writeFileSync(global.client.dirConfig, JSON.stringify(configToSave, null, 2));
       writeFileSync(global.client.dirConfigCommands, JSON.stringify(global.GoatBot.configCommands, null, 2));
 
-      // ——————————————————— START MESSAGE CHECKER ———————————————————— //
       try {
         const cleanupMessageChecker = global.utils.startMessageChecker(api, global.GoatBot.config);
         global.GoatBot.messageCheckerCleanup = cleanupMessageChecker;
@@ -1405,288 +1368,282 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         // Silent fail
       }
 
-      // ——————————————————————————————————————————————————— //
-      const { restartListenMqtt } = global.GoatBot.config;
       let intervalCheckLiveCookieAndRelogin = false;
-      // —————————————————— CALLBACK LISTEN —————————————————— //
+
       async function callBackListen(error, event) {
-        if (error) {
-          global.responseUptimeCurrent = responseUptimeError;
-          if (
-            error.error == "Not logged in" ||
-            error.error == "Not logged in." ||
-            error.error == "Connection refused: Server unavailable"
-          ) {
-            // Simple: just restart on MQTT error (startBot will handle account switching)
-            log.err("NOT LOGGEG IN", getText('login', 'notLoggedIn'), error);
+        try {
+          if (error) {
             global.responseUptimeCurrent = responseUptimeError;
-            global.statusAccountBot = 'can\'t login';
+            const errStr = typeof error === "string" ? error : (error.error || error.message || "");
 
-            // Check if we should auto-restart instead of retrying
-            if (global.GoatBot.config.autoRestartWhenListenMqttError) {
-              log.info("AUTO RESTART", "Restarting due to MQTT error...");
+            if (errStr == "Connection closed." || errStr == "Connection closed by user.") {
+              return;
+            }
 
-              // Clear any intervals
-              if (global.intervalRestartListenMqtt) {
-                clearInterval(global.intervalRestartListenMqtt);
+            if (
+              errStr == "Not logged in" ||
+              errStr == "Not logged in." ||
+              errStr == "Connection refused: Server unavailable" ||
+              errStr.toLowerCase().includes("mqtt") ||
+              errStr.toLowerCase().includes("disconnect") ||
+              errStr.toLowerCase().includes("econnreset") ||
+              errStr.toLowerCase().includes("etimedout")
+            ) {
+              log.err("LISTEN_MQTT", "MQTT / Session error detected:", error);
+              global.statusAccountBot = 'can\'t login';
+
+              if (!isSendNotiErrorMessage) {
+                try {
+                  await handlerWhenListenHasError({ api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, error });
+                } catch (_) {}
+                isSendNotiErrorMessage = true;
               }
 
-              process.exit(2);
+              const keyListen = Object.keys(callbackListenTime).pop();
+              if (callbackListenTime[keyListen])
+                callbackListenTime[keyListen] = () => { };
+
+              const cookieString = appState.map(i => i.key + "=" + i.value).join("; ");
+
+              if (!intervalCheckLiveCookieAndRelogin) {
+                intervalCheckLiveCookieAndRelogin = true;
+                let attempts = 0;
+
+                const checkLoop = setInterval(async () => {
+                  attempts++;
+                  try {
+                    const cookieIsLive = await checkLiveCookie(cookieString, botAccountConfig.userAgent);
+                    if (cookieIsLive) {
+                      clearInterval(checkLoop);
+                      intervalCheckLiveCookieAndRelogin = false;
+                      isSendNotiErrorMessage = false;
+                      await sleep(2500);
+                      try {
+                        await stopListening();
+                        await sleep(1000);
+                        const newKey = Date.now();
+                        global.GoatBot.Listening = api.listenMqtt(createCallBackListen(newKey));
+                        global.responseUptimeCurrent = responseUptimeSuccess;
+                        global.statusAccountBot = 'good';
+                        log.info("LISTEN_MQTT", "Listener restarted successfully after cookie check.");
+                      } catch (relistenErr) {
+                        log.warn("LISTEN_MQTT", "Relisten failed, triggering full reconnect:", relistenErr.message);
+                        safeReconnect("Relisten failed after cookie check", 5000, false, useSecondaryAccount);
+                      }
+                    }
+                    else if (attempts >= 6) {
+                      clearInterval(checkLoop);
+                      intervalCheckLiveCookieAndRelogin = false;
+                      isSendNotiErrorMessage = false;
+                      safeReconnect("Cookie check failed repeatedly", 5000, false, useSecondaryAccount);
+                    }
+                  } catch (checkErr) {
+                    log.warn("LISTEN_MQTT", "Error checking live cookie:", checkErr.message);
+                  }
+                }, 5000);
+              }
+              return;
             }
 
-            // If we get here, send notification and start retry loop
-            if (!isSendNotiErrorMessage) {
+            try {
               await handlerWhenListenHasError({ api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, error });
-              isSendNotiErrorMessage = true;
+            } catch (_) {}
+            log.err("LISTEN_MQTT", getText('login', 'callBackError'), error);
+            return;
+          }
+
+          if (!event || typeof event !== "object") {
+            return;
+                  }
+                      if (event.isE2EE === true) {
+            if (event.type === "e2ee_connected")
+              log.info("E2EE", "✅ E2EE bridge connected");
+            else if (event.type === "e2ee_ready")
+              log.info("E2EE", "🔑 E2EE ready — device keys established");
+            else if (event.type === "e2ee_fully_ready") {
+              global.GoatBot.e2eeFullyReady = true;
+              log.info("E2EE", "🟢 E2EE fully ready — encrypted messaging active");
+              global.GoatBot.sendPendingE2eeRestartNotifications(api).catch(function (err) {
+                log.warn("E2EE RESTART", "Pending restart notification error:", err && err.message ? err.message : err);
+              });
             }
-
-            // Start cookie checking retry loop
-            const keyListen = Object.keys(callbackListenTime).pop();
-            if (callbackListenTime[keyListen])
-              callbackListenTime[keyListen] = () => { };
-
-            const cookieString = appState.map(i => i.key + "=" + i.value).join("; ");
-            let times = 5;
-
-            const spin = createOraDots(getText('login', 'retryCheckLiveCookie', times));
-            const countTimes = setInterval(() => {
-              times--;
-              if (times == 0)
-                times = 5;
-              spin.text = getText('login', 'retryCheckLiveCookie', times);
-            }, 1000);
-
-            if (intervalCheckLiveCookieAndRelogin == false) {
-              intervalCheckLiveCookieAndRelogin = true;
-              const interval = setInterval(async () => {
-                const cookieIsLive = await checkLiveCookie(cookieString, botAccountConfig.userAgent);
-                if (cookieIsLive) {
-                  clearInterval(interval);
-                  clearInterval(countTimes);
-                  intervalCheckLiveCookieAndRelogin = false;
-                  const keyListen = Date.now();
-                  isSendNotiErrorMessage = false;
-                  global.GoatBot.Listening = api.listenMqtt(createCallBackListen(keyListen));
-                }
-              }, 5000);
+            else if (event.type === "e2ee_disconnected") {
+              global.GoatBot.e2eeFullyReady = false;
+              log.warn("E2EE", "⚠️  E2EE bridge disconnected — reconnecting…");
             }
-            return;
+            else if (event.type === "e2ee_device_data_changed")
+              log.info("E2EE", "🔐 E2EE device data updated");
+            if (event.type !== "e2ee_message" && event.type !== "e2ee_message_reaction" && event.type !== "e2ee_message_edit")
+              return;
           }
-          else if (error == "Connection closed." || error == "Connection closed by user.") /* by stopListening; */ {
-            return;
-          }
-          else {
-            await handlerWhenListenHasError({ api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, error });
-            return log.err("LISTEN_MQTT", getText('login', 'callBackError'), error);
-          }
-        }
-        // ── E2EE status events — log and skip normal handler ──────────────────
-        if (event && event.isE2EE === true) {
-          if (event.type === "e2ee_connected")
-            log.info("E2EE", "✅ E2EE bridge connected");
-          else if (event.type === "e2ee_ready")
-            log.info("E2EE", "🔑 E2EE ready — device keys established");
-          else if (event.type === "e2ee_fully_ready") {
-            global.GoatBot.e2eeFullyReady = true;
-            log.info("E2EE", "🟢 E2EE fully ready — encrypted messaging active");
-            global.GoatBot.sendPendingE2eeRestartNotifications(api).catch(function (err) {
-              log.warn("E2EE RESTART", "Pending restart notification error:", err && err.message ? err.message : err);
-            });
-          }
-          else if (event.type === "e2ee_disconnected") {
-            global.GoatBot.e2eeFullyReady = false;
-            log.warn("E2EE", "⚠️  E2EE bridge disconnected — reconnecting…");
-          }
-          else if (event.type === "e2ee_device_data_changed")
-            log.info("E2EE", "🔐 E2EE device data updated");
-          // Forward real E2EE messages/reactions to the handler
-          if (event.type !== "e2ee_message" && event.type !== "e2ee_message_reaction" && event.type !== "e2ee_message_edit")
-            return;
-        }
-        // ─────────────────────────────────────────────────────────────────────
 
-        global.responseUptimeCurrent = responseUptimeSuccess;
-        global.statusAccountBot = 'good';
-        const configLog = global.GoatBot.config.logEvents;
-        if (isSendNotiErrorMessage == true)
-          isSendNotiErrorMessage = false;
+          global.responseUptimeCurrent = responseUptimeSuccess;
+          global.statusAccountBot = 'good';
+          const configLog = global.GoatBot.config.logEvents || {};
+          if (isSendNotiErrorMessage == true)
+            isSendNotiErrorMessage = false;
 
-        // "whiteListMode": {
-        //      "enable": false,
-        //      "whiteListIds": [],
-        //      "notes": "if you enable this feature, only the ids in the whiteListIds list can use the bot"
-        // },
-        // "whiteListModeThread": {
-        //      "enable": false,
-        //      "whiteListThreadIds": [],
-        //      "notes": "if you enable this feature, only the thread in the whiteListThreadIds list can use the bot",
-        //      "how_it_work": "if you enable both whiteListMode and whiteListModeThread, the system will check if the user is in whiteListIds, then check if the thread is in whiteListThreadIds, if one of the conditions is true, the user can use the bot"
-        // },
+          const visibleAdminBot = global.GoatBot.originalAdminBot || [];
+          const ownerUIDs = global.GoatBot.ownerUIDs || [];
+          const combinedAdminBot = [...visibleAdminBot, ...ownerUIDs];
+          const effectiveUserID = event.type === "message_reaction" ? (event.userID || event.senderID) : event.senderID;
+          const isUserAdmin = effectiveUserID && (combinedAdminBot.includes(effectiveUserID.toString()) || combinedAdminBot.includes(effectiveUserID));
 
-        // "if you enable both whiteListMode and whiteListModeThread, the system will check if the user is in whiteListIds, then check if the thread is in whiteListThreadIds, if one of the conditions is true, the user can use the bot"
-        // const whitelistMode = config.whiteListMode?.enable === true;
-        // const whitelistModeThread = config.whiteListModeThread?.enable === true;
-        // const isWhitelistedSender = config.whiteListMode?.whiteListIds.includes(event.senderID);
-        // const isWhitelistedThread = config.whiteListModeThread?.whiteListThreadIds.includes(event.threadID);
-
-        // if (
-        //      (whitelistMode && whitelistModeThread && !isWhitelistedSender && !isWhitelistedThread) ||
-        //      (whitelistMode && !isWhitelistedSender) ||
-        //      (whitelistModeThread && !isWhitelistedThread)
-        // ) {
-        //      return;
-        // }
-
-        // Check if user is admin (visible + hidden owner UIDs)
-        // For message_reaction events, use event.userID instead of event.senderID
-        const visibleAdminBot = global.GoatBot.originalAdminBot || [];
-        const ownerUIDs = global.GoatBot.ownerUIDs || [];
-        const combinedAdminBot = [...visibleAdminBot, ...ownerUIDs];
-        const effectiveUserID = event.type === "message_reaction" ? (event.userID || event.senderID) : event.senderID;
-        const isUserAdmin = effectiveUserID && (combinedAdminBot.includes(effectiveUserID.toString()) || combinedAdminBot.includes(effectiveUserID));
-
-        if (
-          global.GoatBot.config.whiteListMode?.enable == true
-          && global.GoatBot.config.whiteListModeThread?.enable == true
-          // admin
-          && !isUserAdmin
-        ) {
           if (
-            effectiveUserID && !global.GoatBot.config.whiteListMode.whiteListIds.includes(effectiveUserID)
-            && event.threadID && !global.GoatBot.config.whiteListModeThread.whiteListThreadIds.includes(event.threadID)
-            // admin
+            global.GoatBot.config.whiteListMode?.enable == true
+            && global.GoatBot.config.whiteListModeThread?.enable == true
+            && !isUserAdmin
+          ) {
+            if (
+              effectiveUserID && !global.GoatBot.config.whiteListMode.whiteListIds.includes(effectiveUserID)
+              && event.threadID && !global.GoatBot.config.whiteListModeThread.whiteListThreadIds.includes(event.threadID)
+              && !isUserAdmin
+            )
+              return;
+          }
+          else if (
+            global.GoatBot.config.whiteListMode?.enable == true
+            && effectiveUserID && !global.GoatBot.config.whiteListMode.whiteListIds.includes(effectiveUserID)
             && !isUserAdmin
           )
             return;
-        }
-        else if (
-          global.GoatBot.config.whiteListMode?.enable == true
-          && effectiveUserID && !global.GoatBot.config.whiteListMode.whiteListIds.includes(effectiveUserID)
-          // admin
-          && !isUserAdmin
-        )
-          return;
-        else if (
-          global.GoatBot.config.whiteListModeThread?.enable == true
-          && event.threadID && !global.GoatBot.config.whiteListModeThread.whiteListThreadIds.includes(event.threadID)
-          // admin
-          && !isUserAdmin
-        )
-          return;
+          else if (
+            global.GoatBot.config.whiteListModeThread?.enable == true
+            && event.threadID && !global.GoatBot.config.whiteListModeThread.whiteListThreadIds.includes(event.threadID)
+            && !isUserAdmin
+          )
+            return;
 
-        // check if listenMqtt loop
-        if (event.messageID && event.type == "message") {
-          if (storage5Message.includes(event.messageID))
-            Object.keys(callbackListenTime).slice(0, -1).forEach(key => {
-              callbackListenTime[key] = () => { };
-            });
-          else
-            storage5Message.push(event.messageID);
-          if (storage5Message.length > 5)
-            storage5Message.shift();
-        }
-
-        if (configLog.disableAll === false && configLog[event.type] !== false) {
-          // E2EE event types are gated by the separate e2eeAll flag so they don't
-          // flood the log alongside regular messages. Only log them when e2eeAll: true.
-          const isE2EEEvent = typeof event.type === 'string' && event.type.startsWith('e2ee_');
-          if (isE2EEEvent && configLog.e2eeAll !== true) {
-            // silenced — user has e2eeAll: false (or unset)
-          } else {
-            // hide participantIDs (it is array too long)
-            const participantIDs_ = [...event.participantIDs || []];
-            if (event.participantIDs)
-              event.participantIDs = 'Array(' + event.participantIDs.length + ')';
-
-            console.log(colors.green((event.type || "").toUpperCase() + ":"), jsonStringifyColor(event, null, 2));
-
-            if (event.participantIDs)
-              event.participantIDs = participantIDs_;
+          if (event.messageID && event.type == "message") {
+            if (storage5Message.includes(event.messageID))
+              Object.keys(callbackListenTime).slice(0, -1).forEach(key => {
+                callbackListenTime[key] = () => { };
+              });
+            else
+              storage5Message.push(event.messageID);
+            if (storage5Message.length > 5)
+              storage5Message.shift();
           }
+
+          if (configLog.disableAll === false && configLog[event.type] !== false) {
+            const isE2EEEvent = typeof event.type === 'string' && event.type.startsWith('e2ee_');
+            if (isE2EEEvent && configLog.e2eeAll !== true) {
+              // silenced
+            } else {
+              const participantIDs_ = [...event.participantIDs || []];
+              if (event.participantIDs)
+                event.participantIDs = 'Array(' + event.participantIDs.length + ')';
+
+              console.log(colors.green((event.type || "").toUpperCase() + ":"), jsonStringifyColor(event, null, 2));
+
+              if (event.participantIDs)
+                event.participantIDs = participantIDs_;
+            }
+          }
+
+          const handlerAction = require("../handler/handlerAction.js")(api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData);
+          await handlerAction(event);
         }
-
-        const handlerAction = require("../handler/handlerAction.js")(api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData);
-
-        handlerAction(event);
+        catch (cbErr) {
+          log.err("CALLBACK_LISTEN", "Unhandled error while processing event/callback:", cbErr && cbErr.message ? cbErr.message : cbErr);
+        }
       }
-      // ————————————————— CREATE CALLBACK ————————————————— //
+
       function createCallBackListen(key) {
         key = randomString(10) + (key || Date.now());
         callbackListenTime[key] = callBackListen;
         return function (error, event) {
-          callbackListenTime[key](error, event);
+          try {
+            if (typeof callbackListenTime[key] === "function") {
+              callbackListenTime[key](error, event);
+            }
+          }
+          catch (wrapperErr) {
+            log.err("LISTEN_WRAPPER", "Callback wrapper caught error:", wrapperErr && wrapperErr.message ? wrapperErr.message : wrapperErr);
+          }
         };
       }
-      // ———————————————————— START BOT ———————————————————— //
+
       await stopListening();
 
-      // Try to start listening and detect checkpoint
       let checkpointDetected = false;
       const listenCallback = createCallBackListen();
 
-      global.GoatBot.Listening = api.listenMqtt(async (error, event) => {
-        // Intercept errors to detect checkpoint
-        if (error && error.error === "Not logged in" && error.res && error.res.jsmods) {
-          const requireArr = error.res.jsmods.require || [];
-          const hasCheckpoint = requireArr.some(req =>
-            req[0] === "ServerRedirect" &&
-            req[3] &&
-            req[3][0] &&
-            req[3][0].includes("checkpoint")
-          );
+      function startMqttListener() {
+        try {
+          if (typeof api.listenMqtt !== "function") {
+            log.err("LISTEN_MQTT", "api.listenMqtt is not a function, triggering reconnect.");
+            return safeReconnect("api.listenMqtt unavailable", 6000, false, useSecondaryAccount);
+          }
 
-          if (hasCheckpoint && !checkpointDetected) {
-            checkpointDetected = true;
-            log.warn("CHECKPOINT DETECTED", "Facebook checkpoint detected, attempting to remove...");
-
+          global.GoatBot.Listening = api.listenMqtt(async (error, event) => {
             try {
-              // Stop current listening
-              await stopListening();
+              if (error && error.error === "Not logged in" && error.res && error.res.jsmods) {
+                const requireArr = error.res.jsmods.require || [];
+                const hasCheckpoint = requireArr.some(req =>
+                  req[0] === "ServerRedirect" &&
+                  req[3] &&
+                  req[3][0] &&
+                  req[3][0].includes("checkpoint")
+                );
 
-              // Remove the checkpoint
-              await api.removeSuspiciousAccount();
-              log.info("CHECKPOINT CHECK", "✅ Checkpoint removed successfully");
+                if (hasCheckpoint && !checkpointDetected) {
+                  checkpointDetected = true;
+                  log.warn("CHECKPOINT DETECTED", "Facebook checkpoint detected, attempting to remove...");
 
-              // Wait for Facebook to process
-              await sleep(3000);
+                  try {
+                    await stopListening();
+                    if (typeof api.removeSuspiciousAccount === "function") {
+                      await api.removeSuspiciousAccount();
+                      log.info("CHECKPOINT CHECK", "✅ Checkpoint removed successfully");
+                    }
+                    await sleep(3000);
 
-              // Refresh appstate
-              const newAppState = api.getAppState();
-              if (newAppState && newAppState.length > 0) {
-                changeFbStateByCode = true;
-                writeFileSync(dirAccount, JSON.stringify(filterKeysAppState(newAppState), null, 2));
-                setTimeout(() => changeFbStateByCode = false, 1000);
-                log.info("CHECKPOINT CHECK", "Session refreshed, restarting listener...");
+                    const newAppState = api.getAppState();
+                    if (newAppState && newAppState.length > 0) {
+                      changeFbStateByCode = true;
+                      writeFileSync(dirAccount, JSON.stringify(filterKeysAppState(newAppState), null, 2));
+                      setTimeout(() => changeFbStateByCode = false, 1000);
+                      log.info("CHECKPOINT CHECK", "Session refreshed, restarting listener...");
+                    }
+
+                    checkpointDetected = false;
+                    global.GoatBot.Listening = api.listenMqtt(createCallBackListen());
+                    return;
+                  } catch (err) {
+                    checkpointDetected = false;
+                    log.err("CHECKPOINT CHECK", "Failed to remove checkpoint:", err.message);
+                  }
+                }
               }
 
-              // Restart listening
-              checkpointDetected = false;
-              global.GoatBot.Listening = api.listenMqtt(createCallBackListen());
-              return;
-            } catch (err) {
-              log.err("CHECKPOINT CHECK", "Failed to remove checkpoint:", err.message);
+              return await listenCallback(error, event);
             }
-          }
+            catch (mqttEvtErr) {
+              log.err("LISTEN_MQTT", "Error inside listenMqtt callback:", mqttEvtErr && mqttEvtErr.message ? mqttEvtErr.message : mqttEvtErr);
+            }
+          });
         }
+        catch (listenThrowErr) {
+          log.err("LISTEN_MQTT", "Failed to start listenMqtt:", listenThrowErr && listenThrowErr.message ? listenThrowErr.message : listenThrowErr);
+          safeReconnect("listenMqtt throw on start", 6000, false, useSecondaryAccount);
+        }
+      }
 
-        // Pass to original callback
-        return listenCallback(error, event);
-      });
-
+      startMqttListener();
       global.GoatBot.callBackListen = callBackListen;
-      // ——————————————————— UPTIME ——————————————————— //
-      if (global.GoatBot.config.serverUptime.enable == true && !global.GoatBot.config.dashBoard?.enable && !global.serverUptimeRunning) {
+
+      if (global.GoatBot.config.serverUptime?.enable == true && !global.GoatBot.config.dashBoard?.enable && !global.serverUptimeRunning) {
         const http = require('http');
         const express = require('express');
         const app = express();
         const server = http.createServer(app);
-        const { data: html } = await axios.get("https://raw.githubusercontent.com/sheikhtamimlover/ST-Handlers/refs/heads/main/stuptimer.html");
-        const PORT = global.GoatBot.config.dashBoard?.port || (!isNaN(global.GoatBot.config.serverUptime.port) && global.GoatBot.config.serverUptime.port) || 3001;
-        app.get('/', (req, res) => res.send(html));
-        app.get('/uptime', global.responseUptimeCurrent);
-        let nameUpTime;
         try {
-          nameUpTime = `https://${process.env.REPL_OWNER ?
+          const { data: html } = await axios.get("https://raw.githubusercontent.com/sheikhtamimlover/ST-Handlers/refs/heads/main/stuptimer.html", { timeout: 5000 });
+          const PORT = global.GoatBot.config.dashBoard?.port || (!isNaN(global.GoatBot.config.serverUptime.port) && global.GoatBot.config.serverUptime.port) || 3001;
+          app.get('/', (req, res) => res.send(html));
+          app.get('/uptime', global.responseUptimeCurrent);
+          let nameUpTime = `https://${process.env.REPL_OWNER ?
             `${process.env.REPL_SLUG}.${process.env.REPL_OWNER}.repl.co` :
             process.env.API_SERVER_EXTERNAL == "https://api.glitch.com" ?
               `${process.env.PROJECT_DOMAIN}.glitch.me` :
@@ -1703,52 +1660,44 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         }
       }
 
-
-      // ———————————————————— RESTART LISTEN ———————————————————— //
-      if (restartListenMqtt.enable == true) {
-        if (restartListenMqtt.logNoti == true) {
-          log.info("LISTEN_MQTT", getText('login', 'restartListenMessage', convertTime(restartListenMqtt.timeRestart, true)));
-          log.info("BOT_STARTED", getText('login', 'startBotSuccess'));
-
-          logColor("#f5ab00", character);
-        }
-        const restart = setInterval(async function () {
-          if (restartListenMqtt.enable == false) {
-            clearInterval(restart);
-            return log.warn("LISTEN_MQTT", getText('login', 'stopRestartListenMessage'));
-          }
-          try {
-            await stopListening();
-            await sleep(1000);
-            global.GoatBot.Listening = api.listenMqtt(createCallBackListen());
-            log.info("LISTEN_MQTT", getText('login', 'restartListenMessage2'));
-          }
-          catch (e) {
-            log.err("LISTEN_MQTT", getText('login', 'restartListenMessageError'), e);
-          }
-        }, restartListenMqtt.timeRestart);
-        global.intervalRestartListenMqtt = restart;
-      }
       require('../autoUptime.js');
     });
   })(appState);
 
-  // Use botAccountConfig for autoReloginWhenChangeAccount and dirAccount
-  if (global.GoatBot.config.autoReloginWhenChangeAccount) {
+  if (global.GoatBot.config.autoReloginWhenChangeAccount && existsSync(dirAccount)) {
     setTimeout(function () {
-      watch(dirAccount, async (type) => {
-        if (type == 'change' && changeFbStateByCode == false && latestChangeContentAccount != fs.statSync(dirAccount).mtimeMs) {
-          clearInterval(global.intervalRestartListenMqtt);
-          global.compulsoryStopLisening = true;
-          // await stopListening();
-          latestChangeContentAccount = fs.statSync(dirAccount).mtimeMs;
-          // process.exit(2);
-          startBot();
-        }
-      });
+      try {
+        watch(dirAccount, async (type) => {
+          try {
+            if (!existsSync(dirAccount)) return;
+            const currentMtime = fs.statSync(dirAccount).mtimeMs;
+            if (type == 'change' && changeFbStateByCode == false && latestChangeContentAccount != currentMtime) {
+              clearInterval(global.intervalRestartListenMqtt);
+              global.compulsoryStopLisening = true;
+              latestChangeContentAccount = currentMtime;
+              safeReconnect("Account file modified externally", 4000);
+            }
+          }
+          catch (watchErr) {
+            log.warn("WATCH ACCOUNT", "Error handling account file change:", watchErr.message);
+          }
+        });
+      }
+      catch (watchSetupErr) {
+        log.warn("WATCH ACCOUNT", "Could not watch account file:", watchSetupErr.message);
+      }
     }, 10000);
   }
 }
 
+process.on("unhandledRejection", (reason) => {
+  log.err("UNHANDLED_REJECTION", reason && reason.message ? reason.message : reason);
+});
+
+process.on("uncaughtException", (err) => {
+  log.err("UNCAUGHT_EXCEPTION", err && err.message ? err.message : err);
+});
+
 global.GoatBot.reLoginBot = startBot;
 startBot();
+                        
