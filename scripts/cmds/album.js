@@ -166,7 +166,7 @@ function formatLocalListSummary() {
       module.exports = {
   config: {
     name: "album",
-    version: "3.0-local",
+    version: "3.0",
     role: 0,
     author: "MahMUD",
     category: "media",
