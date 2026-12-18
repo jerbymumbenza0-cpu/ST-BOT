@@ -72,9 +72,9 @@ function formatUptime(seconds) {
 module.exports = {
   config: {
     name: "fork",
-    aliases: ["fork"],
-    version: "1.1",
-    author: "国︱PEDRI ぐ條",
+    aliases: ["repo", "source", "git"],
+    version: "1.2",
+    author: "Pedri",
     countDown: 3,
     role: 0,
     shortDescription: {
@@ -102,31 +102,52 @@ module.exports = {
     const aliasesLower = (this.config.aliases || []).map(a => a.toLowerCase());
 
     if (trigger === this.config.name.toLowerCase() || aliasesLower.includes(trigger)) {
+      // Anti-doublon sur le même messageID
+      global.forkProcessedMessages ??= new Set();
+      if (event.messageID && global.forkProcessedMessages.has(event.messageID)) return;
+      if (event.messageID) {
+        global.forkProcessedMessages.add(event.messageID);
+        setTimeout(() => global.forkProcessedMessages.delete(event.messageID), 15000);
+      }
+
       return this.onStart({ api, event, message });
     }
   },
 
   onStart: async function ({ api, event, message }) {
-    const pkg = readPackageInfo();
-    const git = getGitInfo();
-    const memMb = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+    const threadID = event.threadID;
+    const senderID = String(event.senderID);
 
-    const text =
-      "🍴 **Infos Fork / Dépôt**\n" +
-      "━━━━━━━━━━━━━━\n" +
-      `• **Projet :** ${pkg.name || "ST-BOT"} (v${pkg.version || "n/a"})\n` +
-      `• **Auteur :** ${this.config.author}\n` +
-      `• **Branche :** \`${git.branch}\`\n` +
-      `• **Commit :** \`${git.commit}\`${git.dirty ? " *(modifié)*" : ""}\n` +
-      `• **Dépôt :** ${REPO_URL}\n` +
-      `• **Node.js :** ${process.version}\n` +
-      `• **Uptime :** ${formatUptime(process.uptime())}\n` +
-      `• **RAM (RSS) :** ${memMb} MB`;
+    // Anti-doublon si onStart est déclenché deux fois pour le même event
+    global.forkRunningKeys ??= new Set();
+    const lockKey = `${threadID}:${event.messageID || senderID}`;
+    if (global.forkRunningKeys.has(lockKey)) return;
+    global.forkRunningKeys.add(lockKey);
 
-    if (message?.reply) {
-      return message.reply(text);
+    try {
+      const pkg = readPackageInfo();
+      const git = getGitInfo();
+      const memMb = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+
+      const text =
+        "🍴 **Infos Fork / Dépôt**\n" +
+        "━━━━━━━━━━━━━━\n" +
+        `• **Projet :** ${pkg.name || "ST-BOT"} (v${pkg.version || "n/a"})\n` +
+        `• **Auteur :** ${this.config.author}\n` +
+        `• **Branche :** \`${git.branch}\`\n` +
+        `• **Commit :** \`${git.commit}\`${git.dirty ? " *(modifié)*" : ""}\n` +
+        `• **Dépôt :** ${REPO_URL}\n` +
+        `• **Node.js :** ${process.version}\n` +
+        `• **Uptime :** ${formatUptime(process.uptime())}\n` +
+        `• **RAM (RSS) :** ${memMb} MB`;
+
+      if (message?.reply) {
+        return await message.reply(text);
+      }
+      return await api.sendMessage(text, threadID, event.messageID);
+    } finally {
+      setTimeout(() => global.forkRunningKeys.delete(lockKey), 3000);
     }
-    return api.sendMessage(text, event.threadID, event.messageID);
   }
 };
-                           
+      
