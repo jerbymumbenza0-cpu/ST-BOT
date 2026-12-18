@@ -24,6 +24,14 @@ function isURL(str) {
 	}
 }
 
+function isBotAdmin(userID) {
+	const adminList = global.GoatBot?.config?.adminBot;
+	if (!Array.isArray(adminList) || userID === undefined || userID === null)
+		return false;
+	const target = String(userID).trim();
+	return adminList.some(id => String(id).trim() === target);
+}
+
 module.exports = {
 	config: {
 		name: "cmd",
@@ -104,7 +112,6 @@ module.exports = {
 			confirmDelete: "⚠️ | Are you sure you want to delete command file \"%1\"?\nReact to this message to confirm"
 		}
 	},
-
 	ST: async ({ args, message, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, event, commandName, getLang }) => {
 		const { unloadScripts, loadScripts } = global.utils;
 		if (
@@ -176,10 +183,8 @@ module.exports = {
 			if (!fs.existsSync(filePath))
 				return message.reply(getLang("missingFile", fileName));
 
-			// If user provided "confirm" as third argument, delete immediately
 			if (args[2] && args[2].toLowerCase() === "confirm") {
 				try {
-					// First unload the command if it's loaded
 					try {
 						const commandNameFromFile = fileName.endsWith('.js') ? fileName.slice(0, -3) : fileName;
 						unloadScripts("cmds", commandNameFromFile, configCommands, getLang);
@@ -187,26 +192,24 @@ module.exports = {
 						// Continue with deletion even if unload fails
 					}
 
-					// Then delete the file
 					if (fs.existsSync(filePath)) {
-						// GitHub sync before deletion
 						const githubSync = global.utils.getGitHubSync();
 						if (githubSync && githubSync.enabled) {
 							await githubSync.syncFile("delete", filePath);
 						}
 
 						fs.unlinkSync(filePath);
-						message.reply(getLang("deletedFile", fileName));
+						return message.reply(getLang("deletedFile", fileName));
 					} else {
-						message.reply(getLang("missingFile", fileName));
+						return message.reply(getLang("missingFile", fileName));
 					}
 				} catch (error) {
-					message.reply(getLang("deleteError", fileName, error.message));
+					return message.reply(getLang("deleteError", fileName, error.message));
 				}
 			}
 
-			// Otherwise, ask for confirmation via reaction or reply
 			return message.reply(getLang("confirmDelete", fileName) + "\n\n💡 You can also reply 'yes' to confirm or use: " + getPrefix(event.threadID) + "cmd del " + args[1] + " confirm", (err, info) => {
+				if (err || !info) return;
 				global.GoatBot.onReaction.set(info.messageID, {
 					commandName,
 					messageID: info.messageID,
@@ -229,27 +232,24 @@ module.exports = {
 					}
 				});
 			});
-		}
-		else if (args[0] == "install") {
+			}
+						else if (args[0] == "install") {
 			let url = args[1];
 			let fileName = args[2];
 			let rawCode;
 
-			// Check if user is replying to a message with URL
 			if (event.messageReply && event.messageReply.body) {
 				const repliedText = event.messageReply.body.trim();
-				
-				// If replying with a URL and filename is provided in command
 				if (isURL(repliedText) && args[1] && args[1].endsWith('.js')) {
 					url = repliedText;
 					fileName = args[1];
 				}
 			}
 
-			// If only filename is provided, ask for URL via reply
 			if (args[1] && !args[2] && args[1].endsWith('.js') && !isURL(args[1]) && !event.messageReply) {
 				fileName = args[1];
 				return message.reply(`📥 Please reply to this message with the URL of the command file to install as "${fileName}"`, (err, info) => {
+					if (err || !info) return;
 					global.GoatBot.onReply.set(info.messageID, {
 						commandName: "cmd",
 						messageID: info.messageID,
@@ -265,10 +265,7 @@ module.exports = {
 			if (!url || !fileName)
 				return message.reply(getLang("missingUrlCodeOrFileName"));
 
-			if (
-				url.endsWith(".js")
-				&& !isURL(url)
-			) {
+			if (url.endsWith(".js") && !isURL(url)) {
 				const tmp = fileName;
 				fileName = url;
 				url = tmp;
@@ -322,6 +319,7 @@ module.exports = {
 
 			if (fs.existsSync(path.join(__dirname, fileName)))
 				return message.reply(getLang("alreadExist"), (err, info) => {
+					if (err || !info) return;
 					global.GoatBot.onReaction.set(info.messageID, {
 						commandName,
 						messageID: info.messageID,
@@ -340,7 +338,6 @@ module.exports = {
 					const filePath = path.join(__dirname, fileName);
 					message.reply(getLang("installed", infoLoad.name, filePath.replace(process.cwd(), "")));
 
-					// GitHub sync
 					try {
 						const githubSync = global.utils.getGitHubSync();
 						if (githubSync && githubSync.enabled && githubSync.autoCommit) {
@@ -357,35 +354,25 @@ module.exports = {
 		else
 			message.SyntaxError();
 	},
-
-	onReply: async function ({ Reply, message, event, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang }) {
+								onReply: async function ({ Reply, message, event, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang }) {
 		const { author, type, data } = Reply;
 
-		// Check if the user replying is the same as the author of the original command
-		if (event.senderID != author) {
+		if (String(event.senderID) !== String(author)) {
 			return message.reply("❌ Only the original command author can confirm this action");
 		}
 
-		// Check if user is bot admin
-		const { config } = global.GoatBot;
-		const userID = event.senderID;
-		const isAdminBot = config.adminBot.includes(userID.toString()) || config.adminBot.includes(userID);
-
-		if (!isAdminBot) {
+		if (!isBotAdmin(event.senderID)) {
 			return message.reply("❌ Only bot's admin can use this command");
 		}
 
 		const userResponse = event.body.trim();
 
-		// Handle install via URL reply
 		if (type == "install_url") {
 			const { fileName } = data;
 			const url = userResponse;
 
-			// Delete the reply message
 			Reply.delete();
 
-			// Check if response is a valid URL
 			if (!isURL(url)) {
 				return message.reply("❌ Invalid URL. Please provide a valid URL to the command file.");
 			}
@@ -399,7 +386,6 @@ module.exports = {
 					return message.reply(getLang("invalidUrl"));
 				}
 
-				// Process different URL types
 				if (domain == "pastebin.com") {
 					const regex = /https:\/\/pastebin\.com\/(?!raw\/)(.*)/;
 					if (processedUrl.match(regex))
@@ -413,7 +399,6 @@ module.exports = {
 						processedUrl = processedUrl.replace(regex, "https://raw.githubusercontent.com/$1/$2");
 				}
 
-				// Fetch the code
 				rawCode = (await axios.get(processedUrl)).data;
 
 				if (domain == "savetext.net") {
@@ -425,9 +410,9 @@ module.exports = {
 					return message.reply(getLang("invalidUrlOrCode"));
 				}
 
-				// Check if file already exists
 				if (fs.existsSync(path.join(__dirname, fileName))) {
 					return message.reply(getLang("alreadExist"), (err, info) => {
+						if (err || !info) return;
 						global.GoatBot.onReaction.set(info.messageID, {
 							commandName: "cmd",
 							messageID: info.messageID,
@@ -441,7 +426,6 @@ module.exports = {
 					});
 				}
 
-				// Install the command
 				const { loadScripts } = global.utils;
 				const { configCommands } = global.GoatBot;
 				const infoLoad = loadScripts("cmds", fileName, log, configCommands, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang, rawCode);
@@ -450,7 +434,6 @@ module.exports = {
 					const filePath = path.join(__dirname, fileName);
 					message.reply(getLang("installed", infoLoad.name, filePath.replace(process.cwd(), "")));
 
-					// GitHub sync
 					try {
 						const githubSync = global.utils.getGitHubSync();
 						if (githubSync && githubSync.enabled && githubSync.autoCommit) {
@@ -467,17 +450,14 @@ module.exports = {
 				message.reply(`❌ Failed to install command: ${error.message}`);
 			}
 		}
-		// Handle delete confirmation
 		else if (type == "delete" && (userResponse.toLowerCase() === "yes" || userResponse.toLowerCase() === "y" || userResponse.toLowerCase() === "confirm")) {
 			const { unloadScripts } = global.utils;
 			const { fileName, filePath } = data;
 			const { configCommands } = global.GoatBot;
 
-			// Delete the reply message
 			Reply.delete();
 
 			try {
-				// First unload the command if it's loaded
 				try {
 					const commandNameFromFile = fileName.endsWith('.js') ? fileName.slice(0, -3) : fileName;
 					unloadScripts("cmds", commandNameFromFile, configCommands, getLang);
@@ -485,9 +465,7 @@ module.exports = {
 					// Continue with deletion even if unload fails
 				}
 
-				// Then delete the file
 				if (fs.existsSync(filePath)) {
-					// GitHub sync before deletion
 					const githubSync = global.utils.getGitHubSync();
 					if (githubSync && githubSync.enabled) {
 						await githubSync.syncFile("delete", filePath);
@@ -509,21 +487,12 @@ module.exports = {
 
 	onReaction: async function ({ Reaction, message, event, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang }) {
 		const { loadScripts, unloadScripts } = global.utils;
-		const { author, type, data } = Reaction;
+		const { type, data } = Reaction;
 
-		// Check if user is bot admin first
-		const { config } = global.GoatBot;
-		const userID = event.userID;
-		const isAdminBot = config.adminBot.includes(userID.toString()) || config.adminBot.includes(userID);
-
-		if (!isAdminBot) {
+		if (!isBotAdmin(event.userID)) {
 			return message.reply("❌ Only bot's admin can use the reaction function of the command 'cmd'");
 		}
 
-		// For cmd command, allow any admin to react, not just the author
-		// This is because cmd is an admin-only command
-
-		// Delete the reaction message after processing
 		Reaction.delete();
 
 		if (type == "install") {
@@ -538,7 +507,6 @@ module.exports = {
 			const { fileName, filePath } = data;
 			const { configCommands } = global.GoatBot;
 			try {
-				// First unload the command if it's loaded
 				try {
 					const commandNameFromFile = fileName.endsWith('.js') ? fileName.slice(0, -3) : fileName;
 					unloadScripts("cmds", commandNameFromFile, configCommands, getLang);
@@ -546,9 +514,7 @@ module.exports = {
 					// Continue with deletion even if unload fails
 				}
 
-				// Then delete the file
 				if (fs.existsSync(filePath)) {
-					// GitHub sync before deletion
 					const githubSync = global.utils.getGitHubSync();
 					if (githubSync && githubSync.enabled) {
 						await githubSync.syncFile("delete", filePath);
@@ -565,17 +531,12 @@ module.exports = {
 		}
 	}
 };
-
-// do not edit this code because it use for obfuscate code
+					// do not edit this code because it use for obfuscate code
 const packageAlready = [];
 const spinner = "\\|/-";
 let count = 0;
 
 function loadScripts(folder, fileName, log, configCommands, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang, rawCode) {
-	// global.GoatBot[folderModules == "cmds" ? "commandFilesPath" : "eventCommandsFilesPath"].push({
-	// 	filePath: pathCommand,
-	// 	commandName: [commandName, ...validAliases]
-	// });
 	const storageCommandFilesPath = global.GoatBot[folder == "cmds" ? "commandFilesPath" : "eventCommandsFilesPath"];
 
 	try {
@@ -597,11 +558,8 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 			setMap = "eventCommands";
 			commandType = "event command";
 		}
-		// const pathCommand = path.normalize(path.normalize(process.cwd() + `/${folder}/${fileName}.js`));
-		let pathCommand;
-		pathCommand = path.normalize(process.cwd() + `/scripts/${folder}/${fileName}.js`);
+		let pathCommand = path.normalize(process.cwd() + `/scripts/${folder}/${fileName}.js`);
 
-		// ————————————————— CHECK PACKAGE ————————————————— //
 		const contentFile = fs.readFileSync(pathCommand, "utf8");
 		let allPackage = contentFile.match(regExpCheckPackage);
 		if (allPackage) {
@@ -609,9 +567,6 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 				.map(p => p.match(/[`'"]([^`'"]+)[`'"]/)[1])
 				.filter(p => p.indexOf("/") !== 0 && p.indexOf("./") !== 0 && p.indexOf("../") !== 0 && p.indexOf(__dirname) !== 0);
 			for (let packageName of allPackage) {
-				// @user/abc => @user/abc
-				// @user/abc/dist/xyz.js => @user/abc
-				// @user/abc/dist/xyz => @user/abc
 				if (packageName.startsWith('@'))
 					packageName = packageName.split('/').slice(0, 2).join('/');
 				else
@@ -639,15 +594,13 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 				}
 			}
 		}
-		// ———————————————— GET OLD COMMAND ———————————————— //
+
 		const oldCommand = require(pathCommand);
 		const oldCommandName = oldCommand?.config?.name;
-		// —————————————— CHECK COMMAND EXIST ——————————————— //
 		if (!oldCommandName) {
 			if (GoatBot[setMap].get(oldCommandName)?.location != pathCommand)
 				throw new Error(`${commandType} name "${oldCommandName}" is already exist in command "${removeHomeDir(GoatBot[setMap].get(oldCommandName)?.location || "")}"`);
 		}
-		// ————————————————— CHECK ALIASES ————————————————— //
 		if (oldCommand.config.aliases) {
 			let oldAliases = oldCommand.config.aliases;
 			if (typeof oldAliases == "string")
@@ -655,27 +608,19 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 			for (const alias of oldAliases)
 				GoatBot.aliases.delete(alias);
 		}
-		// ——————————————— DELETE OLD COMMAND ——————————————— //
 		delete require.cache[require.resolve(pathCommand)];
-		// —————————————————————————————————————————————————— //
 
-
-
-		// ———————————————— GET NEW COMMAND ———————————————— //
 		const command = require(pathCommand);
 		command.location = pathCommand;
 		const configCommand = command.config;
 		if (!configCommand || typeof configCommand != "object")
 			throw new Error("config of command must be an object");
-		// —————————————————— CHECK SYNTAX —————————————————— //
 		const scriptName = configCommand.name;
 
-		// Check onChat function
 		const indexOnChat = allOnChat.findIndex(item => item == oldCommandName);
 		if (indexOnChat != -1)
 			allOnChat.splice(indexOnChat, 1);
 
-		// Check onFirstChat function
 		const indexOnFirstChat = allOnChat.findIndex(item => item == oldCommandName);
 		let oldOnFirstChat;
 		if (indexOnFirstChat != -1) {
@@ -683,17 +628,14 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 			allOnFirstChat.splice(indexOnFirstChat, 1);
 		}
 
-		// Check onEvent function
 		const indexOnEvent = allOnEvent.findIndex(item => item == oldCommandName);
 		if (indexOnEvent != -1)
 			allOnEvent.splice(indexOnEvent, 1);
 
-		// Check onAnyEvent function
 		const indexOnAnyEvent = allOnAnyEvent.findIndex(item => item == oldCommandName);
 		if (indexOnAnyEvent != -1)
 			allOnAnyEvent.splice(indexOnAnyEvent, 1);
 
-		// Check onLoad function
 		if (command.onLoad)
 			command.onLoad({ api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData });
 
@@ -706,7 +648,7 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 			throw new Error(`ST of ${commandType} "${scriptName}" must be a function`);
 		if (!scriptName)
 			throw new Error('Name of command is missing!');
-		// ————————————————— CHECK ALIASES ————————————————— //
+
 		if (configCommand.aliases) {
 			let { aliases } = configCommand;
 			if (typeof aliases == "string")
@@ -719,15 +661,13 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 				GoatBot.aliases.set(alias, scriptName);
 			}
 		}
-		// ————————————————— CHECK ENVCONFIG ————————————————— //
-		// env Global
+
 		if (envGlobal) {
 			if (typeof envGlobal != "object" || Array.isArray(envGlobal))
 				throw new Error("envGlobal must be an object");
 			for (const key in envGlobal)
 				configCommands.envGlobal[key] = envGlobal[key];
 		}
-		// env Config
 		if (envConfig && typeof envConfig == "object" && !Array.isArray(envConfig)) {
 			if (!configCommands[typeEnvCommand][scriptName])
 				configCommands[typeEnvCommand][scriptName] = {};
@@ -741,7 +681,6 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 		if (findIndex != -1)
 			configCommands[keyUnloadCommand].splice(findIndex, 1);
 		fs.writeFileSync(client.dirConfigCommands, JSON.stringify(configCommands, null, 2));
-
 
 		if (command.onChat)
 			allOnChat.push(scriptName);
@@ -808,7 +747,6 @@ function unloadScripts(folder, fileName, configCommands, getLang) {
 	const indexOnAnyEvent = allOnAnyEvent.findIndex(item => item == commandName);
 	if (indexOnAnyEvent != -1)
 		allOnAnyEvent.splice(indexOnAnyEvent, 1);
-	// ————————————————— CHECK ALIASES ————————————————— //
 	if (command.config.aliases) {
 		let aliases = command.config?.aliases || [];
 		if (typeof aliases == "string")
@@ -833,3 +771,4 @@ function unloadScripts(folder, fileName, configCommands, getLang) {
 
 global.utils.loadScripts = loadScripts;
 global.utils.unloadScripts = unloadScripts;
+		
