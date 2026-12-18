@@ -1,15 +1,36 @@
 /**
  * @author Célestin
  * @name manager
- * @version 6.0.0
+ * @version 6.2.0
  * @description Modération et gestion à distance des membres et des paramètres du groupe.
  */
+
+const MEMBERS_PER_PAGE = 15;
+
+function buildMembersPageMessage(groupName, members, page, totalPages) {
+    const start = (page - 1) * MEMBERS_PER_PAGE;
+    const pageMembers = members.slice(start, start + MEMBERS_PER_PAGE);
+
+    let msg = `👥 **LISTE DES MEMBRES (${groupName || "Sans nom"})**\n` +
+              `📊 Total : ${members.length} membre(s) | 📄 Page **${page}/${totalPages}**\n\n`;
+
+    pageMembers.forEach(m => {
+        const badge = m.isBot ? "🤖 (Bot)" : (m.isAdmin ? "👑 (Admin)" : "");
+        msg += `${m.index}. ${m.name} ${badge}\n   🆔 \`${m.id}\`\n`;
+    });
+
+    msg += "\n💬 Actions :\n" +
+           "• Répondez avec le **NUMÉRO** du membre à expulser (Ex: `2`).\n" +
+           "• Tapez `page 2`, `page 3`... (ou `suivant` / `précédent`) pour changer de page.";
+
+    return msg;
+}
 
 module.exports = {
     config: {
         name: "manager",
         aliases: ["groupmanager", "kickremote", "gadmin"],
-        version: "6.0.0",
+        version: "6.2.0",
         author: "Célestin",
         countDown: 5,
         role: 2, // Réservé à l'administrateur du bot
@@ -55,7 +76,7 @@ module.exports = {
 
     onReply: async function ({ api, event, Reply, message, commandName }) {
         const { senderID, body } = event;
-        const { author, step, groupList, selectedGroup, membersList } = Reply || {};
+        const { author, step, groupList, selectedGroup, membersList, currentPage = 1 } = Reply || {};
 
         if (senderID !== author) return;
 
@@ -96,24 +117,67 @@ module.exports = {
         if (step === "SELECT_ACTION") {
             const choice = parseInt(input, 10);
 
-            // OPTION 1 : LISTER ET EXPULSER UN MEMBRE
+            // OPTION 1 : LISTER ET EXPULSER UN MEMBRE (RÉCUPÉRATION ROBUSTE + PAGINATION)
             if (choice === 1) {
                 try {
                     const threadInfo = await api.getThreadInfo(selectedGroup.threadID);
-                    const userInfoList = await api.getUserInfo(threadInfo.participantIDs);
+                    const participantIDs = threadInfo.participantIDs || [];
 
-                    const members = threadInfo.participantIDs.map((id, index) => {
-                        const name = userInfoList[id]?.name || "Utilisateur Facebook";
-                        const isAdmin = threadInfo.adminIDs?.some(a => a.id === id);
-                        return { index: index + 1, id, name, isAdmin };
+                    if (participantIDs.length === 0) {
+                        return message.reply("❌ Aucun membre trouvé dans ce groupe.");
+                    }
+
+                    // 1. Extraction depuis threadInfo.userInfo
+                    const infoMap = {};
+                    if (Array.isArray(threadInfo.userInfo)) {
+                        for (const u of threadInfo.userInfo) {
+                            if (u && u.id) {
+                                infoMap[u.id] = u.name || u.firstName || null;
+                            }
+                        }
+                    }
+
+                    // 2. Appel ciblé par lots pour les IDs sans nom
+                    const missingIDs = participantIDs.filter(id => !infoMap[id]);
+                    if (missingIDs.length > 0 && typeof api.getUserInfo === "function") {
+                        const chunkSize = 20;
+                        for (let i = 0; i < missingIDs.length; i += chunkSize) {
+                            const chunk = missingIDs.slice(i, i + chunkSize);
+                            try {
+                                const fetched = await api.getUserInfo(chunk);
+                                for (const id of chunk) {
+                                    if (fetched?.[id]?.name) {
+                                        infoMap[id] = fetched[id].name;
+                                    }
+                                }
+                            } catch (errChunk) {
+                                console.warn("Impossible de récupérer un lot de profils :", errChunk.message);
+                            }
+                        }
+                    }
+
+                    const adminSet = new Set((threadInfo.adminIDs || []).map(a => String(a.id)));
+                    const botID = String(api.getCurrentUserID());
+                    const nicknames = threadInfo.nicknames || {};
+
+                    const members = participantIDs.map((rawId, index) => {
+                        const id = String(rawId);
+                        const baseName = infoMap[id] || nicknames[id] || `Utilisateur (${id.slice(-4)})`;
+                        const nicknameSuffix = (infoMap[id] && nicknames[id] && nicknames[id] !== infoMap[id])
+                            ? ` [${nicknames[id]}]`
+                            : "";
+
+                        return {
+                            index: index + 1,
+                            id,
+                            name: `${baseName}${nicknameSuffix}`,
+                            isAdmin: adminSet.has(id),
+                            isBot: id === botID
+                        };
                     });
 
-                    let msg = `👥 **LISTE DES MEMBRES (${selectedGroup.name || "Sans nom"})**\n\n`;
-                    members.forEach(m => {
-                        msg += `${m.index}. ${m.name} ${m.isAdmin ? "👑 (Admin)" : ""}\n`;
-                    });
-
-                    msg += "\n💬 Répondez avec le **NUMÉRO** de la personne à expulser (Ex: `2`).";
+                    const totalPages = Math.max(1, Math.ceil(members.length / MEMBERS_PER_PAGE));
+                    const msg = buildMembersPageMessage(selectedGroup.name, members, 1, totalPages);
 
                     const sentMsg = await message.reply(msg);
 
@@ -122,7 +186,8 @@ module.exports = {
                         author: senderID,
                         step: "CONFIRM_KICK_USER",
                         selectedGroup: selectedGroup,
-                        membersList: members
+                        membersList: members,
+                        currentPage: 1
                     });
 
                 } catch (e) {
@@ -168,18 +233,59 @@ module.exports = {
         }
 
         // -------------------------------------------------------------
-        // ÉTAPE 3A : EXPULSION CIBLÉE DU MEMBRE
+        // ÉTAPE 3A : PAGINATION OU EXPULSION CIBLÉE DU MEMBRE
         // -------------------------------------------------------------
         if (step === "CONFIRM_KICK_USER") {
+            const totalPages = Math.max(1, Math.ceil((membersList || []).length / MEMBERS_PER_PAGE));
+            const lower = input.toLowerCase();
+
+            // Détection des commandes de pagination (ex: "page 2", "p2", "suivant", "précédent")
+            let targetPage = null;
+            const pageMatch = lower.match(/^(?:page|p)\s*(\d+)$/) || lower.match(/^(\d+)\s*p$/);
+
+            if (pageMatch) {
+                targetPage = parseInt(pageMatch[1], 10);
+            } else if (["suivant", "next", ">", ">>"].includes(lower)) {
+                targetPage = currentPage + 1;
+            } else if (["precedent", "précédent", "prev", "<", "<<"].includes(lower)) {
+                targetPage = currentPage - 1;
+            }
+
+            if (targetPage !== null) {
+                if (targetPage < 1 || targetPage > totalPages) {
+                    return message.reply(`❌ Page invalide. Choisissez entre **1** et **${totalPages}**.`);
+                }
+
+                const msg = buildMembersPageMessage(selectedGroup.name, membersList, targetPage, totalPages);
+                const sentMsg = await message.reply(msg);
+
+                global.GoatBot?.onReply?.set(sentMsg.messageID, {
+                    commandName,
+                    author: senderID,
+                    step: "CONFIRM_KICK_USER",
+                    selectedGroup,
+                    membersList,
+                    currentPage: targetPage
+                });
+                return;
+            }
+
+            // Sinon, expulsion par numéro de membre
             const memberIndex = parseInt(input, 10);
-            if (isNaN(memberIndex)) return message.reply("❌ Veuillez saisir un numéro valide.");
+            if (isNaN(memberIndex)) {
+                return message.reply(`❌ Veuillez saisir un numéro valide ou \`page 2\` (1-${totalPages}).`);
+            }
 
             const targetUser = membersList.find(m => m.index === memberIndex);
             if (!targetUser) return message.reply("❌ Numéro introuvable dans la liste.");
 
+            if (targetUser.isBot) {
+                return message.reply("⚠️ Vous ne pouvez pas expulser le bot lui-même via cette option.");
+            }
+
             return api.removeUserFromGroup(targetUser.id, selectedGroup.threadID, (err) => {
                 if (err) return message.reply(`❌ Impossible d'expulser **${targetUser.name}** (Droits insuffisants du bot).`);
-                return message.reply(`✅ **${targetUser.name}** a été expulsé(e) du groupe.`);
+                return message.reply(`✅ **${targetUser.name}** (\`${targetUser.id}\`) a été expulsé(e) du groupe.`);
             });
         }
 
