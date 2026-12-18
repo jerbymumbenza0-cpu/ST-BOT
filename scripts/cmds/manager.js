@@ -1,11 +1,66 @@
 /**
  * @author Célestin
  * @name manager
- * @version 6.2.0
+ * @version 6.3.0
  * @description Modération et gestion à distance des membres et des paramètres du groupe.
  */
 
 const MEMBERS_PER_PAGE = 15;
+
+function extractIDs(source) {
+    const ids = new Set();
+    if (!source) return ids;
+
+    if (typeof source === "string" || typeof source === "number") {
+        const clean = String(source).trim();
+        if (clean) ids.add(clean);
+        return ids;
+    }
+
+    if (source instanceof Set) {
+        for (const v of source) {
+            for (const id of extractIDs(v)) ids.add(id);
+        }
+        return ids;
+    }
+
+    if (Array.isArray(source)) {
+        for (const v of source) {
+            for (const id of extractIDs(v)) ids.add(id);
+        }
+        return ids;
+    }
+
+    if (typeof source === "object") {
+        for (const [k, v] of Object.entries(source)) {
+            if (v === true) {
+                const cleanKey = String(k).trim();
+                if (cleanKey) ids.add(cleanKey);
+            }
+            for (const id of extractIDs(v)) ids.add(id);
+        }
+    }
+
+    return ids;
+}
+
+function isBotAdmin(senderID) {
+    const uid = String(senderID || "").trim();
+    if (!uid) return false;
+
+    const cfg = global.GoatBot?.config || {};
+    const utilsCfg = global.utils?.config || {};
+
+    const adminIDs = new Set([
+        ...extractIDs(cfg.adminBot),
+        ...extractIDs(cfg.admins),
+        ...extractIDs(cfg.ndh),
+        ...extractIDs(utilsCfg.adminBot),
+        ...extractIDs(utilsCfg.admins)
+    ]);
+
+    return adminIDs.has(uid);
+}
 
 function buildMembersPageMessage(groupName, members, page, totalPages) {
     const start = (page - 1) * MEMBERS_PER_PAGE;
@@ -30,18 +85,22 @@ module.exports = {
     config: {
         name: "manager",
         aliases: ["groupmanager", "kickremote", "gadmin"],
-        version: "6.2.0",
+        version: "6.3.0",
         author: "Célestin",
         countDown: 5,
-        role: 2, // Réservé à l'administrateur du bot
+        role: 0, // Contrôle dynamique via isBotAdmin() pour suivre les nominations à chaud
         category: "admin",
         guide: {
-            fr: "• {p}manager : Modération à distance (expulsion ciblée, gestion du nom et des paramètres)."
+            fr: "• {p}manager : Modération à distance (réservée aux admins du bot)."
         }
     },
 
     onStart: async function ({ api, event, message, commandName }) {
-        const { senderID } = event;
+        const senderID = String(event.senderID || "").trim();
+
+        if (!isBotAdmin(senderID)) {
+            return message.reply(`⛔ Accès refusé : cette commande est réservée aux administrateurs du bot (ID : \`${senderID}\`).`);
+        }
 
         try {
             const inboxList = await api.getThreadList(50, null, ["INBOX"]);
@@ -75,10 +134,15 @@ module.exports = {
     },
 
     onReply: async function ({ api, event, Reply, message, commandName }) {
-        const { senderID, body } = event;
+        const senderID = String(event.senderID || "").trim();
+        const { body } = event;
         const { author, step, groupList, selectedGroup, membersList, currentPage = 1 } = Reply || {};
 
-        if (senderID !== author) return;
+        if (!isBotAdmin(senderID)) {
+            return message.reply("⛔ Accès refusé : vous n'êtes plus administrateur du bot.");
+        }
+
+        if (String(author || "").trim() !== senderID) return;
 
         const input = (body || "").trim();
 
@@ -239,7 +303,6 @@ module.exports = {
             const totalPages = Math.max(1, Math.ceil((membersList || []).length / MEMBERS_PER_PAGE));
             const lower = input.toLowerCase();
 
-            // Détection des commandes de pagination (ex: "page 2", "p2", "suivant", "précédent")
             let targetPage = null;
             const pageMatch = lower.match(/^(?:page|p)\s*(\d+)$/) || lower.match(/^(\d+)\s*p$/);
 
@@ -270,7 +333,6 @@ module.exports = {
                 return;
             }
 
-            // Sinon, expulsion par numéro de membre
             const memberIndex = parseInt(input, 10);
             if (isNaN(memberIndex)) {
                 return message.reply(`❌ Veuillez saisir un numéro valide ou \`page 2\` (1-${totalPages}).`);
@@ -302,3 +364,4 @@ module.exports = {
         }
     }
 };
+        
