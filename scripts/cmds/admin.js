@@ -33,6 +33,15 @@ function getAllConfigs() {
 	return [...new Set(configs)];
 }
 
+function setArrayInPlace(targetArray, values) {
+	if (Array.isArray(targetArray)) {
+		targetArray.length = 0;
+		targetArray.push(...values);
+		return targetArray;
+	}
+	return [...values];
+}
+
 function isBotAdmin(uid) {
 	const target = normalizeId(uid);
 	if (!target) return false;
@@ -152,7 +161,7 @@ function getTargetUids(event, args, subCommandIndex = 1) {
 module.exports = {
 	config: {
 		name: "admin",
-		version: "2.2",
+		version: "2.3",
 		author: "国︱PEDRI ぐ條",
 		countDown: 5,
 		role: 0,
@@ -255,16 +264,20 @@ module.exports = {
 
 		let adminList = Array.from(mergedAdmins);
 
+		const applyToConfigsInPlace = (list) => {
+			for (const cfg of configs) {
+				cfg.adminBot = setArrayInPlace(cfg.adminBot, list);
+			}
+		};
+
 		const syncAndSaveAdmins = (updatedList) => {
 			const cleanList = [...new Set(updatedList.map(normalizeId).filter((id) => /^\d+$/.test(id)))];
 			adminList = cleanList;
 
-			// 1. Mettre à jour toutes les références en mémoire
-			for (const cfg of configs) {
-				cfg.adminBot = [...cleanList];
-			}
+			// 1. Mettre à jour toutes les références en mémoire sans casser les tableaux existants
+			applyToConfigsInPlace(cleanList);
 
-			// 2. Sauvegarder physiquement dans config.json
+			// 2. Sauvegarder physiquement dans config.json et synchroniser require.cache
 			for (const cfgPath of getConfigPaths()) {
 				try {
 					if (fs.existsSync(cfgPath)) {
@@ -272,6 +285,14 @@ module.exports = {
 						if (Array.isArray(diskData.adminBot) || cfgPath.endsWith("config.json")) {
 							diskData.adminBot = [...cleanList];
 							fs.writeFileSync(cfgPath, JSON.stringify(diskData, null, 2), "utf8");
+
+							try {
+								const resolved = require.resolve(cfgPath);
+								if (require.cache[resolved]?.exports && typeof require.cache[resolved].exports === "object") {
+									const cachedExports = require.cache[resolved].exports;
+									cachedExports.adminBot = setArrayInPlace(cachedExports.adminBot, cleanList);
+								}
+							} catch (_) {}
 						}
 					}
 				} catch (err) {
@@ -280,10 +301,8 @@ module.exports = {
 			}
 		};
 
-		// Synchronisation initiale
-		for (const cfg of configs) {
-			cfg.adminBot = [...adminList];
-		}
+		// Synchronisation initiale en place
+		applyToConfigsInPlace(adminList);
 
 		const senderID = normalizeId(event?.senderID);
 		const callerIsAdmin = role >= 2 || isBotAdmin(senderID);
@@ -369,7 +388,7 @@ module.exports = {
 					return message.reply(getLang("notAllowed"));
 				}
 
-				const uids = getTargetUids(event, args, 1);
+				const uids = getTargetUids(event, args, argOffset);
 				if (uids.length === 0) {
 					return message.reply(getLang("missingIdRemove"));
 				}
@@ -531,4 +550,3 @@ module.exports = {
 		}
 	}
 };
-					   
