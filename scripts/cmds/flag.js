@@ -58,9 +58,8 @@ function formatMoney(amount) {
   }
 
   return `${Math.floor(amount).toLocaleString("en-US")}$`;
-}
-
-function normalizeAnswer(text) {
+    }
+    function normalizeAnswer(text) {
   const cleaned = String(text || "")
     .trim()
     .toLowerCase()
@@ -147,12 +146,18 @@ function isRulesArg(arg) {
   return word === "regles" || word === "regle" || word === "rules" || word === "rule" || word === "info";
 }
 
+function isTopArg(arg) {
+  const word = normalizeCommandWord(arg);
+  return word === "top" || word === "classement" || word === "rank" || word === "leaderboard";
+}
+
 function buildRulesMessage(prefix = "flag") {
   const r = REWARD_CONFIG;
 
   return (
     `📖 **RÈGLES DU JEU — FLAG GAME**\n` +
     `▸ **Lancer :** \`${prefix}\` lance directement une partie de **${DEFAULT_FLAGS_PER_GAME} drapeaux** choisis aléatoirement.\n` +
+    `▸ **Classement :** \`${prefix} top\` affiche les meilleurs joueurs.\n` +
     `▸ **Temps :** 30 secondes maximum par drapeau.\n\n` +
     `💰 **Gains :**\n` +
     `• Base **+${formatMoney(r.baseCoins)}** + Prime **+${formatMoney(r.primeCoins)}** + Éclair (<8s) **+${formatMoney(r.speedCoins)}**\n` +
@@ -241,8 +246,8 @@ function isAnswerMatch(rawGuess, rawExpected) {
   }
 
   return { matched: false, typo: false };
-}
-  function drawStar(ctx, cx, cy, spikes, outerRadius, innerRadius, color) {
+     }
+    function drawStar(ctx, cx, cy, spikes, outerRadius, innerRadius, color) {
   let rot = (Math.PI / 2) * 3;
   const step = Math.PI / spikes;
 
@@ -673,7 +678,7 @@ const LOCAL_FLAGS = [
       drawStar(ctx, x + w * 0.75, y + h * 0.75, 5, Math.min(w, h) * 0.08, Math.min(w, h) * 0.035, "#FFFFFF");
     }
   },
-    {
+                 {
     country: "Suède",
     continent: "Europe",
     draw: (ctx, x, y, w, h) => drawNordicCross(ctx, x, y, w, h, "#006AA7", "#FECC00")
@@ -1093,8 +1098,7 @@ const LOCAL_FLAGS = [
     }
   }
 ];
-
-function drawRoundedRect(ctx, x, y, w, h, radius) {
+    function drawRoundedRect(ctx, x, y, w, h, radius) {
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
   ctx.lineTo(x + w - radius, y);
@@ -1164,8 +1168,9 @@ function getCachedFlagBuffer(flagItem, roundNum, totalRounds) {
 
   flagBufferCache.set(cacheKey, buffer);
   return buffer;
-                 }
-                                               async function writeTempFlagFile(buffer) {
+}
+
+async function writeTempFlagFile(buffer) {
   const tempFilePath = path.join(
     os.tmpdir(),
     `flag_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.png`
@@ -1246,9 +1251,111 @@ function destroySession(sessionKey, session) {
     cleanupReplyEntry(session.activeMessageID);
   }
   activeSessions.delete(sessionKey);
+    }
+  function normalizeUsersCollection(rawUsers) {
+  if (!rawUsers) return [];
+  if (Array.isArray(rawUsers)) return rawUsers;
+  if (rawUsers instanceof Map) {
+    return Array.from(rawUsers.entries()).map(([userID, value]) => ({
+      userID,
+      ...(value || {})
+    }));
+  }
+  if (typeof rawUsers === "object") {
+    return Object.entries(rawUsers).map(([userID, value]) => ({
+      userID,
+      ...(value || {})
+    }));
+  }
+  return [];
 }
 
-async function sendFinalSummary({ api, threadID, replyToMessageID, session, usersData, reason }) {
+async function resolveUserName(usersData, user) {
+  if (user?.name) return user.name;
+  const userID = user?.userID || user?.id;
+  if (userID && typeof usersData?.getName === "function") {
+    try {
+      const name = await usersData.getName(userID);
+      if (name) return name;
+    } catch (_) {}
+  }
+  return `Joueur ${userID || "?"}`;
+}
+
+function escapeTableCell(value) {
+  return String(value ?? "")
+    .replace(/\|/g, "\\|")
+    .replace(/\r?\n/g, " ")
+    .trim();
+}
+
+async function buildLeaderboardMessage(usersData, limit = 10) {
+  if (!usersData || typeof usersData.getAll !== "function") {
+    return "⚠️ Le classement n'est pas disponible (base de données non compatible).";
+  }
+
+  try {
+    const rawAll = await usersData.getAll();
+    const allUsers = normalizeUsersCollection(rawAll);
+
+    const entries = await Promise.all(
+      allUsers.map(async (u) => {
+        const userID = String(u.userID || u.id || "");
+        const stats = u.data?.flagStats || {};
+        return {
+          userID,
+          name: await resolveUserName(usersData, u),
+          wins: Number(stats.wins ?? u.data?.flagWins ?? 0) || 0,
+          bestStreak: Number(stats.bestStreak ?? u.data?.flagBestStreak ?? 0) || 0,
+          exp: Number(u.exp) || 0,
+          money: Number(u.money) || 0,
+          hasFlagStats: Boolean(u.data?.flagStats)
+        };
+      })
+    );
+
+    const withFlagStats = entries.filter((e) => e.wins > 0 || e.bestStreak > 0 || e.hasFlagStats);
+    const useFlagStats = withFlagStats.length > 0;
+    const pool = useFlagStats ? withFlagStats : entries;
+
+    const ranked = pool
+      .sort((a, b) => {
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        if (b.bestStreak !== a.bestStreak) return b.bestStreak - a.bestStreak;
+        if (b.exp !== a.exp) return b.exp - a.exp;
+        return b.money - a.money;
+      })
+      .slice(0, limit);
+
+    if (ranked.length === 0) {
+      return "🏆 **CLASSEMENT — FLAG GAME**\n▸ Aucun joueur trouvé dans la base. Lance une partie avec `flag` !";
+    }
+
+    const medals = ["🥇", "🥈", "🥉"];
+    const header = useFlagStats
+      ? "| # | Joueur | Victoires | Série max |\n| :---: | :--- | :---: | :---: |"
+      : "| # | Joueur | EXP | Solde |\n| :---: | :--- | :---: | :---: |";
+
+    const rows = ranked.map((u, idx) => {
+      const rank = medals[idx] || `${idx + 1}`;
+      const name = escapeTableCell(u.name);
+      if (useFlagStats) {
+        return `| ${rank} | ${name} | ${u.wins} | ${u.bestStreak} |`;
+      }
+      return `| ${rank} | ${name} | ${u.exp} | ${escapeTableCell(formatMoney(u.money))} |`;
+    });
+
+    const subtitle = useFlagStats
+      ? ""
+      : "\n_(Aucune stat Flag enregistrée : repli sur l'EXP et le solde existants)_";
+
+    return `🏆 **TOP ${ranked.length} — FLAG GAME**${subtitle}\n\n${header}\n${rows.join("\n")}`;
+  } catch (err) {
+    console.error(`flaggame top error: ${err.message}`);
+    return "❌ Erreur lors de la récupération du classement.";
+  }
+      }
+          async function sendFinalSummary({ api, threadID, replyToMessageID, session, usersData, reason }) {
   const sessionKey = getSessionKey(threadID, session.author);
   destroySession(sessionKey, session);
 
@@ -1276,6 +1383,7 @@ async function sendFinalSummary({ api, threadID, replyToMessageID, session, user
     replyToMessageID || undefined
   );
 }
+
 async function sendNextFlagRound({ api, threadID, replyToMessageID, session, usersData }) {
   if (!session || session.ended) return;
 
@@ -1472,6 +1580,11 @@ async function runFlagGame({ api, event, usersData, args = [] }) {
     return api.sendMessage(buildRulesMessage("flag"), event.threadID, event.messageID);
   }
 
+  if (isTopArg(args[0])) {
+    const leaderboardText = await buildLeaderboardMessage(usersData, 10);
+    return api.sendMessage(leaderboardText, event.threadID, event.messageID);
+  }
+
   const sessionKey = getSessionKey(event.threadID, event.senderID);
   const existingSession = activeSessions.get(sessionKey);
 
@@ -1492,8 +1605,8 @@ async function runFlagGame({ api, event, usersData, args = [] }) {
     roundsCount: DEFAULT_FLAGS_PER_GAME,
     usersData
   });
-      }
-      async function processPlayerInput({ api, event, session, usersData }) {
+          }
+async function processPlayerInput({ api, event, session, usersData }) {
   if (!session || session.ended || session.processing) return;
 
   if (isStopCommand(event.body)) {
@@ -1659,7 +1772,7 @@ module.exports = {
   config: {
     name: "flaggame",
     aliases: ["flag"],
-    version: "9.0.0",
+    version: "9.1.0",
     author: "国︱PEDRI ぐ條",
     countDown: 5,
     role: 0,
@@ -1670,8 +1783,8 @@ module.exports = {
     },
     category: "game",
     guide: {
-      en: "{pn} [regles]",
-      fr: "{pn} — Lance directement 10 drapeaux aléatoires (30s/drapeau)\n{pn} regles — Voir les règles"
+      en: "{pn} [regles | top]",
+      fr: "{pn} — Lance directement 10 drapeaux aléatoires (30s/drapeau)\n{pn} regles — Voir les règles\n{pn} top — Voir le classement"
     }
   },
 
@@ -1714,4 +1827,3 @@ module.exports = {
     return runFlagGame(ctx);
   }
 };
-        
