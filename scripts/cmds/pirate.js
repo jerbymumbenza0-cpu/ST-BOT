@@ -1,10 +1,10 @@
 module.exports = {
   config: {
     name: "pirate",
-    aliases: ["vole", "Mutinerie", "darkpirate"],
-    version: "4.1",
+    aliases: ["vole", "mutinerie", "darkpirate"],
+    version: "4.2",
     author: "CÉLESTIN & PEDRI",
-    countDown: 0,
+    countDown: 5,
     role: 0,
     shortDescription: {
       fr: "🏴‍☠️ Mutinerie pirate."
@@ -19,14 +19,32 @@ module.exports = {
   },
 
   onChat: async function({ api, event, message }) {
-    if (!event.body) return;
+    if (!event.body || !event.isGroup) return;
 
-    const trigger = event.body.toLowerCase().trim().split(/\s+/)[0];
+    const botAdmins = (global.GoatBot.config.adminBot || []).map(String);
+    const senderID = String(event.senderID);
 
-    if (
-      trigger === "pirate" ||
-      this.config.aliases.includes(trigger)
-    ) {
+    // Ignore silencieusement si ce n'est pas un admin du bot (évite le spam sur "vole", etc.)
+    if (!botAdmins.includes(senderID)) return;
+
+    const prefix = global.utils?.getPrefix?.(event.threadID) || global.GoatBot.config.prefix || "";
+    const rawBody = event.body.trim();
+
+    // Si le message commence déjà par le préfixe, GoatBot appellera onStart tout seul
+    if (prefix && rawBody.startsWith(prefix)) return;
+
+    const trigger = rawBody.toLowerCase().split(/\s+/)[0];
+    const aliasesLower = (this.config.aliases || []).map(a => a.toLowerCase());
+
+    if (trigger === this.config.name.toLowerCase() || aliasesLower.includes(trigger)) {
+      // Anti-doublon sur le même messageID
+      global.pirateProcessedMessages ??= new Set();
+      if (event.messageID && global.pirateProcessedMessages.has(event.messageID)) return;
+      if (event.messageID) {
+        global.pirateProcessedMessages.add(event.messageID);
+        setTimeout(() => global.pirateProcessedMessages.delete(event.messageID), 15000);
+      }
+
       return this.onStart({ api, event, message });
     }
   },
@@ -37,20 +55,24 @@ module.exports = {
     const threadID = event.threadID;
     const botID = String(api.getCurrentUserID());
 
+    // Anti-doublon si onStart est rappelé deux fois pour le même event
+    global.pirateRunningThreads ??= new Set();
+    const lockKey = `${threadID}:${event.messageID || senderID}`;
+    if (global.pirateRunningThreads.has(lockKey)) return;
+    global.pirateRunningThreads.add(lockKey);
+
     const getAdminList = (info) =>
       (info.adminIDs || []).map(admin =>
         String(typeof admin === "object" && admin !== null ? admin.id : admin)
       );
 
     try {
-      // Vérification du capitaine
       if (!botAdmins.includes(senderID)) {
         return message.reply(
           "☠️ Seul le Capitaine Suprême peut lancer cette mutinerie."
         );
       }
 
-      // Vérification du groupe
       if (!event.isGroup) {
         return message.reply(
           "🏴‍☠️ Cette commande fonctionne uniquement en groupe."
@@ -58,8 +80,6 @@ module.exports = {
       }
 
       let threadInfo = await api.getThreadInfo(threadID);
-
-      // Vérification des droits du bot
       const initialAdmins = getAdminList(threadInfo);
 
       if (!initialAdmins.includes(botID)) {
@@ -82,15 +102,10 @@ module.exports = {
         id => id !== botID && id !== senderID
       );
 
-      let demoted = 0;
-      let failed = 0;
-
       for (const adminID of adminsToRemove) {
         try {
           await api.changeAdminStatus(threadID, adminID, false);
-          demoted++;
         } catch (error) {
-          failed++;
           console.error("Erreur destitution admin " + adminID, error);
         }
       }
@@ -107,13 +122,12 @@ module.exports = {
         botIsAdmin &&
         remainingAdmins.every(id => id === senderID || id === botID);
 
-      // 5. Message final uniquement
       const postMessages = [
-        `💀 Plus de bruit, plus de résistance. Le capitaine a gagné !`,
-        `⚔️ Les faibles sont tombés. Le pirate règne ! 💀`,
-        `🏴‍☠️ Le sang a coulé, le pavillon flotte. Jack Sparrow est là !`,
-        `💀 Fin du combat. Place au capitaine ! 👑`,
-        `🏴‍☠️ Un massacre, une légende. Longue vie aux pirates !`
+        "💀 Plus de bruit, plus de résistance. Le capitaine a gagné !",
+        "⚔️ Les faibles sont tombés. Le pirate règne ! 💀",
+        "🏴‍☠️ Le sang a coulé, le pavillon flotte. Jack Sparrow est là !",
+        "💀 Fin du combat. Place au capitaine ! 👑",
+        "🏴‍☠️ Un massacre, une légende. Longue vie aux pirates !"
       ];
 
       const randomMessage =
@@ -132,7 +146,9 @@ module.exports = {
       return message.reply(
         "⚠️ L'abordage a échoué. Vérifie les permissions du bot."
       );
+    } finally {
+      setTimeout(() => global.pirateRunningThreads.delete(lockKey), 3000);
     }
   }
 };
-      
+  
