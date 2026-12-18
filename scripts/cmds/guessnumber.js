@@ -28,7 +28,8 @@ module.exports = {
 		role: 0,
 		description: {
 			vi: "Game đoán số",
-			en: "Guess number game"
+			en: "Guess number game",
+			fr: "Jeu devine le nombre"
 		},
 		category: "game",
 		guide: {
@@ -59,7 +60,21 @@ module.exports = {
 				+ "\n   Note: The number is formed with digits from 0 to 9, each digit appears only once and the number can start with 0."
 				+ "\n\n   {pn} rank <page>: view the ranking."
 				+ "\n   {pn} info [<uid> | <@tag> | <reply> | <empty>]: view your or other's ranking information."
-				+ "\n   {pn} reset: reset the ranking (only admin bot)."
+				+ "\n   {pn} reset: reset the ranking (only admin bot).",
+			fr: "  {pn} [4 | 5 | 6] [single | multi] : créer une nouvelle partie, avec :"
+				+ "\n    4 5 6 correspond au nombre de chiffres à deviner (4 par défaut)."
+				+ "\n    single | multi correspond au mode de jeu : single (1 joueur), multi (multijoueur), single par défaut."
+				+ "\n   Exemple :"
+				+ "\n    {pn}"
+				+ "\n    {pn} 4 single"
+				+ "\n"
+				+ "\n   Comment jouer : répondez au message du bot selon les règles suivantes :"
+				+ "\n   Vous avez " + rows.map(item => `${item.row} essais (${item.col} chiffres)`).join(", ") + "."
+				+ "\n   Après chaque essai, vous recevrez des indices : le nombre de chiffres corrects (à gauche) et le nombre de chiffres bien placés (à droite)."
+				+ "\n   Remarque : le nombre est composé de chiffres de 0 à 9, chaque chiffre n'apparaît qu'une seule fois et peut commencer par 0."
+				+ "\n\n   {pn} rank <page> : voir le classement."
+				+ "\n   {pn} info [<uid> | <@tag> | <réponse> | <vide>] : voir vos statistiques ou celles d'un autre joueur."
+				+ "\n   {pn} reset : réinitialiser le classement (admin du bot uniquement)."
 		}
 	},
 
@@ -103,6 +118,26 @@ module.exports = {
 			invalidNumbers: "⚠️ | Please enter %1 numbers you want to guess",
 			win: "🎉 | Congratulations you guessed the number %1 after %2 guesses and received %3 bonus points.",
 			loss: "🤦‍♂️ | You lost, the correct number is %1."
+		},
+		fr: {
+			charts: "🏆 | Classement :\n%1",
+			pageInfo: "Page %1/%2",
+			noScore: "⭕ | Personne n'a encore marqué de points.",
+			noPermissionReset: "⚠️ | Vous n'avez pas la permission de réinitialiser le classement.",
+			notFoundUser: "⚠️ | Utilisateur avec l'ID %1 introuvable dans le classement.",
+			userRankInfo: "🏆 | Informations de classement :\nNom : %1\nScore : %2\nParties jouées : %3\nVictoires : %4\n%5\nDéfaites : %6\nTaux de victoire : %7%\nTemps de jeu total : %8",
+			digits: "%1 chiffres : %2",
+			resetRankSuccess: "✅ | Classement réinitialisé avec succès.",
+			invalidCol: "⚠️ | Veuillez choisir un nombre de chiffres égal à 4, 5 ou 6.",
+			invalidMode: "⚠️ | Veuillez choisir le mode single ou multi.",
+			created: "✅ | Partie créée avec succès.",
+			gameName: "JEU DEVINE LE NOMBRE",
+			gameGuide: "⏳ | Comment jouer :\nVous avez %1 essais.\nAprès chaque essai, vous recevrez des indices : le nombre de chiffres corrects (à gauche) et le nombre de chiffres bien placés (à droite).",
+			gameNote: "📄 | Remarque :\nLe nombre est composé de chiffres de 0 à 9, chaque chiffre n'apparaît qu'une seule fois et peut commencer par 0.",
+			replyToPlayGame: "🎮 | Répondez au message image ci-dessous avec les %1 chiffres que vous proposez pour jouer.",
+			invalidNumbers: "⚠️ | Veuillez entrer %1 chiffres à deviner.",
+			win: "🎉 | Bravo ! Vous avez trouvé le nombre %1 en %2 essais et gagné %3 points bonus.",
+			loss: "🤦‍♂️ | Dommage, vous avez perdu. Le bon nombre était %1."
 		}
 	},
 
@@ -129,7 +164,7 @@ module.exports = {
 			const medals = ["🥇", "🥈", "🥉"];
 			const rankGuessNumberText = rankGuessNumberHandle.map((item, index) => {
 				const medal = medals[index] || index + 1;
-				return `${medal} ${item.userName} - ${item.winNumber} wins - ${item.lossNumber} losses`;
+				return `${medal} ${item.userName} - ${item.winNumber} victoires - ${item.lossNumber} défaites`;
 			}).join("\n");
 
 			return message.reply(getLang("charts", rankGuessNumberText || getLang("noScore")) + "\n" + getLang("pageInfo", page, Math.ceil(rankGuessNumber.length / maxUserOnePage)));
@@ -187,7 +222,8 @@ module.exports = {
 			answer: randomString(col, true, "0123456789"),
 			gameName: getLang("gameName"),
 			gameGuide: getLang("gameGuide", row),
-			gameNote: getLang("gameNote")
+			gameNote: getLang("gameNote"),
+			winText: "GAGNÉ"
 		};
 
 		const gameData = guessNumberGame(options);
@@ -207,8 +243,7 @@ module.exports = {
 			});
 		});
 	},
-
-	onReply: async ({ message, Reply, event, getLang, commandName, globalData }) => {
+				onReply: async ({ message, Reply, event, getLang, commandName, globalData }) => {
 		const { gameData: oldGameData } = Reply;
 		if (event.senderID != Reply.author && oldGameData.mode == "single")
 			return;
@@ -286,7 +321,6 @@ module.exports = {
 		}
 	}
 };
-
 
 function wrapTextGetHeight(ctx, text, maxWidth, lineHeight, margin = 0) {
 	const lines = text.split('\n');
@@ -377,46 +411,6 @@ function drawWrappedText(ctx, text, startY, wrapWidth, lineHeight, boldFirstLine
 	return y;
 }
 
-
-function drawBorderSquareRadius(ctx, x, y, width, height, radius = 5, lineWidth = 1, strokeStyle = '#000', fill) {
-	ctx.save();
-	ctx.beginPath();
-	ctx.moveTo(x + radius, y);
-	ctx.lineTo(x + width - radius, y);
-	ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
-	ctx.lineTo(x + width, y + height - radius);
-	ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-	ctx.lineTo(x + radius, y + height);
-	ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
-	ctx.lineTo(x, y + radius);
-	ctx.quadraticCurveTo(x, y, x + radius, y);
-	ctx.closePath();
-	if (fill) {
-		ctx.fillStyle = strokeStyle;
-		ctx.fill();
-	}
-	else {
-		ctx.strokeStyle = strokeStyle;
-		ctx.lineWidth = lineWidth;
-		ctx.stroke();
-	}
-	ctx.restore();
-}
-
-function drawWrappedText(ctx, text, startY, wrapWidth, lineHeight, boldFirstLine, margin, marginText) {
-	const splitText = text.split('\n');
-	let y = startY;
-	for (let i = 0; i < splitText.length; i++) {
-		if (i === 0 && boldFirstLine)
-			ctx.font = `bold ${ctx.font}`;
-		else
-			ctx.font = ctx.font.replace('bold ', '');
-		const height = wrapText(ctx, splitText[i], margin / 2, y, wrapWidth, lineHeight);
-		y += height + marginText;
-	}
-	return y;
-}
-
 function getPositionOfSquare(x, y, sizeOfOneSquare, distance, marginX, marginY, lineWidth, heightGameName) {
 	const xOutSide = marginX + x * (sizeOfOneSquare + distance) + lineWidth / 2;
 	const yOutSide = marginY + y * (sizeOfOneSquare + distance) + lineWidth / 2 + heightGameName;
@@ -429,11 +423,10 @@ function getPositionOfSquare(x, y, sizeOfOneSquare, distance, marginX, marginY, 
 		xInSide,
 		yInSide
 	};
-}
-
-function guessNumberGame(options) {
+	}
+	function guessNumberGame(options) {
 	let { numbers, ctx, canvas, tryNumber, row, ctxNumbers, canvasNumbers, ctxHightLight, canvasHightLight } = options;
-	const { col, answer, gameName, gameGuide, gameNote } = options;
+	const { col, answer, gameName, gameGuide, gameNote, winText = "GAGNÉ" } = options;
 	tryNumber--;
 	if (Array.isArray(numbers))
 		numbers = numbers.map(item => item.toString().trim());
@@ -482,25 +475,24 @@ function guessNumberGame(options) {
 		ctx.fillStyle = backgroundColor;
 		ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-		// draw game name
+		// Dessiner le nom du jeu
 		ctx.font = fontGameName;
 		ctx.fillStyle = '#404040';
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
 		ctx.fillText(gameName, canvas.width / 2, yGameName / 2);
 
-		// draw guide
+		// Dessiner le guide et les remarques
 		ctx.font = fontGameGuide;
 		ctx.fillStyle = '#404040';
 		ctx.textAlign = 'left';
 		const yGuide = heightGameName + marginY / 2 + row * (sizeOfOneSquare + distance) + marginY / 2 + lineHeightGuideText * 2;
 
-		// draw note
 		const yNote = drawWrappedText(ctx, gameGuide, yGuide, canvas.width - marginX, lineHeightGuideText, true, marginX, marginText);
 
 		drawWrappedText(ctx, gameNote, yNote + 10, canvas.width - marginX, lineHeightGuideText, true, marginX, marginText);
 
-		// draw all squares
+		// Dessiner toutes les cases
 		for (let i = 0; i < col; i++) {
 			for (let j = 0; j < row; j++) {
 				const { xOutSide, yOutSide, xInSide, yInSide } = getPositionOfSquare(i, j, sizeOfOneSquare, distance, marginX, marginY, lineWidth, heightGameName);
@@ -532,14 +524,13 @@ function guessNumberGame(options) {
 	}
 
 	if (!canvasHightLight) {
-		// if there's no canvasHightLight, then of course ctxHightLight, canvasNumbers and ctxNumbers doesn't either
 		canvasHightLight = createCanvas(canvas.width, canvas.height);
 		ctxHightLight = canvasHightLight.getContext('2d');
 		canvasNumbers = createCanvas(canvas.width, canvas.height);
 		ctxNumbers = canvasNumbers.getContext('2d');
 	}
 
-	// draw numbers
+	// Dessiner les chiffres
 	let isWin = null;
 	if (numbers.length) {
 		ctxNumbers.font = fontNumbers;
@@ -548,7 +539,6 @@ function guessNumberGame(options) {
 		ctxNumbers.textBaseline = 'middle';
 		for (let i = 0; i < col; i++) {
 			const { xOutSide, yOutSide, xInSide, yInSide } = getPositionOfSquare(i, tryNumber, sizeOfOneSquare, distance, marginX, marginY, lineWidth, heightGameName);
-			// draw background of square
 			drawBorderSquareRadius(
 				ctx,
 				xInSide,
@@ -560,15 +550,13 @@ function guessNumberGame(options) {
 				'#a3a3a3',
 				true
 			);
-			// draw number
 			const x = xOutSide + sizeOfOneSquare / 2;
 			const y = yOutSide + sizeOfOneSquare / 2;
 			ctxNumbers.fillText(numbers[i], x, y);
 
-			// yellow || green 
 			if (
-				answer.includes(numbers[i]) // yellow (correct number)
-				|| numbers[i] === answer[i] // green (correct number and position)
+				answer.includes(numbers[i])
+				|| numbers[i] === answer[i]
 			) {
 				drawBorderSquareRadius(
 					ctxHightLight,
@@ -595,7 +583,6 @@ function guessNumberGame(options) {
 			}
 		}
 
-		// After each guess, you will get additional hints of the number of correct digits (shown on the left) and the number of correct digits (shown on the right).
 		let numberRight = 0;
 		let numberRightPosition = 0;
 		answer.split('').forEach((item, index) => {
@@ -620,13 +607,12 @@ function guessNumberGame(options) {
 
 			ctx.font = isWin ? fontResultWin : fontResultLose;
 			ctx.fillStyle = isWin ? '#005900' : '#590000';
-			// rotate -45 degree
 			ctx.globalAlpha = 0.4;
 			ctx.translate(canvas.width / 2, marginY + heightGameName + (row * (sizeOfOneSquare + distance)) / 2);
 			ctx.textAlign = 'center';
 			ctx.textBaseline = 'middle';
 			ctx.rotate(-45 * Math.PI / 180);
-			ctx.fillText(isWin ? 'YOU WIN' : answer.split('').join(' '), 0, 0);
+			ctx.fillText(isWin ? winText : answer.split('').join(' '), 0, 0);
 			ctx.restore();
 		}
 		else {
@@ -651,4 +637,5 @@ function guessNumberGame(options) {
 		ctxNumbers,
 		canvasNumbers
 	};
-}
+	}
+			
