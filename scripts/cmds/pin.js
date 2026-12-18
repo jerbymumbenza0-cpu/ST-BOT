@@ -1,224 +1,393 @@
+/**
+ * @author 国︱PEDRI ぐ條
+ * @title RESULTATS 4HD
+ * @name pin
+ * @class pinterest
+ * @version 5.0.0
+ * @description Galerie Pinterest interactive générée sur Canvas bleu & cyan néon via Reply.
+ * @usage pin [mot-clé] [-10|-20|-30]
+ * @alt pinterest
+ */
+const { createCanvas, loadImage } = require("canvas");
 const axios = require("axios");
 const fs = require("fs-extra");
 const path = require("path");
-const crypto = require("crypto");
+
+function roundedPath(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+}
+
+function getSafeExtension(url) {
+    try {
+        const clean = new URL(url).pathname.split(".").pop().toLowerCase();
+        if (["jpg", "jpeg", "png", "webp", "gif"].includes(clean)) return clean;
+    } catch (_) {}
+    return "jpg";
+}
+
+function parseQueryAndLimit(rawInput) {
+    const match = rawInput.match(/^(.*?)\s*-(\d+)\s*$/);
+    if (!match) {
+        return { keyword: rawInput.trim(), limit: 30 };
+    }
+    const keyword = match[1].trim();
+    const parsed = parseInt(match[2], 10);
+    const limit = Number.isNaN(parsed) || parsed <= 0 ? 30 : Math.min(parsed, 100);
+    return { keyword: keyword || rawInput.trim(), limit };
+}
+
+async function renderPinGrid(pinsSlice, keyword, currentPage, totalPages, startIndex) {
+    const canvas = createCanvas(1200, 2400);
+    const ctx = canvas.getContext("2d");
+
+    // Thème Bleu Électrique & Cyan Néon
+    const THEME = {
+        bgStart: "#030B17",
+        bgEnd: "#071A33",
+        surface: "#0B1E38",
+        surfaceAlt: "#112D52",
+        border: "#1D4ED8",
+        accentA: "#0284C7",
+        accentB: "#22D3EE",
+        inkMain: "#F0F9FF",
+        inkMuted: "#7DD3FC"
+    };
+
+    const backdrop = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    backdrop.addColorStop(0, THEME.bgStart);
+    backdrop.addColorStop(0.55, THEME.bgEnd);
+    backdrop.addColorStop(1, THEME.bgStart);
+    ctx.fillStyle = backdrop;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const glow = ctx.createRadialGradient(600, 140, 40, 600, 140, 620);
+    glow.addColorStop(0, "rgba(34, 211, 238, 0.20)");
+    glow.addColorStop(1, "rgba(34, 211, 238, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, canvas.width, 650);
+
+    // Bannière supérieure
+    const boxX = 60, boxY = 55, boxW = 1080, boxH = 155;
+    ctx.fillStyle = THEME.surface;
+    roundedPath(ctx, boxX, boxY, boxW, boxH, 26);
+    ctx.fill();
+    ctx.strokeStyle = THEME.accentB;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = THEME.inkMain;
+    ctx.font = "bold 42px 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText("RESULTATS", boxX + 38, boxY + 90);
+
+    ctx.fillStyle = THEME.inkMuted;
+    ctx.font = "600 22px 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText(`Recherche : ${keyword.toUpperCase()}`, boxX + 38, boxY + 132);
+
+    // Sélecteur dynamique des pages disponibles (ex: 1 | 2 | 3)
+    const pages = Array.from({ length: Math.max(1, totalPages) }, (_, i) => i + 1);
+    const pillH = 54;
+    const pillY = boxY + 50;
+    const pillGap = 10;
+    const pillW = 56;
+    const groupW = pages.length * pillW + (pages.length - 1) * pillGap;
+    const groupX = boxX + boxW - groupW - 34;
+
+    ctx.fillStyle = THEME.surfaceAlt;
+    roundedPath(ctx, groupX - 14, pillY - 8, groupW + 28, pillH + 16, 32);
+    ctx.fill();
+
+    pages.forEach((p, idx) => {
+        const px = groupX + idx * (pillW + pillGap);
+        const isActive = p === currentPage;
+
+        if (isActive) {
+            const activeGrad = ctx.createLinearGradient(px, pillY, px + pillW, pillY + pillH);
+            activeGrad.addColorStop(0, THEME.accentA);
+            activeGrad.addColorStop(1, THEME.accentB);
+            ctx.fillStyle = activeGrad;
+            roundedPath(ctx, px, pillY, pillW, pillH, 27);
+            ctx.fill();
+            ctx.fillStyle = "#031224";
+        } else {
+            ctx.fillStyle = THEME.inkMuted;
+        }
+
+        ctx.font = "bold 24px 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(p), px + pillW / 2, pillY + pillH / 2 + 1);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+    });
+
+    // Grille 2x5 avec numérotation continue (1..10, 11..20, 21..30...)
+    const originX = 60, originY = 250;
+    const cardW = 510, cardH = 380;
+    const spacingX = 60, spacingY = 40;
+
+    const images = await Promise.all(
+        pinsSlice.map(pin => (pin?.image ? loadImage(pin.image).catch(() => null) : Promise.resolve(null)))
+    );
+
+    for (let idx = 0; idx < pinsSlice.length; idx++) {
+        const row = Math.floor(idx / 2);
+        const col = idx % 2;
+        const x = originX + col * (cardW + spacingX);
+        const y = originY + row * (cardH + spacingY);
+        const displayNumber = startIndex + idx + 1;
+
+        ctx.fillStyle = THEME.surface;
+        roundedPath(ctx, x, y, cardW, cardH, 22);
+        ctx.fill();
+
+        ctx.save();
+        roundedPath(ctx, x, y, cardW, cardH, 22);
+        ctx.clip();
+
+        const img = images[idx];
+        if (img) {
+            const scale = Math.max(cardW / img.width, cardH / img.height);
+            const drawW = img.width * scale;
+            const drawH = img.height * scale;
+            const dx = x + (cardW - drawW) / 2;
+            const dy = y + (cardH - drawH) / 2;
+            ctx.drawImage(img, dx, dy, drawW, drawH);
+        } else {
+            ctx.fillStyle = THEME.surfaceAlt;
+            ctx.fillRect(x, y, cardW, cardH);
+            ctx.fillStyle = THEME.inkMuted;
+            ctx.font = "600 22px 'Segoe UI', Roboto, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("Aperçu indisponible", x + cardW / 2, y + cardH / 2);
+            ctx.textAlign = "left";
+        }
+        ctx.restore();
+
+        ctx.strokeStyle = THEME.border;
+        ctx.lineWidth = 2;
+        roundedPath(ctx, x, y, cardW, cardH, 22);
+        ctx.stroke();
+
+        const badgeGrad = ctx.createLinearGradient(x + 18, y + 18, x + 82, y + 70);
+        badgeGrad.addColorStop(0, THEME.accentA);
+        badgeGrad.addColorStop(1, THEME.accentB);
+
+        const label = `#${displayNumber}`;
+        ctx.font = "bold 24px 'Segoe UI', Roboto, sans-serif";
+        const badgeW = Math.max(58, ctx.measureText(label).width + 28);
+
+        ctx.fillStyle = badgeGrad;
+        roundedPath(ctx, x + 18, y + 18, badgeW, 52, 14);
+        ctx.fill();
+
+        ctx.fillStyle = "#031224";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, x + 18 + badgeW / 2, y + 44);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+    }
+
+    const rangeStart = startIndex + 1;
+    const rangeEnd = startIndex + pinsSlice.length;
+    ctx.fillStyle = THEME.inkMuted;
+    ctx.font = "600 22px 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText(
+        `✦ Répond [${rangeStart}-${rangeEnd}] pour avoir l'image.  •  Pages : ${pages.join(" | ")}`,
+        60,
+        canvas.height - 68
+    );
+
+    const cacheDir = path.join(__dirname, "cache");
+    await fs.ensureDir(cacheDir);
+    const outPath = path.join(cacheDir, `resultats_${Date.now()}.png`);
+    await fs.writeFile(outPath, canvas.toBuffer("image/png"));
+    return outPath;
+}
 
 module.exports = {
-  config: {
-    name: "pinterest",
-    aliases: ["pin"],
-    version: "4.1",
-    author: "pedro",
-    countDown: 5,
-    role: 0,
-    shortDescription: {
-      fr: "Recherche Pinterest approfondie sans doublons ni hors-sujets",
-      en: "Deep Pinterest search without duplicates or off-topic results"
-    },
-    longDescription: {
-      fr: "Récupère un large volume d'épingles, vérifie les tags visuels et élimine les doublons par empreinte MD5.",
-      en: "Fetches a large volume of pins, checks visual tags, and removes duplicates via MD5 hash."
-    },
-    category: "media",
-    guide: {
-      fr: "{pn} <recherche> - <nombre (max 20)>\nExemple: {pn} Minato Namikaze - 8\nOu: {pn} Bakugo Katsuki - 6",
-      en: "{pn} <query> - <count (max 20)>"
-    }
-  },
-
-  onStart: async function ({ api, event, args, message }) {
-    const cacheDir = path.join(__dirname, "cache");
-    const tempFiles = [];
-
-    try {
-      const input = args.join(" ");
-      if (!input) {
-        return message.reply("⚠️ Veuillez préciser votre recherche.\nExemple : /pin Minato Namikaze - 6");
-      }
-
-      // 1. Extraction de la requête et de la quantité
-      let query = input;
-      let count = 4;
-
-      if (input.includes("-")) {
-        const parts = input.split("-");
-        const parsedCount = parseInt(parts[parts.length - 1].trim());
-        if (!isNaN(parsedCount)) {
-          count = parsedCount;
-          parts.pop();
-          query = parts.join("-").trim();
+    config: {
+        name: "pin",
+        aliases: ["pinterest"],
+        version: "5.0.0",
+        author: "国︱PEDRI ぐ條",
+        countDown: 5,
+        role: 0,
+        category: "image",
+        guide: {
+            fr: "{p}{n} <mot-clé> [-10|-20|-30]\nExemple : {p}{n} Minato -20"
         }
-      }
+    },
 
-      if (count < 1) count = 1;
-      if (count > 20) {
-        count = 20;
-        message.reply("ℹ️ Maximum 20 images autorisées. Recherche de 20 images uniques...");
-      }
+    onStart: async function ({ api, event, message, args, commandName }) {
+        const { threadID, messageID, senderID } = event;
+        const rawInput = args.join(" ").trim();
 
-      if (!query) {
-        return message.reply("⚠️ Mot-clé invalide.");
-      }
-
-      api.setMessageReaction("🔍", event.messageID, () => {}, true);
-
-      // 2. Récupération d'un cookie/CSRF Pinterest pour éviter le flux aléatoire
-      const homeRes = await axios.get("https://pinterest.com", {
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        if (!rawInput) {
+            return message.reply("✦ Donne-moi un thème à explorer (ex: `pin Minato -20`).");
         }
-      });
 
-      const cookies = homeRes.headers["set-cookie"] || [];
-      const csrfMatch = cookies.join(";").match(/csrftoken=([^;]+)/);
-      const csrfToken = csrfMatch ? csrfMatch[1] : "";
-      const cookieHeader = cookies.map(c => c.split(";")[0]).join("; ");
-
-      // 3. Recherche approfondie (jusqu'à 100 résultats analysés)
-      let allPins = [];
-      let bookmark = null;
-      const maxPages = 2;
-
-      for (let page = 0; page < maxPages; page++) {
-        const options = {
-          isPrefetch: false,
-          query: query,
-          scope: "pins",
-          no_fetch_context_on_resource: false,
-          page_size: 50
-        };
-        if (bookmark) options.bookmarks = [bookmark];
-
-        const searchRes = await axios.get("https://pinterest.com", {
-          params: {
-            source_url: `/search/pins/?q=${encodeURIComponent(query)}`,
-            data: JSON.stringify({ options, context: {} })
-          },
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            "X-Requested-With": "XMLHttpRequest",
-            "X-CSRFToken": csrfToken,
-            "Cookie": cookieHeader,
-            "Referer": `https://pinterest.com{encodeURIComponent(query)}`,
-            "Accept": "application/json"
-          }
-        });
-
-        const resourceData = searchRes.data?.resource_response;
-        const results = resourceData?.data?.results || [];
-        allPins.push(...results);
-
-        bookmark = resourceData?.bookmark;
-        if (!bookmark || results.length === 0) break;
-      }
-
-      // 4. Filtrage strict de pertinence
-      const keywords = query.toLowerCase().split(/\s+/).filter(w => w.length > 1);
-      const bannedWords = [
-        "shirt", "t-shirt", "hoodie", "socks", "merch", "cosplay", "plush",
-        "figure", "toy", "meme", "cat", "funny", "ship", "vs", "group",
-        "everyone", "cast", "template", "sticker", "phone case", "amazon", "etsy"
-      ];
-
-      const seenUrls = new Set();
-      const validCandidates = [];
-
-      for (const item of allPins) {
-        if (item.is_promoted || item.shopping_flags?.length > 0) continue;
-
-        const imgUrl = item.images?.orig?.url;
-        if (!imgUrl || seenUrls.has(imgUrl)) continue;
-        seenUrls.add(imgUrl);
-
-        const width = item.images.orig.width || 0;
-        const height = item.images.orig.height || 0;
-        if (width < 450 || height < 450) continue;
-
-        const visualTags = item.pin_join?.visual_annotation || [];
-        const fullText = [
-          item.grid_title || "",
-          item.title || "",
-          item.description || "",
-          item.seo_title || "",
-          ...visualTags
-        ].join(" ").toLowerCase();
-
-        const matchCount = keywords.filter(kw => fullText.includes(kw)).length;
-        if (matchCount < keywords.length) continue;
-
-        const hasBanned = bannedWords.some(bad => fullText.includes(bad) && !query.toLowerCase().includes(bad));
-        if (hasBanned) continue;
-
-        let score = matchCount * 15;
-        if (fullText.includes(query.toLowerCase())) score += 25;
-        if (visualTags.some(tag => tag.toLowerCase().includes(query.toLowerCase()))) score += 20;
-
-        validCandidates.push({ url: imgUrl, score });
-      }
-
-      validCandidates.sort((a, b) => b.score - a.score);
-
-      if (validCandidates.length === 0) {
-        api.setMessageReaction("❌", event.messageID, () => {}, true);
-        return message.reply(`❌ Aucune image nette et exacte trouvée pour "${query}". Essayez un terme plus précis (ex: "${query} anime" ou "${query} wallpaper").`);
-      }
-
-      // 5. Téléchargement avec anti-doublon MD5
-      await fs.ensureDir(cacheDir);
-      const attachments = [];
-      const seenHashes = new Set();
-
-      for (const candidate of validCandidates) {
-        if (attachments.length >= count) break;
+        const { keyword, limit } = parseQueryAndLimit(rawInput);
+        const apiUrl = `https://zetbot-page.onrender.com/api/pinterest?query=${encodeURIComponent(keyword)}&limit=${limit}`;
+        let loadingMsg = null;
 
         try {
-          const imgRes = await axios.get(candidate.url, {
-            responseType: "arraybuffer",
-            timeout: 8000
-          });
+            loadingMsg = await message.reply(`🌐 Préparation de la planche **${rawInput}**...`);
+            const { data } = await axios.get(apiUrl, { timeout: 20000 });
 
-          const buffer = Buffer.from(imgRes.data);
+            const allPins = Array.isArray(data?.pins) ? data.pins.filter(p => p?.image).slice(0, limit) : [];
+            if (!data?.status || allPins.length === 0) {
+                if (loadingMsg) try { api.unsendMessage(loadingMsg.messageID); } catch (_) {}
+                return message.reply(`∅ Rien trouvé pour « ${keyword} ». Essaie un autre terme.`);
+            }
 
-          const hash = crypto.createHash("md5").update(buffer).digest("hex");
-          if (seenHashes.has(hash)) continue;
-          seenHashes.add(hash);
+            const totalPages = Math.max(1, Math.ceil(allPins.length / 10));
+            const availablePages = Array.from({ length: totalPages }, (_, i) => i + 1).join(" · ");
+            const pagePins = allPins.slice(0, 10);
+            const imgPath = await renderPinGrid(pagePins, rawInput, 1, totalPages, 0);
 
-          const ext = path.extname(new URL(candidate.url).pathname) || ".jpg";
-          const filePath = path.join(cacheDir, `pin_${Date.now()}_${attachments.length}${ext}`);
+            if (loadingMsg) try { api.unsendMessage(loadingMsg.messageID); } catch (_) {}
 
-          await fs.writeFile(filePath, buffer);
-          attachments.push(fs.createReadStream(filePath));
-          tempFiles.push(filePath);
+            const rangeEnd = pagePins.length;
+            const sent = await api.sendMessage({
+                body:
+                    `◈ **𝚁𝙴𝚂𝚄𝙻𝚃𝙰𝚃𝚂**  ·  \`${rawInput}\`\n` +
+                    `Pages dispo : **${availablePages}** (page **1**)\n\n` +
+                    `• Répond [1-${rangeEnd}] pour avoir l'image.\n` +
+                    `• Répond **page [1-${totalPages}]** pour naviguer.`,
+                attachment: fs.createReadStream(imgPath)
+            }, threadID, messageID);
+
+            global.GoatBot?.onReply?.set(sent.messageID, {
+                commandName,
+                author: senderID,
+                query: rawInput,
+                keyword,
+                allPins,
+                currentPage: 1,
+                totalPages,
+                messageID: sent.messageID
+            });
+
+            await fs.remove(imgPath);
         } catch (err) {
-          // Passe au candidat suivant
+            console.error("[PIN]", err);
+            if (loadingMsg) try { api.unsendMessage(loadingMsg.messageID); } catch (_) {}
+            return message.reply("⚠ Flux Pinterest momentanément indisponible. Réessaie dans un instant.");
         }
-      }
+    },
 
-      if (attachments.length === 0) {
-        api.setMessageReaction("❌", event.messageID, () => {}, true);
-        return message.reply("❌ Impossible de télécharger les images trouvées.");
-      }
+    onReply: async function ({ api, event, Reply, message, commandName }) {
+        const { senderID, threadID, messageID, body } = event;
+        const { author, query, allPins, totalPages, messageID: replyMsgID } = Reply || {};
 
-      // 6. Envoi des résultats
-      await message.reply({
-        body: `📌 Résultats Pinterest vérifiés pour "${query}" (${attachments.length}/${count}) :`,
-        attachment: attachments
-      });
+        if (senderID !== author || !Array.isArray(allPins)) return;
 
-      api.setMessageReaction("✅", event.messageID, () => {}, true);
+        const raw = (body || "").trim().toLowerCase();
 
-    } catch (error) {
-      console.error("Erreur Pinterest CMD:", error);
-      api.setMessageReaction("❌", event.messageID, () => {}, true);
-      return message.reply("❌ Erreur lors de la recherche approfondie sur Pinterest. Réessayez dans un instant.");
-    } finally {
-      // 7. Nettoyage garanti
-      for (const file of tempFiles) {
-        if (fs.existsSync(file)) {
-          await fs.unlink(file).catch(() => {});
+        // Navigation : page 1, page 2, page 3...
+        const pageMatch = raw.match(/^page\s*(\d+)$/);
+        if (pageMatch) {
+            const targetPage = parseInt(pageMatch[1], 10);
+            if (targetPage < 1 || targetPage > totalPages) {
+                return message.reply(`✦ Choisis une page valide entre **1** et **${totalPages}**.`);
+            }
+
+            const startIdx = (targetPage - 1) * 10;
+            const pagePins = allPins.slice(startIdx, startIdx + 10);
+            if (!pagePins.length) {
+                return message.reply("∅ Aucun visuel sur cette page.");
+            }
+
+            try { api.unsendMessage(replyMsgID); } catch (_) {}
+
+            const imgPath = await renderPinGrid(pagePins, query, targetPage, totalPages, startIdx);
+            const availablePages = Array.from({ length: totalPages }, (_, i) => i + 1).join(" · ");
+            const rangeStart = startIdx + 1;
+            const rangeEnd = startIdx + pagePins.length;
+
+            const sent = await api.sendMessage({
+                body:
+                    `◈ **𝚁𝙴𝚂𝚄𝙻𝚃𝙰𝚃𝚂**  ·  Page **${targetPage}** (${availablePages})\n` +
+                    `• Répond [${rangeStart}-${rangeEnd}] pour avoir l'image.\n` +
+                    `• Répond **page [1-${totalPages}]** pour changer.`,
+                attachment: fs.createReadStream(imgPath)
+            }, threadID, messageID);
+
+            global.GoatBot?.onReply?.set(sent.messageID, {
+                commandName,
+                author: senderID,
+                query,
+                allPins,
+                currentPage: targetPage,
+                totalPages,
+                messageID: sent.messageID
+            });
+
+            await fs.remove(imgPath);
+            return;
         }
-      }
+
+        // Sélection directe par numéro global (1..allPins.length)
+        const pick = parseInt(raw, 10);
+        if (!Number.isNaN(pick) && pick >= 1 && pick <= allPins.length) {
+            const targetPin = allPins[pick - 1];
+
+            if (!targetPin?.image) {
+                return message.reply("∅ Lien introuvable pour ce numéro.");
+            }
+
+            const ext = getSafeExtension(targetPin.image);
+            const cacheDir = path.join(__dirname, "cache");
+            await fs.ensureDir(cacheDir);
+            const filePath = path.join(cacheDir, `resultats_hd_${Date.now()}.${ext}`);
+
+            let notice = null;
+            try {
+                notice = await message.reply(`⚡ Extraction du visuel #${pick} en cours...`);
+
+                const res = await axios({
+                    method: "get",
+                    url: targetPin.image,
+                    responseType: "stream",
+                    timeout: 25000
+                });
+
+                const writer = fs.createWriteStream(filePath);
+                res.data.pipe(writer);
+                await new Promise((resolve, reject) => {
+                    writer.on("finish", resolve);
+                    writer.on("error", reject);
+                });
+
+                if (notice) try { api.unsendMessage(notice.messageID); } catch (_) {}
+
+                const title = targetPin.title || "Sans titre";
+                const uploader = targetPin.uploader?.username || "Anonyme";
+
+                await api.sendMessage({
+                    body:
+                        `✦ **𝙴𝚇𝚃𝚁𝙰𝙲𝚃𝙸𝙾𝙽**\n` +
+                        `• Titre : ${title}\n` +
+                        `• Source : ${uploader}`,
+                    attachment: fs.createReadStream(filePath)
+                }, threadID, async () => {
+                    await fs.remove(filePath).catch(() => {});
+                }, messageID);
+            } catch (err) {
+                console.error("[PIN HD]", err);
+                if (notice) try { api.unsendMessage(notice.messageID); } catch (_) {}
+                await fs.remove(filePath).catch(() => {});
+                return message.reply("⚠ Impossible de télécharger cet original pour le moment.");
+            }
+        }
     }
-  }
 };
       
