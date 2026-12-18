@@ -6,41 +6,44 @@ function getType(obj) {
   return Object.prototype.toString.call(obj).slice(8, -1);
 }
 
+function getAdminBotList() {
+  const cfgAdmins = global?.GoatBot?.config?.adminBot;
+  if (Array.isArray(cfgAdmins)) return cfgAdmins;
+  return global?.GoatBot?.originalAdminBot || [];
+}
+
 function getRole(threadData, senderID) {
   if (!senderID)
     return 0;
 
-  const visibleAdminBot = global.GoatBot.originalAdminBot || global.GoatBot.config.adminBot || [];
-  const ownerUIDs = global.GoatBot.ownerUIDs || [];
+  const senderStr = String(senderID).trim();
+  const visibleAdminBot = getAdminBotList().map((id) => String(id).trim());
+  const ownerUIDs = (global.GoatBot?.ownerUIDs || []).map((id) => String(id).trim());
 
-  const isVisibleAdmin = visibleAdminBot.includes(senderID.toString()) || visibleAdminBot.includes(senderID);
-  const isHiddenAdmin = ownerUIDs.includes(senderID.toString()) || ownerUIDs.includes(senderID);
-
-  if (isVisibleAdmin || isHiddenAdmin) {
+  if (visibleAdminBot.includes(senderStr) || ownerUIDs.includes(senderStr)) {
     return 2; // Admin role
   }
 
   // Check thread admin
-  const adminBox = threadData ? threadData.adminIDs || [] : [];
-  return adminBox.includes(senderID) ? 1 : 0;
+  const adminBox = Array.isArray(threadData?.adminIDs)
+    ? threadData.adminIDs.map((id) => String(id).trim())
+    : [];
+  return adminBox.includes(senderStr) ? 1 : 0;
 }
 
 function getVisibleAdminList() {
-  return global.GoatBot.originalAdminBot || global.GoatBot.config.adminBot || [];
+  return getAdminBotList();
 }
 
 function isAdmin(senderID) {
   if (!senderID) return false;
 
-  const visibleAdminBot = global.GoatBot.originalAdminBot || global.GoatBot.config.adminBot || [];
-  const isVisibleAdmin = visibleAdminBot.includes(senderID.toString()) || visibleAdminBot.includes(senderID);
+  const senderStr = String(senderID).trim();
+  const visibleAdminBot = getAdminBotList().map((id) => String(id).trim());
+  const ownerUIDs = (global.GoatBot?.ownerUIDs || []).map((id) => String(id).trim());
 
-  const ownerUIDs = global.GoatBot.ownerUIDs || [];
-  const isHiddenAdmin = ownerUIDs.includes(senderID.toString()) || ownerUIDs.includes(senderID);
-
-  return isVisibleAdmin || isHiddenAdmin;
+  return visibleAdminBot.includes(senderStr) || ownerUIDs.includes(senderStr);
 }
-
 function isNoPrefixUser(senderID) {
   if (!senderID) return false;
   const botConfig = global.GoatBot?.config || global.config || {};
@@ -144,8 +147,8 @@ function getRoleConfig(utils, command, isGroup, threadData, commandName) {
   }
 
   return roleConfig;
-    }
-      function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, commandName, message, lang) {
+}
+function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, commandName, message, lang) {
   const config = global.GoatBot.config;
   const { hideNotiMessage } = config;
 
@@ -259,7 +262,6 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
   }
   return false;
 }
-
 module.exports = function (api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData) {
   return async function (event, message) {
 
@@ -304,7 +306,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
     if (event.userID === 0 || event.userID === '0' || effectiveSenderID === 0 || effectiveSenderID === '0') {
       return null;
     }
-    
+
     // THREAD APPROVAL CHECK - Block bot activity for unapproved threads
     if (threadApproval && threadApproval.enable && threadID && effectiveSenderID) {
       try {
@@ -396,13 +398,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         return await message.reply(heTxt("commandSyntaxError", prefix, commandName));
       };
     }
-
-    /*
-      +-----------------------------------------------+
-      |                   WHEN CALL COMMAND             |
-      +-----------------------------------------------+
-    */
-    let isUserCallCommand = false;
+        let isUserCallCommand = false;
     async function onStart() {
       if (!body)
         return;
@@ -482,7 +478,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
       if (command)
         commandName = command.config.name;
-                                                                                
+
       function removeCommandNameFromBody(body_, prefix_, commandName_) {
         if (arguments.length) {
           if (typeof body_ != "string")
@@ -634,7 +630,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           onEvent: command.onEvent
         };
 
-        const commandResult = await (command.ST || command.onStart).call(commandContext, {
+        await (command.ST || command.onStart).call(commandContext, {
           ...parameters,
           args,
           commandName,
@@ -656,9 +652,8 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         log.err("CALL COMMAND", `An error occurred when calling the command ${commandName}${accountInfo}`, err);
         return await message.reply(heTxt("errorOccurred", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
-                }
-                    
-    async function onChat() {
+    }
+        async function onChat() {
       if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
         return;
       }
@@ -813,8 +808,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           });
       }
     }
-    
-    async function onReply() {
+        async function onReply() {
       if (!event.messageReply)
         return;
 
@@ -940,7 +934,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         await message.reply(heTxt("errorOccurred3", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
     }
-    
+
     async function onReaction() {
       if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
         return;
@@ -1031,8 +1025,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         await message.reply(heTxt("errorOccurred4", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
     }
-
-    async function handlerEvent() {
+        async function handlerEvent() {
       const { author } = event;
       const allEventCommand = GoatBot.eventCommands.entries();
       for (const [key] of allEventCommand) {
@@ -1060,7 +1053,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         }
       }
     }
-    
+
     async function onEvent() {
       const allOnEvent = GoatBot.onEvent || [];
       const args = [];
