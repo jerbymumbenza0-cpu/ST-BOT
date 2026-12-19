@@ -193,7 +193,7 @@ function pickWeightedOutcome() {
 module.exports = {
   config: {
     name: "spin",
-    aliases: ["spinwheel", "roulette"],
+    aliases: [],
     version: "2.1",
     author: "Nisanxnx",
     countDown: 5,
