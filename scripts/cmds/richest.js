@@ -6,6 +6,13 @@ const GIFEncoder = require("gif-encoder-2");
 const FALLBACK_AVATAR_URL = "https://i.imgur.com/gK9u5iL.png";
 let fallbackAvatarCache = null;
 
+function cleanCanvasText(value) {
+	return String(value ?? "")
+		.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]/gu, "")
+		.replace(/\s{2,}/g, " ")
+		.trim();
+}
+
 function formatMoney(num) {
 	const n = Number(num) || 0;
 	if (n === 0) return "0.00$";
@@ -89,7 +96,6 @@ async function runRichest({ api, message, usersData }) {
 
 		const avatarMap = await loadAvatarsInBatches(api, topUsers, 5);
 
-		// Résolution réduite pour un rendu rapide et léger sur Messenger
 		const width = 700;
 		const height = 805;
 		const cacheDir = path.join(__dirname, "cache");
@@ -111,6 +117,8 @@ async function runRichest({ api, message, usersData }) {
 
 		const canvas = createCanvas(width, height);
 		const ctx = canvas.getContext("2d");
+		ctx.imageSmoothingEnabled = true;
+		ctx.imageSmoothingQuality = "high";
 
 		const particles = Array.from({ length: 30 }, () => ({
 			x: Math.random() * width,
@@ -127,7 +135,6 @@ async function runRichest({ api, message, usersData }) {
 			ctx.fillStyle = "#05050a";
 			ctx.fillRect(0, 0, width, height);
 
-			// Sparkles légers (sans shadowBlur coûteux)
 			for (const p of particles) {
 				const alpha = 0.2 + 0.6 * Math.abs(Math.sin(i * 0.7 + p.phase));
 				ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
@@ -136,13 +143,11 @@ async function runRichest({ api, message, usersData }) {
 				ctx.fill();
 			}
 
-			// Titre
 			ctx.fillStyle = "#FFD700";
 			ctx.font = "bold 36px Arial";
 			ctx.textAlign = "center";
-			ctx.fillText("🏆 RICHEST USERS LEADERBOARD 🏆", width / 2, 56);
+			ctx.fillText(cleanCanvasText("RICHEST USERS LEADERBOARD"), width / 2, 56);
 
-			// Top 3 cards
 			const cardW = 196;
 			const cardH = 216;
 			const startY = 110;
@@ -156,7 +161,7 @@ async function runRichest({ api, message, usersData }) {
 				const user = topUsers[pos.idx];
 				if (!user) continue;
 				const uid = String(user.userID || user.id || "");
-				const name = String(user.name || "Utilisateur").slice(0, 15);
+				const name = cleanCanvasText(user.name || "Utilisateur").slice(0, 15) || "Utilisateur";
 
 				ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
 				ctx.fillRect(pos.x, pos.y, cardW, cardH);
@@ -176,7 +181,6 @@ async function runRichest({ api, message, usersData }) {
 				if (av) ctx.drawImage(av, avCX - avR, avCY - avR, avR * 2, avR * 2);
 				ctx.restore();
 
-				// Point actif
 				ctx.beginPath();
 				ctx.arc(avCX + 30, avCY + 28, 8, 0, Math.PI * 2);
 				ctx.fillStyle = "#00FF00";
@@ -199,12 +203,11 @@ async function runRichest({ api, message, usersData }) {
 				ctx.fillText(pos.label, avCX, pos.y + 198);
 			}
 
-			// Rang 4 à 15
 			let listY = 362;
 			for (let j = 3; j < topUsers.length; j++) {
 				const user = topUsers[j];
 				const uid = String(user.userID || user.id || "");
-				const name = String(user.name || "Utilisateur").slice(0, 24);
+				const name = cleanCanvasText(user.name || "Utilisateur").slice(0, 24) || "Utilisateur";
 
 				ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
 				ctx.fillRect(35, listY, width - 70, 34);
