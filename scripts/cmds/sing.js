@@ -123,7 +123,7 @@ module.exports = {
 	config: {
 		name: "sing",
 		version: "2.1.0",
-		author: "GoatBot",
+		author: "pedro",
 		countDown: 5,
 		role: 0,
 		description: {
