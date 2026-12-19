@@ -8,6 +8,74 @@ const { client } = global;
 const { configCommands } = global.GoatBot;
 const { log, loading, removeHomeDir, getPrefix } = global.utils;
 
+const ECONOMY_CATEGORIES = new Set(["economy", "bank", "vaultx", "game", "games"]);
+const ECONOMY_SUFFIX_MAP = {
+	k: 1e3, m: 1e6, b: 1e9, t: 1e12,
+	qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
+	oc: 1e27, no: 1e30, dc: 1e33
+};
+
+function fallbackParseAmount(raw) {
+	if (typeof global.parseAmount === "function") return global.parseAmount(raw);
+	if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+	const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
+	const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,2})$/);
+	if (!match) return NaN;
+	const val = Number(match[1]);
+	const suf = match[2].toLowerCase();
+	if (!Number.isFinite(val)) return NaN;
+	if (!suf) return val;
+	return ECONOMY_SUFFIX_MAP[suf] ? val * ECONOMY_SUFFIX_MAP[suf] : NaN;
+}
+
+function shouldWrapEconomyCommand(command) {
+	const cfg = command?.config || {};
+	if (cfg.acceptShortMoney === true) return true;
+	const cat = String(cfg.category || "").toLowerCase().trim();
+	return ECONOMY_CATEGORIES.has(cat);
+}
+
+function wrapEconomyHandler(fn) {
+	if (typeof fn !== "function" || fn.__vaultxWrapped) return fn;
+	const wrapped = async function (ctx) {
+		if (ctx && Array.isArray(ctx.args)) {
+			const rawArgs = [...ctx.args];
+			const parsedArgs = ctx.args.map((arg) => {
+				if (typeof arg !== "string") return arg;
+				const trimmed = arg.trim();
+				if (/^\d{10,}$/.test(trimmed)) return arg;
+				const num = fallbackParseAmount(trimmed);
+				return Number.isFinite(num) ? String(num) : arg;
+			});
+			ctx = {
+				...ctx,
+				rawArgs,
+				args: parsedArgs,
+				formatMoney: global.formatMoney || ((v) => String(v)),
+				parseAmount: fallbackParseAmount
+			};
+		}
+		return fn.call(this, ctx);
+	};
+	wrapped.__vaultxWrapped = true;
+	return wrapped;
+}
+
+function refreshUtilsCache() {
+	try {
+		const utilsPath = path.join(process.cwd(), "utils.js");
+		if (fs.existsSync(utilsPath)) {
+			delete require.cache[require.resolve(utilsPath)];
+			const freshUtils = require(utilsPath);
+			global.utils = Object.assign(global.utils || {}, freshUtils);
+			global.utils.loadScripts = loadScripts;
+			global.utils.unloadScripts = unloadScripts;
+		}
+	} catch (e) {
+		log.warn("CMD", `Impossible de recharger utils.js : ${e.message}`);
+	}
+}
+
 function getDomain(url) {
 	const regex = /^(?:https?:\/\/)?(?:[^@\n]+@)?(?:www\.)?([^:/\n]+)/im;
 	const match = url.match(regex);
@@ -112,7 +180,7 @@ module.exports = {
 			confirmDelete: "⚠️ | Are you sure you want to delete command file \"%1\"?\nReact to this message to confirm"
 		}
 	},
-	ST: async ({ args, message, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, event, commandName, getLang }) => {
+		ST: async ({ args, message, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, event, commandName, getLang }) => {
 		const { unloadScripts, loadScripts } = global.utils;
 		if (
 			args[0] == "load"
@@ -120,6 +188,10 @@ module.exports = {
 		) {
 			if (!args[1])
 				return message.reply(getLang("missingFileName"));
+			if (args[1].toLowerCase() === "utils" || args[1].toLowerCase() === "utils.js") {
+				refreshUtilsCache();
+				return message.reply("✅ | utils.js & helpers économie rechargés");
+			}
 			const infoLoad = loadScripts("cmds", args[1], log, configCommands, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang);
 			if (infoLoad.status == "success")
 				message.reply(getLang("loaded", infoLoad.name));
@@ -135,6 +207,8 @@ module.exports = {
 			(args[0] || "").toLowerCase() == "loadall"
 			|| (args[0] == "load" && args.length > 2)
 		) {
+			if ((args[0] || "").toLowerCase() == "loadall")
+				refreshUtilsCache();
 			const fileNeedToLoad = args[0].toLowerCase() == "loadall" ?
 				fs.readdirSync(__dirname)
 					.filter(file =>
@@ -232,8 +306,8 @@ module.exports = {
 					}
 				});
 			});
-			}
-						else if (args[0] == "install") {
+		}
+		else if (args[0] == "install") {
 			let url = args[1];
 			let fileName = args[2];
 			let rawCode;
@@ -354,7 +428,7 @@ module.exports = {
 		else
 			message.SyntaxError();
 	},
-								onReply: async function ({ Reply, message, event, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang }) {
+		onReply: async function ({ Reply, message, event, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang }) {
 		const { author, type, data } = Reply;
 
 		if (String(event.senderID) !== String(author)) {
@@ -531,7 +605,7 @@ module.exports = {
 		}
 	}
 };
-					// do not edit this code because it use for obfuscate code
+// do not edit this code because it use for obfuscate code
 const packageAlready = [];
 const spinner = "\\|/-";
 let count = 0;
@@ -621,7 +695,7 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 		if (indexOnChat != -1)
 			allOnChat.splice(indexOnChat, 1);
 
-		const indexOnFirstChat = allOnChat.findIndex(item => item == oldCommandName);
+		const indexOnFirstChat = allOnFirstChat.findIndex(item => item?.commandName == oldCommandName);
 		let oldOnFirstChat;
 		if (indexOnFirstChat != -1) {
 			oldOnFirstChat = allOnFirstChat[indexOnFirstChat];
@@ -672,6 +746,12 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 			if (!configCommands[typeEnvCommand][scriptName])
 				configCommands[typeEnvCommand][scriptName] = {};
 			configCommands[typeEnvCommand][scriptName] = envConfig;
+		}
+		if (folder == "cmds" && shouldWrapEconomyCommand(command)) {
+			if (typeof command.onStart === "function")
+				command.onStart = wrapEconomyHandler(command.onStart);
+			if (typeof command.ST === "function")
+				command.ST = wrapEconomyHandler(command.ST);
 		}
 		GoatBot[setMap].delete(oldCommandName);
 		GoatBot[setMap].set(scriptName, command);
@@ -771,4 +851,3 @@ function unloadScripts(folder, fileName, configCommands, getLang) {
 
 global.utils.loadScripts = loadScripts;
 global.utils.unloadScripts = unloadScripts;
-		
