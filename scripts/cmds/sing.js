@@ -1,93 +1,138 @@
-
 const axios = require("axios");
-const yts = require("yt-search");
-const fs = require("fs");
+const fs = require("fs-extra");
 const path = require("path");
+const ytSearch = require("yt-search");
+
+const TMP_DIR = path.join(__dirname, "tmp");
+
+function cleanFileName(name = "audio") {
+	return String(name)
+		.replace(/[\\/:*?"<>|]/g, "")
+		.replace(/\s+/g, "_")
+		.slice(0, 60) || "audio";
+}
+
+async function fetchAudioStreamUrl(videoUrl) {
+	const endpoints = [
+		`https://api.ryzendesu.vip/api/downloader/ytmp3?url=${encodeURIComponent(videoUrl)}`,
+		`https://api.agatz.xyz/api/ytmp3?url=${encodeURIComponent(videoUrl)}`
+	];
+
+	for (const endpoint of endpoints) {
+		try {
+			const { data } = await axios.get(endpoint, { timeout: 20000 });
+			const downloadUrl =
+				data?.url ||
+				data?.data?.url ||
+				data?.data?.downloadUrl ||
+				data?.result?.url ||
+				data?.download_url;
+
+			if (downloadUrl && typeof downloadUrl === "string") {
+				return downloadUrl;
+			}
+		} catch (_) {
+			// Essaie l'endpoint suivant
+		}
+	}
+
+	return null;
+}
 
 module.exports = {
-  config: {
-    name: "sing",
-    aliases: [],
-    version: "2.4.72",
-    author: "ST | Sheikh Tamim",
-    countDown: 5,
-    role: 0,
-    shortDescription: "Search and download YouTube songs",
-    longDescription: "Search and download audio from YouTube",
-    category: "music",
-    guide: {
-      en: "{pn} <song name>"
-    }
-  },
+	config: {
+		name: "sing",
+		version: "1.0.0",
+		author: "GoatBot",
+		countDown: 5,
+		role: 0,
+		description: {
+			vi: "Tải và phát nhạc từ YouTube",
+			en: "Download and play music from YouTube",
+			fr: "Télécharge et envoie une chanson depuis YouTube"
+		},
+		category: "Media",
+		guide: {
+			vi: "   {pn} <tên bài hát hoặc link>",
+			en: "   {pn} <song name or link>",
+			fr: "   {pn} <titre de la chanson ou lien>"
+		}
+	},
 
-  ST: async function ({ message, args }) {
-    const stbotApi = new global.utils.STBotApis();
-    const query = args.join(" ");
-    if (!query) return message.reply("🎵 Please enter a song name.");
+	onStart: async function ({ args, message }) {
+		const query = (args || []).join(" ").trim();
+		if (!query) {
+			return message.reply("❌ Donne le titre d'une chanson ou un lien YouTube. Exemple : `sing calm down`");
+		}
 
-    const processingMsg = await message.pr("⏳ Searching and downloading audio...");
+		const waitMsg = await message.reply(`🔎 Recherche de **${query}**...`);
+		const filePath = path.join(TMP_DIR, `sing_${Date.now()}.mp3`);
 
-    try {
-      const searchResult = await yts(query);
-      if (!searchResult.videos.length) {
-        await processingMsg.error("❌ No videos found for your query.");
-        return;
-      }
+		try {
+			let video = null;
 
-      const video = searchResult.videos[0];
-      const videoUrl = video.url;
-      const payload = { url: videoUrl };
+			if (/^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(query)) {
+				const idMatch = query.match(/(?:v=|youtu\.be\/|shorts\/)([a-zA-Z0-9_-]{11})/);
+				const videoId = idMatch?.[1];
+				if (videoId) {
+					const info = await ytSearch({ videoId });
+					video = info || { title: "Audio YouTube", url: query, timestamp: "?" };
+				}
+			} else {
+				const search = await ytSearch(query);
+				video = search?.videos?.[0] || null;
+			}
 
-      const response = await axios.post(
-        `${stbotApi.baseURL}/cyt/youtube`,
-        payload,
-        { 
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': stbotApi.xApiKey
-          }
-        }
-      );
+			if (!video || !video.url) {
+				return message.reply("❌ Aucun résultat trouvé sur YouTube.");
+			}
 
-      if (response.data.success && response.data.medias) {
-        const audioMedia = response.data.medias.find(m => m.type === 'audio');
+			const audioUrl = await fetchAudioStreamUrl(video.url);
+			if (!audioUrl) {
+				return message.reply("⚠️ Impossible de récupérer le lien audio pour le moment (API externe indisponible).");
+			}
 
-        if (!audioMedia) {
-          await processingMsg.error("❌ No audio format found.");
-          return;
-        }
+			await fs.ensureDir(TMP_DIR);
+			const response = await axios.get(audioUrl, {
+				responseType: "stream",
+				timeout: 60000
+			});
 
-        const audioUrl = `${stbotApi.baseURL}${audioMedia.downloadUrl || audioMedia.proxyUrl}`;
-        const title = response.data.title;
-        const filename = `audio_${Date.now()}.mp3`;
+			const writer = fs.createWriteStream(filePath);
+			response.data.pipe(writer);
 
-        const cacheDir = path.join(__dirname, "cache");
-        if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
-        const cachePath = path.join(cacheDir, filename);
+			await new Promise((resolve, reject) => {
+				writer.on("finish", resolve);
+				writer.on("error", reject);
+				response.data.on("error", reject);
+			});
 
-        const audioResponse = await axios.get(audioUrl, {
-          responseType: "arraybuffer"
-        });
+			const stat = await fs.stat(filePath);
+			if (!stat.size || stat.size < 1024) {
+				throw new Error("Fichier audio vide ou corrompu");
+			}
 
-        fs.writeFileSync(cachePath, Buffer.from(audioResponse.data));
+			const safeTitle = cleanFileName(video.title);
+			const attachment = fs.createReadStream(filePath);
+			attachment.path = `${safeTitle}.mp3`;
 
-        await processingMsg.success();
-
-        await message.reply({
-          body: `🎶 Now Playing: ${title}`,
-          attachment: fs.createReadStream(cachePath)
-        });
-
-        setTimeout(() => {
-          if (fs.existsSync(cachePath)) fs.unlinkSync(cachePath);
-        }, 5000);
-      } else {
-        await processingMsg.error("❌ Failed to download the audio.");
-      }
-
-    } catch (err) {
-      global.logger.error('Sing command error', err);
-      await processingMsg.error("⚠️ Error while processing your request: " + err.message);
-    }
-  }
+			await message.reply({
+				body:
+					`🎵 **${video.title}**\n` +
+					`⏱️ Durée : ${video.timestamp || "N/A"}\n` +
+					`🔗 ${video.url}`,
+				attachment
+			});
+		} catch (err) {
+			console.error("[SING ERROR]:", err?.message || err);
+			await message.reply(`❌ Erreur lors de l'envoi audio : ${err?.message || "inconnue"}`);
+		} finally {
+			if (waitMsg?.messageID && typeof message.unsend === "function") {
+				message.unsend(waitMsg.messageID).catch(() => {});
+			}
+			setTimeout(() => {
+				fs.remove(filePath).catch(() => {});
+			}, 3000);
+		}
+	}
 };
