@@ -5,13 +5,19 @@ module.exports = {
 	config: {
 		name: "delghost",
 		aliases: ["dg"],
-		version: "2.1",
+		version: "2.2",
 		author: "Pedro",
 		countDown: 5,
 		role: 2,
-		description: "Supprime les utilisateurs bannis ou inexistants de la base",
-		category: "owner",
+		description: {
+			vi: "Xóa người dùng bị cấm hoặc không tồn tại khỏi dữ liệu",
+			en: "Remove banned or non-existent users from database",
+			fr: "Supprime les utilisateurs bannis ou inexistants de la base"
+		},
+		category: "Owner",
 		guide: {
+			vi: "   {pn}: xem trước\n   {pn} confirm: xóa khỏi usersData\n   {pn} id <uid1> <uid2> [confirm]",
+			en: "   {pn}: preview\n   {pn} confirm: delete from usersData\n   {pn} id <uid1> <uid2> [confirm]",
 			fr:
 				"   {pn} : aperçu des comptes détectés\n"
 				"   {pn} confirm : supprime de usersData\n"
@@ -24,7 +30,7 @@ module.exports = {
 			return message.reply("❌ usersData.getAll est indisponible sur ce bot.");
 		}
 
-		const rawArgs = [...args];
+		const rawArgs = Array.isArray(args) ? [...args] : [];
 		const confirm = rawArgs.some((a) => String(a).toLowerCase() === "confirm");
 		const cleanArgs = rawArgs.filter((a) => String(a).toLowerCase() !== "confirm");
 		const mode = (cleanArgs[0] || "preview").toLowerCase();
@@ -36,11 +42,16 @@ module.exports = {
 			return message.reply(`❌ Erreur lecture usersData : ${err.message}`);
 		}
 
+		// Certaines versions retournent un objet { [uid]: user } au lieu d'un tableau
+		if (allUsers && !Array.isArray(allUsers) && typeof allUsers === "object") {
+			allUsers = Object.entries(allUsers).map(([id, u]) => ({ userID: id, ...u }));
+		}
+
 		if (!Array.isArray(allUsers) || !allUsers.length) {
 			return message.reply("ℹ️ Aucun utilisateur trouvé.");
 		}
 
-		const getUid = (u) => String(u.userID || u.id || u._id || "").trim();
+		const getUid = (u) => String(u?.userID || u?.id || u?._id || "").trim();
 
 		let matches = [];
 		if (mode === "id") {
@@ -51,8 +62,8 @@ module.exports = {
 			matches = allUsers.filter((u) => ids.includes(getUid(u)));
 		} else {
 			matches = allUsers.filter((u) => {
-				const name = String(u.name || "").toLowerCase().trim();
-				const banned = Boolean(u.banned?.status || u.isBanned || u.data?.banned);
+				const name = String(u?.name || "").toLowerCase().trim();
+				const banned = Boolean(u?.banned?.status || u?.isBanned || u?.data?.banned);
 				const deadName =
 					!name ||
 					name.includes("utilisateur(ice) facebook") ||
@@ -67,24 +78,25 @@ module.exports = {
 			return message.reply("✅ Aucun compte banni ou inexistant trouvé.");
 		}
 
-		const backupDir = path.join(process.cwd(), "backups");
-		fs.mkdirSync(backupDir, { recursive: true });
-		const backupFile = path.join(backupDir, `delghost_${Date.now()}.json`);
-		fs.writeFileSync(backupFile, JSON.stringify(matches, null, 2), "utf8");
-
 		if (!confirm) {
 			const preview = matches
 				.slice(0, 15)
 				.map((u) => `• ${u.name || "Sans nom"} (${getUid(u)})`)
 				.join("\n");
 
+			const extra = matches.length > 15 ? `\n... et ${matches.length - 15} autre(s)` : "";
+
 			return message.reply(
-				`🔎 ${matches.length} compte(s) trouvé(s)\n` +
-				`💾 Backup : ${path.basename(backupFile)}\n\n` +
-				`${preview}\n\n` +
+				`🔎 ${matches.length} compte(s) trouvé(s)\n\n` +
+				`${preview}${extra}\n\n` +
 				`Tape : !dg confirm`
 			);
 		}
+
+		const backupDir = path.join(process.cwd(), "backups");
+		fs.mkdirSync(backupDir, { recursive: true });
+		const backupFile = path.join(backupDir, `delghost_${Date.now()}.json`);
+		fs.writeFileSync(backupFile, JSON.stringify(matches, null, 2), "utf8");
 
 		let deleted = 0;
 		let failed = 0;
