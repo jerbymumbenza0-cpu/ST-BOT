@@ -110,6 +110,13 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
         return;
     }
 
+    if (typeof global.parseAmount !== "function" && typeof global.utils?.parseAmount === "function") {
+      global.parseAmount = global.utils.parseAmount;
+    }
+    if (typeof global.formatMoney !== "function" && typeof global.utils?.formatMoney === "function") {
+      global.formatMoney = global.utils.formatMoney;
+    }
+
     const message = createFuncMessage(api, event);
 
     await handlerCheckDB(usersData, threadsData, event);
@@ -166,4 +173,3 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
     }
   };
 };
-    
