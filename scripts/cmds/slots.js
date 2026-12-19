@@ -24,8 +24,55 @@ const GAME_EXPIRE_MS  = 1000 * 60 * 45;
 const BOT_DELAY       = 1000;
 const REELS           = 5;
 const ROWS            = 3;
+const MIN_BET         = 50;
+const MAX_BET         = 1e93; // 1Tg (10^93)
 const activeGames     = new Map();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const ECONOMY_SUFFIX_MAP = {
+  k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
+  q: 1e15,  qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
+  oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
+  dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
+  sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
+  vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
+  qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
+  ocv: 1e87, nov: 1e90, tg: 1e93
+};
+
+const ECONOMY_UNITS = [
+  { value: 1e93, suffix: "Tg" },
+  { value: 1e90, suffix: "Nov" },
+  { value: 1e87, suffix: "Ocv" },
+  { value: 1e84, suffix: "Spv" },
+  { value: 1e81, suffix: "Sxv" },
+  { value: 1e78, suffix: "Qiv" },
+  { value: 1e75, suffix: "Qav" },
+  { value: 1e72, suffix: "Tv" },
+  { value: 1e69, suffix: "Dv" },
+  { value: 1e66, suffix: "Uv" },
+  { value: 1e63, suffix: "Vg" },
+  { value: 1e60, suffix: "Nod" },
+  { value: 1e57, suffix: "Ocd" },
+  { value: 1e54, suffix: "Spd" },
+  { value: 1e51, suffix: "Sxd" },
+  { value: 1e48, suffix: "Qid" },
+  { value: 1e45, suffix: "Qad" },
+  { value: 1e42, suffix: "Td" },
+  { value: 1e39, suffix: "Dd" },
+  { value: 1e36, suffix: "Ud" },
+  { value: 1e33, suffix: "Dc" },
+  { value: 1e30, suffix: "No" },
+  { value: 1e27, suffix: "Oc" },
+  { value: 1e24, suffix: "Sp" },
+  { value: 1e21, suffix: "Sx" },
+  { value: 1e18, suffix: "Qi" },
+  { value: 1e15, suffix: "Qa" },
+  { value: 1e12, suffix: "T" },
+  { value: 1e9,  suffix: "B" },
+  { value: 1e6,  suffix: "M" },
+  { value: 1e3,  suffix: "K" }
+];
 
 const SYMBOLS = [
   { id: "seven",   label: "7",       freq: 2,  vals: [0, 0, 50,  200, 500],  tier: 6 },
@@ -57,19 +104,52 @@ const PAYLINES = [
 ];
 
 const BET_LEVELS = {
-  low:    { label: "Low Roller",  min: 50,   max: 200,   jackpotContrib: 0.01 },
-  mid:    { label: "Mid Roller",  min: 200,  max: 1000,  jackpotContrib: 0.03 },
-  high:   { label: "High Roller", min: 1000, max: 100000, jackpotContrib: 0.05 },
+  low:    { label: "Low Roller",  min: 50,   max: 200,      jackpotContrib: 0.01 },
+  mid:    { label: "Mid Roller",  min: 200,  max: 1000,     jackpotContrib: 0.03 },
+  high:   { label: "High Roller", min: 1000, max: MAX_BET,  jackpotContrib: 0.05 },
 };
 
 let GLOBAL_JACKPOT = 1000000;
 
 function fmt(n) {
   if (!Number.isFinite(n)) return "0";
-  if (n >= 1e9)  return `${(n/1e9).toFixed(2)}B`;
-  if (n >= 1e6)  return `${(n/1e6).toFixed(2)}M`;
-  if (n >= 1e3)  return `${(n/1e3).toFixed(1)}K`;
-  return String(Math.round(n));
+  if (typeof global.formatMoney === "function") {
+    return String(global.formatMoney(n)).replace(/\s*\$$/, "");
+  }
+  const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
+    ? global.ECONOMY_UNITS.map((u) => ({ value: u.value, suffix: u.suffix || u.symbol }))
+    : ECONOMY_UNITS;
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(n);
+  const scale = units.find((s) => abs >= s.value);
+  if (scale) {
+    const scaled = (abs / scale.value).toFixed(2).replace(/\.?0+$/, "");
+    return `${sign}${scaled}${scale.suffix}`;
+  }
+  return `${sign}${Math.round(abs)}`;
+}
+
+function parseAmount(raw) {
+  if (!raw) return NaN;
+  const cleaned = String(raw).trim().toLowerCase().replace(/[$€£,\s]/g, "");
+  if (!cleaned) return NaN;
+
+  if (typeof global.parseAmount === "function") {
+    const parsedGlobal = global.parseAmount(cleaned);
+    if (Number.isFinite(parsedGlobal)) return parsedGlobal;
+  }
+
+  const match = cleaned.match(/^(\d+(?:\.\d+)?)(tg|nov|ocv|spv|sxv|qiv|qav|qad|qid|sxd|spd|ocd|nod|qa|qi|sx|sp|oc|no|dc|ud|dd|td|vg|uv|dv|tv|k|m|b|t|q)?$/i);
+  if (!match) return NaN;
+
+  let value = parseFloat(match[1]);
+  const suffix = (match[2] || "").toLowerCase();
+  const suffixMap = global.ECONOMY_SUFFIX_MAP && typeof global.ECONOMY_SUFFIX_MAP === "object"
+    ? { ...ECONOMY_SUFFIX_MAP, ...global.ECONOMY_SUFFIX_MAP }
+    : ECONOMY_SUFFIX_MAP;
+
+  if (suffix && suffixMap[suffix]) value *= suffixMap[suffix];
+  return Number.isFinite(value) ? value : NaN;
 }
 
 function spinReels() {
@@ -133,14 +213,12 @@ function evaluateSpin(grid, bet, activePaylines) {
 
   return { results, totalWin, freeSpins, scatterCount, jackpotHit };
 }
-
 function drawSymbol(ctx, id, cx, cy, size) {
   const s = size * 0.38;
   ctx.save();
   ctx.translate(cx, cy);
 
   switch (id) {
-
     case "seven": {
       ctx.font = `bold ${Math.floor(size*0.68)}px SlotFont, Arial`;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -151,16 +229,12 @@ function drawSymbol(ctx, id, cx, cy, size) {
       ctx.fillText("7", 0, 2);
       break;
     }
-
     case "diamond": {
       const g = ctx.createLinearGradient(-s, 0, s, 0);
       g.addColorStop(0, "#00e5ff"); g.addColorStop(0.5, "#ffffff"); g.addColorStop(1, "#0088cc");
       ctx.shadowColor = "#00e5ff"; ctx.shadowBlur = 16;
       ctx.beginPath();
-      ctx.moveTo(0, -s*1.2);
-      ctx.lineTo(s*0.9, 0);
-      ctx.lineTo(0, s*1.2);
-      ctx.lineTo(-s*0.9, 0);
+      ctx.moveTo(0, -s*1.2); ctx.lineTo(s*0.9, 0); ctx.lineTo(0, s*1.2); ctx.lineTo(-s*0.9, 0);
       ctx.closePath();
       ctx.fillStyle = g; ctx.fill();
       ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 1.5;
@@ -168,25 +242,16 @@ function drawSymbol(ctx, id, cx, cy, size) {
       ctx.beginPath(); ctx.moveTo(-s*0.9,0); ctx.lineTo(s*0.9,0); ctx.stroke();
       break;
     }
-
     case "crown": {
       const cg = ctx.createLinearGradient(0, -s, 0, s);
       cg.addColorStop(0, "#ffe066"); cg.addColorStop(0.5, "#c9a84c"); cg.addColorStop(1, "#7a5c00");
       ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 18;
       ctx.fillStyle = cg;
+      ctx.beginPath(); ctx.rect(-s*1.0, s*0.1, s*2.0, s*0.9); ctx.fill();
       ctx.beginPath();
-      ctx.rect(-s*1.0, s*0.1, s*2.0, s*0.9);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-s, s*0.1);
-      ctx.lineTo(-s, -s*0.6);
-      ctx.lineTo(-s*0.5, -s*0.1);
-      ctx.lineTo(0, -s*0.85);
-      ctx.lineTo(s*0.5, -s*0.1);
-      ctx.lineTo(s, -s*0.6);
-      ctx.lineTo(s, s*0.1);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(-s, s*0.1); ctx.lineTo(-s, -s*0.6); ctx.lineTo(-s*0.5, -s*0.1);
+      ctx.lineTo(0, -s*0.85); ctx.lineTo(s*0.5, -s*0.1); ctx.lineTo(s, -s*0.6); ctx.lineTo(s, s*0.1);
+      ctx.closePath(); ctx.fill();
       for (const gx of [-s*0.55, 0, s*0.55]) {
         ctx.beginPath(); ctx.arc(gx, s*0.5, s*0.18, 0, Math.PI*2);
         ctx.fillStyle = "#ff3366"; ctx.fill();
@@ -194,7 +259,6 @@ function drawSymbol(ctx, id, cx, cy, size) {
       }
       break;
     }
-
     case "bell": {
       const bg2 = ctx.createRadialGradient(-s*0.2, -s*0.3, 0, 0, 0, s*1.2);
       bg2.addColorStop(0, "#ffe066"); bg2.addColorStop(0.6, "#c9a84c"); bg2.addColorStop(1, "#7a5c00");
@@ -205,16 +269,12 @@ function drawSymbol(ctx, id, cx, cy, size) {
       ctx.bezierCurveTo(-s*1.1, -s*1.1, -s*1.2, s*0.4, -s*0.9, s*0.6);
       ctx.lineTo(s*0.9, s*0.6);
       ctx.bezierCurveTo(s*1.2, s*0.4, s*1.1, -s*1.1, s*0.15, -s*1.1);
-      ctx.closePath();
-      ctx.fill();
+      ctx.closePath(); ctx.fill();
       ctx.strokeStyle = "#7a5c00"; ctx.lineWidth = 2; ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, s*0.85, s*0.2, 0, Math.PI*2);
-      ctx.fillStyle = "#c9a84c"; ctx.fill();
-      ctx.beginPath(); ctx.arc(0, -s*1.1, s*0.18, 0, Math.PI*2);
-      ctx.strokeStyle = "#c9a84c"; ctx.lineWidth = 4; ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, s*0.85, s*0.2, 0, Math.PI*2); ctx.fillStyle = "#c9a84c"; ctx.fill();
+      ctx.beginPath(); ctx.arc(0, -s*1.1, s*0.18, 0, Math.PI*2); ctx.strokeStyle = "#c9a84c"; ctx.lineWidth = 4; ctx.stroke();
       break;
     }
-
     case "star": {
       ctx.shadowColor = "#ffe066"; ctx.shadowBlur = 16;
       const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, s*1.2);
@@ -231,81 +291,58 @@ function drawSymbol(ctx, id, cx, cy, size) {
       ctx.strokeStyle = "#f57f17"; ctx.lineWidth = 2; ctx.stroke();
       break;
     }
-
     case "bar": {
       const bg3 = ctx.createLinearGradient(0, -s, 0, s);
       bg3.addColorStop(0, "#7c3aed"); bg3.addColorStop(0.5, "#4c1d95"); bg3.addColorStop(1, "#2d1b69");
       ctx.shadowColor = "#7c3aed"; ctx.shadowBlur = 12;
-      ctx.beginPath(); ctx.roundRect(-s*1.1, -s*0.7, s*2.2, s*1.4, s*0.2);
-      ctx.fillStyle = bg3; ctx.fill();
+      ctx.beginPath(); ctx.roundRect(-s*1.1, -s*0.7, s*2.2, s*1.4, s*0.2); ctx.fillStyle = bg3; ctx.fill();
       ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = 3; ctx.stroke();
       ctx.font = `bold ${Math.floor(s*1.1)}px SlotFont, Arial`;
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = "#c4b5fd";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#c4b5fd";
       ctx.fillText("BAR", 0, 2);
       break;
     }
-
     case "lemon": {
       ctx.shadowColor = "#ffe066"; ctx.shadowBlur = 10;
       const lg = ctx.createRadialGradient(-s*0.2, -s*0.2, 0, 0, 0, s);
       lg.addColorStop(0, "#fff59d"); lg.addColorStop(0.5, "#fdd835"); lg.addColorStop(1, "#f9a825");
       ctx.fillStyle = lg;
-      ctx.beginPath();
-      ctx.ellipse(0, s*0.1, s*0.85, s*1.0, 0.3, 0, Math.PI*2);
-      ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, s*0.1, s*0.85, s*1.0, 0.3, 0, Math.PI*2); ctx.fill();
       ctx.strokeStyle = "#f57f17"; ctx.lineWidth = 2; ctx.stroke();
       ctx.fillStyle = "#2e7d32";
-      ctx.beginPath();
-      ctx.ellipse(-s*0.1, -s*0.9, s*0.35, s*0.2, -0.6, 0, Math.PI*2);
-      ctx.fill();
+      ctx.beginPath(); ctx.ellipse(-s*0.1, -s*0.9, s*0.35, s*0.2, -0.6, 0, Math.PI*2); ctx.fill();
       ctx.fillStyle = "rgba(255,255,255,0.35)";
-      ctx.beginPath();
-      ctx.ellipse(-s*0.25, -s*0.3, s*0.25, s*0.18, 0.5, 0, Math.PI*2);
-      ctx.fill();
+      ctx.beginPath(); ctx.ellipse(-s*0.25, -s*0.3, s*0.25, s*0.18, 0.5, 0, Math.PI*2); ctx.fill();
       break;
     }
-
     case "cherry": {
       ctx.shadowColor = "#ff1744"; ctx.shadowBlur = 10;
       ctx.strokeStyle = "#388e3c"; ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(0, s*0.2);
-      ctx.quadraticCurveTo(-s*0.6, -s*0.5, -s*0.7, -s*0.8);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, s*0.2);
-      ctx.quadraticCurveTo(s*0.6, -s*0.5, s*0.7, -s*0.8);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, s*0.2); ctx.quadraticCurveTo(-s*0.6, -s*0.5, -s*0.7, -s*0.8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, s*0.2); ctx.quadraticCurveTo(s*0.6, -s*0.5, s*0.7, -s*0.8); ctx.stroke();
       const cRad = s * 0.5;
       for (const [bx2, by2] of [[-s*0.7, -s*0.8],[s*0.7,-s*0.8]]) {
         const cg2 = ctx.createRadialGradient(bx2-cRad*0.3, by2-cRad*0.3, 0, bx2, by2, cRad);
         cg2.addColorStop(0, "#ff6b6b"); cg2.addColorStop(0.5, "#ff1744"); cg2.addColorStop(1, "#b71c1c");
-        ctx.beginPath(); ctx.arc(bx2, by2, cRad, 0, Math.PI*2);
-        ctx.fillStyle = cg2; ctx.fill();
+        ctx.beginPath(); ctx.arc(bx2, by2, cRad, 0, Math.PI*2); ctx.fillStyle = cg2; ctx.fill();
         ctx.fillStyle = "rgba(255,255,255,0.3)";
-        ctx.beginPath(); ctx.ellipse(bx2-cRad*0.25, by2-cRad*0.25, cRad*0.3, cRad*0.2, 0, 0, Math.PI*2);
-        ctx.fill();
+        ctx.beginPath(); ctx.ellipse(bx2-cRad*0.25, by2-cRad*0.25, cRad*0.3, cRad*0.2, 0, 0, Math.PI*2); ctx.fill();
       }
       break;
     }
-
     case "wild": {
       ctx.shadowColor = "#ff00ff"; ctx.shadowBlur = 22;
       const wg = ctx.createLinearGradient(-s*1.2, -s*0.6, s*1.2, s*0.6);
       wg.addColorStop(0, "#f500ff"); wg.addColorStop(0.5, "#9c00e4"); wg.addColorStop(1, "#5500aa");
-      ctx.beginPath(); ctx.roundRect(-s*1.2, -s*0.55, s*2.4, s*1.1, s*0.22);
-      ctx.fillStyle = wg; ctx.fill();
+      ctx.beginPath(); ctx.roundRect(-s*1.2, -s*0.55, s*2.4, s*1.1, s*0.22); ctx.fillStyle = wg; ctx.fill();
       ctx.strokeStyle = "#ff88ff"; ctx.lineWidth = 3; ctx.stroke();
       ctx.fillStyle = "rgba(255,255,255,0.15)";
       ctx.beginPath(); ctx.roundRect(-s*1.2, -s*0.55, s*2.4, s*0.42, s*0.22); ctx.fill();
       ctx.font = `bold ${Math.floor(s*0.82)}px SlotFont, Arial`;
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#ffffff";
       ctx.fillText("WILD", 0, 2);
       break;
     }
-
     case "scatter": {
       ctx.shadowColor = "#ffea00"; ctx.shadowBlur = 26;
       const hg = ctx.createRadialGradient(0, 0, 0, 0, 0, s*1.1);
@@ -321,29 +358,21 @@ function drawSymbol(ctx, id, cx, cy, size) {
       ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 2;
       for (let i = 0; i < 6; i++) {
         const a = (Math.PI / 3) * i;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a)*s*0.3, Math.sin(a)*s*0.3);
-        ctx.lineTo(Math.cos(a)*s*1.0, Math.sin(a)*s*1.0);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(Math.cos(a)*s*0.3, Math.sin(a)*s*0.3); ctx.lineTo(Math.cos(a)*s*1.0, Math.sin(a)*s*1.0); ctx.stroke();
       }
       ctx.font = `bold ${Math.floor(s*0.56)}px SlotFont, Arial`;
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = "#3e2000";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#3e2000";
       ctx.fillText("BONUS", 0, 2);
       break;
     }
-
     default: {
       ctx.fillStyle = "#ffffff"; ctx.font = SF.bold(Math.floor(size*0.4));
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText("?", 0, 2);
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("?", 0, 2);
     }
   }
   ctx.restore();
 }
-
 const W = 1400, H = 920;
-const REEL_PAD    = 20;
 const REEL_AREA_X = 60;
 const REEL_AREA_Y = 175;
 const REEL_AREA_W = 820;
@@ -412,8 +441,7 @@ function drawHeader(ctx, game) {
   tg.addColorStop(0, "#ff88ff"); tg.addColorStop(0.5, "#cc00ff"); tg.addColorStop(1, "#ff44aa");
   ctx.save();
   ctx.shadowColor = "#cc00ff"; ctx.shadowBlur = 22;
-  ctx.font = SF.bold(52);
-  ctx.fillStyle = tg;
+  ctx.font = SF.bold(52); ctx.fillStyle = tg;
   ctx.fillText("SLOTS  ROYAL", 65, 88);
   ctx.restore();
 
@@ -426,23 +454,19 @@ function drawHeader(ctx, game) {
   rrPath(ctx, jpX, 24, 340, 120, 16); ctx.stroke();
   ctx.restore();
 
-  ctx.font = SF.semi(17); ctx.fillStyle = "#ffd700";
-  ctx.textAlign = "center";
+  ctx.font = SF.semi(17); ctx.fillStyle = "#ffd700"; ctx.textAlign = "center";
   ctx.fillText("JACKPOT PROGRESSIF", jpX + 170, 52);
   const jg = ctx.createLinearGradient(jpX, 60, jpX+340, 100);
   jg.addColorStop(0, "#ffe066"); jg.addColorStop(0.5, "#ffffff"); jg.addColorStop(1, "#ffe066");
   ctx.save();
   ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 30;
-  ctx.font = SF.bold(38);
-  ctx.fillStyle = jg;
+  ctx.font = SF.bold(38); ctx.fillStyle = jg;
   ctx.fillText(fmt(GLOBAL_JACKPOT), jpX + 170, 100);
   ctx.restore();
 
-  const current = game.players[game.turnIndex];
   ctx.font = SF.semi(19); ctx.fillStyle = "#e0aaff"; ctx.textAlign = "left";
   const infoStr = `Mise: ${fmt(game.currentBet)}  |  Lignes: ${game.activePaylines}  |  ${game.betLevel.label}  |  Free Spins: ${game.freeSpins}`;
   ctx.fillText(infoStr, 65, 126);
-  ctx.textAlign = "left";
 }
 
 function drawMachine(ctx, game, result) {
@@ -453,27 +477,22 @@ function drawMachine(ctx, game, result) {
   ctx.shadowColor = "#7700ff"; ctx.shadowBlur = 40;
   const machBg = ctx.createLinearGradient(mx, my, mx+mw, my+mh);
   machBg.addColorStop(0, "#1a0040"); machBg.addColorStop(0.5, "#0d001f"); machBg.addColorStop(1, "#1a0040");
-  rrPath(ctx, mx-18, my-18, mw+36, mh+36, 28);
-  ctx.fillStyle = machBg; ctx.fill();
+  rrPath(ctx, mx-18, my-18, mw+36, mh+36, 28); ctx.fillStyle = machBg; ctx.fill();
   ctx.strokeStyle = "#7700ff"; ctx.lineWidth = 4;
   rrPath(ctx, mx-18, my-18, mw+36, mh+36, 28); ctx.stroke();
   ctx.restore();
 
   for (let r = 1; r < REELS; r++) {
     const lx = mx + r * CELL_W;
-    ctx.save();
-    ctx.shadowColor = "#aa00ff"; ctx.shadowBlur = 8;
+    ctx.save(); ctx.shadowColor = "#aa00ff"; ctx.shadowBlur = 8;
     ctx.strokeStyle = "rgba(170,0,255,0.4)"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(lx, my); ctx.lineTo(lx, my+mh); ctx.stroke();
-    ctx.restore();
+    ctx.beginPath(); ctx.moveTo(lx, my); ctx.lineTo(lx, my+mh); ctx.stroke(); ctx.restore();
   }
 
   for (let row = 1; row < ROWS; row++) {
     const ly = my + row * CELL_H;
-    ctx.save();
-    ctx.strokeStyle = "rgba(100,0,180,0.35)"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(mx, ly); ctx.lineTo(mx+mw, ly); ctx.stroke();
-    ctx.restore();
+    ctx.save(); ctx.strokeStyle = "rgba(100,0,180,0.35)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(mx, ly); ctx.lineTo(mx+mw, ly); ctx.stroke(); ctx.restore();
   }
 
   for (let r = 0; r < REELS; r++) {
@@ -498,11 +517,8 @@ function drawMachine(ctx, game, result) {
       const line = PAYLINES[win.line];
       const lineColors = ["#ff0000","#00ff88","#ffff00","#00aaff","#ff88ff","#ff6600","#00ffff","#ff00aa","#88ff00","#ff8800"];
       const lc = lineColors[win.line % lineColors.length];
-      ctx.save();
-      ctx.shadowColor = lc; ctx.shadowBlur = 18;
-      ctx.strokeStyle = lc; ctx.lineWidth = 4;
-      ctx.setLineDash([12, 6]);
-      ctx.globalAlpha = 0.85;
+      ctx.save(); ctx.shadowColor = lc; ctx.shadowBlur = 18;
+      ctx.strokeStyle = lc; ctx.lineWidth = 4; ctx.setLineDash([12, 6]); ctx.globalAlpha = 0.85;
       ctx.beginPath();
       for (let r = 0; r < REELS; r++) {
         const row = line[r];
@@ -510,21 +526,16 @@ function drawMachine(ctx, game, result) {
         const py = my + row * CELL_H + CELL_H/2;
         r === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
       }
-      ctx.stroke();
-      ctx.restore();
+      ctx.stroke(); ctx.restore();
     }
   }
 
-  ctx.save();
-  ctx.strokeStyle = "rgba(255,255,255,0.18)"; ctx.lineWidth = 2;
-  ctx.setLineDash([8, 6]);
+  ctx.save(); ctx.strokeStyle = "rgba(255,255,255,0.18)"; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
   const midY = my + CELL_H + CELL_H/2;
-  ctx.beginPath(); ctx.moveTo(mx, midY); ctx.lineTo(mx+mw, midY); ctx.stroke();
-  ctx.restore();
+  ctx.beginPath(); ctx.moveTo(mx, midY); ctx.lineTo(mx+mw, midY); ctx.stroke(); ctx.restore();
 
   for (let r = 0; r < REELS; r++) {
-    ctx.font = SF.regular(16); ctx.fillStyle = "rgba(200,150,255,0.6)";
-    ctx.textAlign = "center";
+    ctx.font = SF.regular(16); ctx.fillStyle = "rgba(200,150,255,0.6)"; ctx.textAlign = "center";
     ctx.fillText(`R${r+1}`, mx + r*CELL_W + CELL_W/2, my + mh + 22);
   }
   ctx.textAlign = "left";
@@ -536,21 +547,16 @@ function drawPaylinePanel(ctx, game, result) {
   const pw = W - px - 48;
   const ph = REEL_AREA_H;
 
-  ctx.save();
-  ctx.shadowColor = "#7700ff"; ctx.shadowBlur = 15;
-  rrPath(ctx, px, py, pw, ph, 18);
-  ctx.fillStyle = "rgba(20,0,40,0.92)"; ctx.fill();
+  ctx.save(); ctx.shadowColor = "#7700ff"; ctx.shadowBlur = 15;
+  rrPath(ctx, px, py, pw, ph, 18); ctx.fillStyle = "rgba(20,0,40,0.92)"; ctx.fill();
   ctx.strokeStyle = "rgba(150,0,255,0.5)"; ctx.lineWidth = 2;
-  rrPath(ctx, px, py, pw, ph, 18); ctx.stroke();
-  ctx.restore();
+  rrPath(ctx, px, py, pw, ph, 18); ctx.stroke(); ctx.restore();
 
-  ctx.font = SF.bold(20); ctx.fillStyle = "#e0aaff";
-  ctx.textAlign = "center";
+  ctx.font = SF.bold(20); ctx.fillStyle = "#e0aaff"; ctx.textAlign = "center";
   ctx.fillText("RESULTATS", px + pw/2, py + 28);
 
   ctx.save(); ctx.strokeStyle = "rgba(150,0,255,0.4)"; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(px+14, py+38); ctx.lineTo(px+pw-14, py+38); ctx.stroke();
-  ctx.restore();
+  ctx.beginPath(); ctx.moveTo(px+14, py+38); ctx.lineTo(px+pw-14, py+38); ctx.stroke(); ctx.restore();
 
   if (!result || result.results.length === 0) {
     ctx.font = SF.semi(17); ctx.fillStyle = "rgba(200,150,255,0.5)";
@@ -562,22 +568,18 @@ function drawPaylinePanel(ctx, game, result) {
     for (const win of result.results) {
       const lc = win.jackpot ? "#ffd700" : lineColors[(win.line >= 0 ? win.line : 0) % lineColors.length];
 
-      ctx.save();
-      rrPath(ctx, px+10, ry, pw-20, 52, 10);
+      ctx.save(); rrPath(ctx, px+10, ry, pw-20, 52, 10);
       ctx.fillStyle = `${lc}22`; ctx.fill();
       ctx.strokeStyle = `${lc}80`; ctx.lineWidth = 1.5;
-      rrPath(ctx, px+10, ry, pw-20, 52, 10); ctx.stroke();
-      ctx.restore();
+      rrPath(ctx, px+10, ry, pw-20, 52, 10); ctx.stroke(); ctx.restore();
 
       ctx.font = SF.bold(17); ctx.fillStyle = lc; ctx.textAlign = "left";
-      const lineLabel = win.jackpot ? "JACKPOT!" : `Ligne ${win.line + 1}`;
-      ctx.fillText(lineLabel, px+20, ry+20);
+      ctx.fillText(win.jackpot ? "JACKPOT!" : `Ligne ${win.line + 1}`, px+20, ry+20);
 
       ctx.font = SF.semi(15); ctx.fillStyle = "#ffffffcc";
       ctx.fillText(`${win.symLabel} x${win.count}`, px+20, ry+42);
 
-      ctx.font = SF.bold(20); ctx.fillStyle = "#ffd700";
-      ctx.textAlign = "right";
+      ctx.font = SF.bold(20); ctx.fillStyle = "#ffd700"; ctx.textAlign = "right";
       ctx.fillText(`+${fmt(win.win)}`, px+pw-18, ry+32);
       ctx.textAlign = "left";
 
@@ -585,14 +587,11 @@ function drawPaylinePanel(ctx, game, result) {
       if (ry > py + ph - 80) break;
     }
 
-    ctx.save();
-    rrPath(ctx, px+10, py+ph-64, pw-20, 52, 12);
+    ctx.save(); rrPath(ctx, px+10, py+ph-64, pw-20, 52, 12);
     const tg = ctx.createLinearGradient(px+10, py+ph-64, px+pw-10, py+ph-12);
     tg.addColorStop(0, "#3d0070"); tg.addColorStop(1, "#1a0040");
-    ctx.fillStyle = tg; ctx.fill();
-    ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 2.5;
-    rrPath(ctx, px+10, py+ph-64, pw-20, 52, 12); ctx.stroke();
-    ctx.restore();
+    ctx.fillStyle = tg; ctx.fill(); ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 2.5;
+    rrPath(ctx, px+10, py+ph-64, pw-20, 52, 12); ctx.stroke(); ctx.restore();
 
     ctx.font = SF.bold(16); ctx.fillStyle = "#e0aaff"; ctx.textAlign = "left";
     ctx.fillText("GAIN TOTAL", px+20, py+ph-36);
@@ -604,11 +603,9 @@ function drawPaylinePanel(ctx, game, result) {
   }
 
   if (result && result.freeSpins > 0) {
-    ctx.save();
-    ctx.shadowColor = "#00ffff"; ctx.shadowBlur = 20;
+    ctx.save(); ctx.shadowColor = "#00ffff"; ctx.shadowBlur = 20;
     rrPath(ctx, px+10, py + (result.results.length > 0 ? 70 + result.results.length*62 : ph/2-36), pw-20, 52, 12);
-    ctx.fillStyle = "rgba(0,100,100,0.6)"; ctx.fill();
-    ctx.strokeStyle = "#00ffff"; ctx.lineWidth = 2;
+    ctx.fillStyle = "rgba(0,100,100,0.6)"; ctx.fill(); ctx.strokeStyle = "#00ffff"; ctx.lineWidth = 2;
     rrPath(ctx, px+10, py + (result.results.length > 0 ? 70 + result.results.length*62 : ph/2-36), pw-20, 52, 12); ctx.stroke();
     ctx.font = SF.bold(18); ctx.fillStyle = "#00ffff"; ctx.textAlign = "center";
     ctx.fillText(`FREE SPINS: +${result.freeSpins}`, px+pw/2, py + (result.results.length > 0 ? 70 + result.results.length*62 + 32 : ph/2+8));
@@ -623,13 +620,10 @@ function drawPlayerPanel(ctx, game, result) {
   const panelX  = REEL_AREA_X;
   const panelW  = W - REEL_AREA_X * 2;
 
-  ctx.save();
-  ctx.shadowColor = "#7700ff"; ctx.shadowBlur = 12;
-  rrPath(ctx, panelX, panelY, panelW, panelH, 18);
-  ctx.fillStyle = "rgba(20,0,40,0.9)"; ctx.fill();
+  ctx.save(); ctx.shadowColor = "#7700ff"; ctx.shadowBlur = 12;
+  rrPath(ctx, panelX, panelY, panelW, panelH, 18); ctx.fillStyle = "rgba(20,0,40,0.9)"; ctx.fill();
   ctx.strokeStyle = "rgba(130,0,220,0.5)"; ctx.lineWidth = 2;
-  rrPath(ctx, panelX, panelY, panelW, panelH, 18); ctx.stroke();
-  ctx.restore();
+  rrPath(ctx, panelX, panelY, panelW, panelH, 18); ctx.stroke(); ctx.restore();
 
   const cardW = Math.floor((panelW - 20) / Math.max(1, game.players.length));
   let cx = panelX + 10;
@@ -645,28 +639,22 @@ function drawPlayerPanel(ctx, game, result) {
     const cardBg = ctx.createLinearGradient(cx, cy2, cx, cy2+cardH);
     cardBg.addColorStop(0, isCurrent ? "rgba(80,0,120,0.8)" : "rgba(30,0,60,0.7)");
     cardBg.addColorStop(1, "rgba(10,0,25,0.7)");
-    rrPath(ctx, cx, cy2, cardW-8, cardH, 14);
-    ctx.fillStyle = cardBg; ctx.fill();
+    rrPath(ctx, cx, cy2, cardW-8, cardH, 14); ctx.fillStyle = cardBg; ctx.fill();
     ctx.strokeStyle = isCurrent ? "#ff00ff" : "rgba(120,0,200,0.5)";
     ctx.lineWidth = isCurrent ? 3 : 1.5;
-    rrPath(ctx, cx, cy2, cardW-8, cardH, 14); ctx.stroke();
-    ctx.restore();
+    rrPath(ctx, cx, cy2, cardW-8, cardH, 14); ctx.stroke(); ctx.restore();
 
     const name = (p.name.length > 14 ? p.name.slice(0,13)+"." : p.name) + (p.bot ? " [BOT]" : "");
-    ctx.font = SF.bold(18); ctx.fillStyle = isCurrent ? "#ff88ff" : "#c084fc";
-    ctx.textAlign = "center";
+    ctx.font = SF.bold(18); ctx.fillStyle = isCurrent ? "#ff88ff" : "#c084fc"; ctx.textAlign = "center";
     ctx.fillText(name, cx + (cardW-8)/2, cy2 + 24);
 
     if (isCurrent) {
-      ctx.save();
-      ctx.shadowColor = "#ff00ff"; ctx.shadowBlur = 10;
+      ctx.save(); ctx.shadowColor = "#ff00ff"; ctx.shadowBlur = 10;
       rrPath(ctx, cx+8, cy2+32, cardW-24, 26, 8);
-      ctx.fillStyle = "#ff00ff44"; ctx.fill();
-      ctx.strokeStyle = "#ff00ff"; ctx.lineWidth = 1.5;
+      ctx.fillStyle = "#ff00ff44"; ctx.fill(); ctx.strokeStyle = "#ff00ff"; ctx.lineWidth = 1.5;
       rrPath(ctx, cx+8, cy2+32, cardW-24, 26, 8); ctx.stroke();
       ctx.font = SF.semi(14); ctx.fillStyle = "#ffffff";
-      ctx.fillText("LANCE LE DES", cx+(cardW-8)/2, cy2+48);
-      ctx.restore();
+      ctx.fillText("LANCE LE DES", cx+(cardW-8)/2, cy2+48); ctx.restore();
     }
 
     const balY = cy2 + (isCurrent ? 70 : 42);
@@ -694,8 +682,7 @@ function drawPlayerPanel(ctx, game, result) {
 
 function drawFooter(ctx, game) {
   const fy = H - 44;
-  ctx.font = SF.semi(17); ctx.fillStyle = "rgba(180,100,255,0.8)";
-  ctx.textAlign = "center";
+  ctx.font = SF.semi(17); ctx.fillStyle = "rgba(180,100,255,0.8)"; ctx.textAlign = "center";
   ctx.fillText("Actions: spin | bet <montant> | lines <1-10> | stop | status", W/2, fy);
 
   ctx.save();
@@ -719,20 +706,19 @@ function rrPath(ctx, x, y, w, h, r) {
   ctx.lineTo(x, y+r); ctx.quadraticCurveTo(x, y, x+r, y);
   ctx.closePath();
 }
-
 async function publishState(message, game, body, result = null) {
   game.updatedAt = Date.now();
   const canvas  = renderSlots(game, result);
-  const tmpPath = require("path").join(require("os").tmpdir(), `slots_${game.id}_${Date.now()}.png`);
-  require("fs").writeFileSync(tmpPath, canvas.toBuffer("image/png"));
+  const tmpPath = path.join(os.tmpdir(), `slots_${game.id}_${Date.now()}.png`);
+  fs.writeFileSync(tmpPath, canvas.toBuffer("image/png"));
 
   const current = game.players[game.turnIndex];
   const text    = buildText(game, body, result);
   const mentions = current && !current.bot ? [{ id: current.id, tag: current.name }] : [];
 
   return new Promise(resolve => {
-    message.reply({ body: text, attachment: require("fs").createReadStream(tmpPath), mentions }, (err, info) => {
-      try { require("fs").unlinkSync(tmpPath); } catch (_) {}
+    message.reply({ body: text, attachment: fs.createReadStream(tmpPath), mentions }, (err, info) => {
+      try { fs.unlinkSync(tmpPath); } catch (_) {}
       if (err) { console.error("[Slots] Send:", err); resolve(); return; }
       game.lastMsgID = info?.messageID;
       if (current && !current.bot && global.GoatBot?.onReply && info) {
@@ -792,7 +778,6 @@ function createGame({ threadID, commandName, players, betAmount, betLevelKey }) 
     updatedAt: Date.now(),
     startedAt: Date.now(),
     lastMsgID: null,
-    commandName,
   };
 }
 
@@ -885,11 +870,11 @@ module.exports = {
   config: {
     name: "slots",
     aliases: [],
-    version: "1.0",
+    version: "1.1",
     author: "pedri",
     countDown: 3,
     role: 0,
-    description: { fr: "Slots Royal - Machine a sous Canvas 5x3, jackpot progressif, free spins, multijoueur." },
+    description: { fr: "Slots Royal - Machine a sous Canvas 5x3, jackpot progressif, free spins, multijoueur (jusqu'a 1Tg)." },
     category: "game",
     guide: {
       fr:
@@ -904,7 +889,7 @@ module.exports = {
         `  ${fonts.monospace("slots 1v1 @joueur 500")}   : solde de depart x10\n\n` +
         `${fonts.bold("Actions en jeu :")}\n` +
         `  ${fonts.monospace("spin")}                    : Lancer les reels\n` +
-        `  ${fonts.monospace("bet <montant>")}           : Changer la mise par ligne\n` +
+        `  ${fonts.monospace("bet <montant>")}           : Changer la mise par ligne (50 a 1Tg)\n` +
         `  ${fonts.monospace("lines <1-10>")}            : Nombre de lignes actives\n` +
         `  ${fonts.monospace("status")}                  : Revoir le plateau\n` +
         `  ${fonts.monospace("stop")}                    : Quitter la partie\n\n` +
@@ -917,7 +902,7 @@ module.exports = {
         `  5 x 7 sur une ligne active = JACKPOT total!\n` +
         `  Chaque mise alimente le jackpot (1-5% selon niveau).\n\n` +
         `${fonts.bold("Niveaux de mise :")}\n` +
-        `  Low Roller: 50-200  |  Mid Roller: 200-1000  |  High Roller: 1000+`
+        `  Low Roller: 50-200  |  Mid Roller: 200-1000  |  High Roller: 1000-1Tg`
     }
   },
 
@@ -957,8 +942,8 @@ module.exports = {
     else if (mode === "1v1v1v1") playerCount = 4;
     else return message.reply(this.config.guide.fr);
 
-    const betArg   = args.find(a => /^\d+$/.test(a) && parseInt(a) >= 50);
-    const betAmount = betArg ? parseInt(betArg) : 100;
+    const parsedArgs = args.slice(1).map(a => parseAmount(a)).filter(v => Number.isFinite(v) && v >= MIN_BET);
+    const betAmount = parsedArgs.length ? Math.min(parsedArgs[parsedArgs.length - 1], MAX_BET) : 100;
     const betLevelKey = detectBetLevel(betAmount);
 
     const myName = await getUserName(api, usersData, senderID);
@@ -990,7 +975,7 @@ module.exports = {
     await runBots(message, game, usersData);
   },
 
-  onReply: async function ({ message, event, Reply, commandName, api, usersData }) {
+  onReply: async function ({ message, event, Reply, usersData }) {
     cleanupExpiredGames();
     const game = activeGames.get(Reply.gameKey);
     if (!game || game.id !== Reply.gameID) return;
@@ -1014,15 +999,16 @@ module.exports = {
     }
 
     if (parts[0] === "bet" && parts[1]) {
-      const nb = parseInt(parts[1]);
-      if (isNaN(nb) || nb < 50) return message.reply(fonts.bold("Mise minimum: 50. Ex: bet 200"));
+      const nb = parseAmount(parts[1]);
+      if (!Number.isFinite(nb) || nb < MIN_BET) return message.reply(fonts.bold(`Mise minimum: ${fmt(MIN_BET)}. Ex: bet 200`));
+      if (nb > MAX_BET) return message.reply(fonts.bold(`Mise maximum: ${fmt(MAX_BET)}.`));
       game.currentBet = nb;
       game.betLevel   = BET_LEVELS[detectBetLevel(nb)];
       return publishState(message, game, `Mise changee: ${fmt(nb)} par ligne (${game.betLevel.label})`);
     }
 
     if (parts[0] === "lines" && parts[1]) {
-      const nl = parseInt(parts[1]);
+      const nl = parseInt(parts[1], 10);
       if (isNaN(nl) || nl < 1 || nl > 10) return message.reply(fonts.bold("Lignes: 1 a 10. Ex: lines 5"));
       game.activePaylines = nl;
       return publishState(message, game, `Lignes actives: ${nl}`);
