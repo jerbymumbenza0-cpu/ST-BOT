@@ -2,6 +2,55 @@ const axios = require('axios')
 const fs = require("fs-extra");
 const nullAndUndefined = [undefined, null];
 
+const ECONOMY_CATEGORIES = new Set(["economy", "bank", "vaultx", "game", "games"]);
+const ECONOMY_SUFFIX_MAP = {
+  k: 1e3, m: 1e6, b: 1e9, t: 1e12,
+  qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
+  oc: 1e27, no: 1e30, dc: 1e33
+};
+
+function economyParseAmount(raw) {
+  if (typeof global.parseAmount === "function") return global.parseAmount(raw);
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+  const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
+  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,2})$/);
+  if (!match) return NaN;
+  const val = Number(match[1]);
+  const suf = match[2].toLowerCase();
+  if (!Number.isFinite(val)) return NaN;
+  if (!suf) return val;
+  return ECONOMY_SUFFIX_MAP[suf] ? val * ECONOMY_SUFFIX_MAP[suf] : NaN;
+}
+
+function isEconomyCommand(command) {
+  const cfg = command?.config || {};
+  if (cfg.acceptShortMoney === true) return true;
+  const cat = String(cfg.category || "").toLowerCase().trim();
+  return ECONOMY_CATEGORIES.has(cat);
+}
+
+function buildEconomyContext(command, ctx, { parseArgs = false } = {}) {
+  if (!ctx || !Array.isArray(ctx.args) || !isEconomyCommand(command))
+    return ctx;
+  const rawArgs = ctx.rawArgs ? [...ctx.rawArgs] : [...ctx.args];
+  const args = parseArgs
+    ? ctx.args.map((arg) => {
+        if (typeof arg !== "string") return arg;
+        const trimmed = arg.trim();
+        if (/^\d{10,}$/.test(trimmed)) return arg;
+        const num = economyParseAmount(trimmed);
+        return Number.isFinite(num) ? String(num) : arg;
+      })
+    : ctx.args;
+  return {
+    ...ctx,
+    rawArgs,
+    args,
+    parseAmount: economyParseAmount,
+    formatMoney: global.formatMoney || ((v) => String(v))
+  };
+}
+
 function getType(obj) {
   return Object.prototype.toString.call(obj).slice(8, -1);
 }
@@ -52,7 +101,6 @@ function isNoPrefixUser(senderID) {
   const strId = String(senderID).trim();
   return list.some((id) => String(id).trim() === strId);
 }
-
 function parseUnsendTime(unsendValue) {
   if (typeof unsendValue === 'number') {
     return unsendValue * 1000;
@@ -398,8 +446,8 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         return await message.reply(heTxt("commandSyntaxError", prefix, commandName));
       };
     }
-        let isUserCallCommand = false;
-    async function onStart() {
+    let isUserCallCommand = false;
+        async function onStart() {
       if (!body)
         return;
 
@@ -630,7 +678,9 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           onEvent: command.onEvent
         };
 
-        await (command.ST || command.onStart).call(commandContext, {
+        const handlerFn = command.ST || command.onStart;
+        const shouldParseHere = !handlerFn.__vaultxWrapped;
+        const startCtx = buildEconomyContext(command, {
           ...parameters,
           args,
           commandName,
@@ -638,7 +688,9 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           removeCommandNameFromBody,
           staiHistoryData: global.staiHistoryData,
           config: command.config
-        });
+        }, { parseArgs: shouldParseHere });
+
+        await handlerFn.call(commandContext, startCtx);
 
         api.sendMessage = originalApiSendMessage;
         message.reply = originalMessageReply;
@@ -682,13 +734,15 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           };
         }
 
-        command.onChat({
+        const chatCtx = buildEconomyContext(command, {
           ...parameters,
           isUserCallCommand,
           args,
           commandName,
           getLang: getText2
-        })
+        });
+
+        command.onChat(chatCtx)
           .then(async (handler) => {
             if (typeof handler == "function") {
               if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
@@ -756,8 +810,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           });
       }
     }
-
-    async function onFirstChat() {
+        async function onFirstChat() {
       const allOnFirstChat = GoatBot.onFirstChat || [];
       const args = body ? body.split(/ +/) : [];
 
@@ -808,7 +861,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           });
       }
     }
-        async function onReply() {
+    async function onReply() {
       if (!event.messageReply)
         return;
 
@@ -919,7 +972,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           if (isPremiumRequired(userData, effectiveSenderID, commandName, message, langCode, command))
             return;
         }
-        await command.onReply({
+        const replyCtx = buildEconomyContext(command, {
           ...parameters,
           Reply,
           args,
@@ -927,6 +980,8 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           getLang: getText2,
           config: command.config
         });
+
+        await command.onReply(replyCtx);
         log.info("onReply", `${commandName} | ${userData.name} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
       }
       catch (err) {
@@ -934,8 +989,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         await message.reply(heTxt("errorOccurred3", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
     }
-
-    async function onReaction() {
+        async function onReaction() {
       if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
         return;
       }
@@ -1025,7 +1079,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         await message.reply(heTxt("errorOccurred4", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
     }
-        async function handlerEvent() {
+    async function handlerEvent() {
       const { author } = event;
       const allEventCommand = GoatBot.eventCommands.entries();
       for (const [key] of allEventCommand) {
@@ -1053,8 +1107,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         }
       }
     }
-
-    async function onEvent() {
+        async function onEvent() {
       const allOnEvent = GoatBot.onEvent || [];
       const args = [];
       const { author } = event;
