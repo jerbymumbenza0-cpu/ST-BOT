@@ -15,6 +15,67 @@ const log = require("./logger/log.js");
 const { isHexColor, colors } = require("./func/colors.js");
 const Prism = require("./func/prism.js");
 
+const ECONOMY_SUFFIX_MAP = {
+        k: 1e3,
+        m: 1e6,
+        b: 1e9,
+        t: 1e12,
+        qa: 1e15,
+        qi: 1e18,
+        sx: 1e21,
+        sp: 1e24,
+        oc: 1e27,
+        no: 1e30,
+        dc: 1e33
+};
+
+const ECONOMY_UNITS = [
+        { value: 1e33, symbol: "Dc" },
+        { value: 1e30, symbol: "No" },
+        { value: 1e27, symbol: "Oc" },
+        { value: 1e24, symbol: "Sp" },
+        { value: 1e21, symbol: "Sx" },
+        { value: 1e18, symbol: "Qi" },
+        { value: 1e15, symbol: "Qa" },
+        { value: 1e12, symbol: "T" },
+        { value: 1e9,  symbol: "B" },
+        { value: 1e6,  symbol: "M" },
+        { value: 1e3,  symbol: "K" }
+];
+
+function parseAmount(raw) {
+        if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+        const cleaned = String(raw || "")
+                .trim()
+                .replace(/\s+/g, "")
+                .replace(",", ".");
+        const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,2})$/);
+        if (!match) return NaN;
+        const value = Number(match[1]);
+        const suffix = match[2].toLowerCase();
+        if (!Number.isFinite(value)) return NaN;
+        if (!suffix) return value;
+        const mult = ECONOMY_SUFFIX_MAP[suffix];
+        return mult ? value * mult : NaN;
+}
+
+function formatMoney(value, { includeSmall = true } = {}) {
+        const num = Number(value);
+        if (!Number.isFinite(num)) return "0";
+        const sign = num < 0 ? "-" : "";
+        const abs = Math.abs(num);
+        const regionCode = global.GoatBot?.config?.language || "fr-FR";
+
+        for (const unit of ECONOMY_UNITS) {
+                if (!includeSmall && (unit.symbol === "K" || unit.symbol === "M")) continue;
+                if (abs >= unit.value) {
+                        const short = (abs / unit.value).toFixed(2).replace(/\.?0+$/, "");
+                        return `${sign}${short}${unit.symbol}`;
+                }
+        }
+        return `${sign}${Math.round(abs).toLocaleString(regionCode)}`;
+}
+
 let driveApi = null;
 const word = [
         'A', 'Á', 'À', 'Ả', 'Ã', 'Ạ', 'a', 'á', 'à', 'ả', 'ã', 'ạ',
@@ -64,7 +125,6 @@ class CustomError extends Error {
                 Object.assign(this, obj);
         }
 }
-
 function lengthWhiteSpacesEndLine(text) {
         let length = 0;
         for (let i = text.length - 1; i >= 0; i--) {
@@ -92,7 +152,6 @@ function setErrorUptime() {
         global.responseUptimeCurrent = global.responseUptimeError;
 }
 const defaultStderrClearLine = process.stderr.clearLine;
-
 
 function convertTime(miliSeconds, replaceSeconds = "s", replaceMinutes = "m", replaceHours = "h", replaceDays = "d", replaceMonths = "M", replaceYears = "y", notShowZero = false) {
         if (typeof replaceSeconds == 'boolean') {
@@ -189,7 +248,6 @@ class TaskQueue {
 function enableStderrClearLine(isEnable = true) {
         process.stderr.clearLine = isEnable ? defaultStderrClearLine : () => { };
 }
-
 function formatNumber(number) {
         const regionCode = global.GoatBot.config.language;
         if (isNaN(number))
@@ -238,7 +296,6 @@ function getPrefix(threadID) {
 }
 
 function getTime(timestamps, format) {
-        // check if just have timestamps -> format = timestamps
         if (!format && typeof timestamps == 'string') {
                 format = timestamps;
                 timestamps = undefined;
@@ -246,10 +303,6 @@ function getTime(timestamps, format) {
         return moment(timestamps).tz(config.timeZone).format(format);
 }
 
-/**
- * @param {any} value
- * @returns {("Null" | "Undefined" | "Boolean" | "Number" | "String" | "Symbol" | "Object" | "Function" | "AsyncFunction" | "Array" | "Date" | "RegExp" | "Error" | "Map" | "Set" | "WeakMap" | "WeakSet" | "Int8Array" | "Uint8Array" | "Uint8ClampedArray" | "Int16Array" | "Uint16Array" | "Int32Array" | "Uint32Array" | "Float32Array" | "Float64Array" | "BigInt" | "BigInt64Array" | "BigUint64Array")}
- */
 function getType(value) {
         return Object.prototype.toString.call(value).slice(8, -1);
 }
@@ -259,7 +312,6 @@ function isNumber(value) {
 }
 
 function jsonStringifyColor(obj, filter, indent, level) {
-        // source: https://www.npmjs.com/package/node-json-color-stringify
         indent = indent || 0;
         level = level || 0;
         let output = '';
@@ -287,8 +339,6 @@ function jsonStringifyColor(obj, filter, indent, level) {
                                                                 return;
                                         }
 
-                                        // if (value === undefined)
-                                        //      return;
                                         if (!isNaN(key[0]) || key.match(/[^a-zA-Z0-9_]/))
                                                 key = colors.green(JSON.stringify(key));
 
@@ -322,8 +372,6 @@ function jsonStringifyColor(obj, filter, indent, level) {
 
         return output;
 }
-
-
 function message(api, event) {
         async function sendMessageError(err) {
                 if (typeof err === "object" && !err.stack)
@@ -378,10 +426,8 @@ function message(api, event) {
                         try {
                                 global.statusAccountBot = 'good';
 
-                                // React to user's message with processing emoji
                                 await api.setMessageReaction(processingEmoji, userMessageID, null, true);
 
-                                // Send processing message
                                 const sentMsg = await api.sendMessage(processingMessage, event.threadID, event.messageID);
                                 processingMsgID = sentMsg.messageID;
 
@@ -392,35 +438,28 @@ function message(api, event) {
                                                         try {
                                                                 await api.editMessage(newMessage, processingMsgID);
                                                         } catch (e) {
-                                                                // If edit fails, send new message
                                                                 await api.sendMessage(newMessage, event.threadID, event.messageID);
                                                         }
                                                 }
                                         },
                                         success: async (finalMessage) => {
-                                                // Change reaction on user's message to success emoji
                                                 await api.setMessageReaction(successEmoji, userMessageID, null, true);
 
-                                                // Unsend the processing message
                                                 if (processingMsgID) {
                                                         await api.unsendMessage(processingMsgID);
                                                 }
 
-                                                // Send final message if provided
                                                 if (finalMessage) {
                                                         return await api.sendMessage(finalMessage, event.threadID, event.messageID);
                                                 }
                                         },
                                         error: async (errorMessage) => {
-                                                // Change reaction on user's message to error emoji
                                                 await api.setMessageReaction(errorEmoji, userMessageID, null, true);
 
-                                                // Unsend the processing message
                                                 if (processingMsgID) {
                                                         await api.unsendMessage(processingMsgID);
                                                 }
 
-                                                // Send error message if provided
                                                 if (errorMessage) {
                                                         return await api.sendMessage(errorMessage, event.threadID, event.messageID);
                                                 }
@@ -437,7 +476,6 @@ function message(api, event) {
                 }
         };
 }
-
 function randomString(max, onlyOnce = false, possible) {
         if (!max || isNaN(max))
                 max = 10;
@@ -526,7 +564,6 @@ async function findUid(link) {
                         }
                 );
                 const id = response.data;
-                // try another method if this one fails
                 if (isNaN(id)) {
                         const html = await axios.get(link);
                         const $ = cheerio.load(html.data);
@@ -589,7 +626,6 @@ async function getStreamFromURL(url = "", pathName = "", options = {}) {
                 throw err;
         }
 }
-
 async function translate(text, lang) {
         if (typeof text !== "string")
                 throw new Error(`The first argument (text) must be a string`);
@@ -609,7 +645,7 @@ async function translate(text, lang) {
 
         for (let i = 0; i < text.length; i++) {
                 const char = text[i];
-                if (word.indexOf(char) !== -1) { // is word
+                if (word.indexOf(char) !== -1) {
                         const lengWordNoTranslate = wordNoTranslate.length - 1;
                         if (wordNoTranslate[lengWordNoTranslate] && wordNoTranslate[lengWordNoTranslate].includes('{') && !wordNoTranslate[lengWordNoTranslate].includes('}')) {
                                 wordNoTranslate[lengWordNoTranslate] += char;
@@ -624,7 +660,7 @@ async function translate(text, lang) {
                                 lastPosition = 'wordTranslate';
                         }
                 }
-                else { // is no word
+                else {
                         const lengWordNoTranslate = wordNoTranslate.length - 1;
                         const twoWordLast = wordNoTranslate[lengWordNoTranslate]?.slice(-2) || '';
                         if (lastPosition == 'wordNoTranslate') {
@@ -687,6 +723,7 @@ async function shortenURL(url) {
                 }
                 else
                         error = new Error(err.message);
+                throw error;
         }
 }
 
@@ -727,85 +764,11 @@ async function uploadImgbb(file /* stream or image url */) {
                 });
 
                 return res.data;
-                // {
-                //      "status_code": 200,
-                //      "success": {
-                //              "message": "image uploaded",
-                //              "code": 200
-                //      },
-                //      "image": {
-                //              "name": "Banner-Project-Goat-Bot",
-                //              "extension": "png",
-                //              "width": 2560,
-                //              "height": 1440,
-                //              "size": 194460,
-                //              "time": 1688352855,
-                //              "expiration": 0,
-                //              "likes": 0,
-                //              "description": null,
-                //              "original_filename": "Banner Project Goat Bot.png",
-                //              "is_animated": 0,
-                //              "is_360": 0,
-                //              "nsfw": 0,
-                //              "id_encoded": "D1yzzdr",
-                //              "size_formatted": "194.5 KB",
-                //              "filename": "Banner-Project-Goat-Bot.png",
-                //              "url": "https://i.ibb.co/wdXBBtc/Banner-Project-Goat-Bot.png",  // => this is url image
-                //              "url_viewer": "https://ibb.co/D1yzzdr",
-                //              "url_viewer_preview": "https://ibb.co/D1yzzdr",
-                //              "url_viewer_thumb": "https://ibb.co/D1yzzdr",
-                //              "image": {
-                //                      "filename": "Banner-Project-Goat-Bot.png",
-                //                      "name": "Banner-Project-Goat-Bot",
-                //                      "mime": "image/png",
-                //                      "extension": "png",
-                //                      "url": "https://i.ibb.co/wdXBBtc/Banner-Project-Goat-Bot.png",
-                //                      "size": 194460
-                //              },
-                //              "thumb": {
-                //                      "filename": "Banner-Project-Goat-Bot.png",
-                //                      "name": "Banner-Project-Goat-Bot",
-                //                      "mime": "image/png",
-                //                      "extension": "png",
-                //                      "url": "https://i.ibb.co/D1yzzdr/Banner-Project-Goat-Bot.png"
-                //              },
-                //              "medium": {
-                //                      "filename": "Banner-Project-Goat-Bot.png",
-                //                      "name": "Banner-Project-Goat-Bot",
-                //                      "mime": "image/png",
-                //                      "extension": "png",
-                //                      "url": "https://i.ibb.co/tHtQQRL/Banner-Project-Goat-Bot.png"
-                //              },
-                //              "display_url": "https://i.ibb.co/tHtQQRL/Banner-Project-Goat-Bot.png",
-                //              "display_width": 2560,
-                //              "display_height": 1440,
-                //              "delete_url": "https://ibb.co/D1yzzdr/<TOKEN>",
-                //              "views_label": "lượt xem",
-                //              "likes_label": "thích",
-                //              "how_long_ago": "mới đây",
-                //              "date_fixed_peer": "2023-07-03 02:54:15",
-                //              "title": "Banner-Project-Goat-Bot",
-                //              "title_truncated": "Banner-Project-Goat-Bot",
-                //              "title_truncated_html": "Banner-Project-Goat-Bot",
-                //              "is_use_loader": false
-                //      },
-                //      "request": {
-                //              "type": "file",
-                //              "action": "upload",
-                //              "timestamp": "1688352853967",
-                //              "auth_token": "a2606b39536a05a81bef15558bb0d61f7253dccb"
-                //      },
-                //      "status_txt": "OK"
-                // }
         }
         catch (err) {
                 throw new CustomError(err.response ? err.response.data : err);
         }
 }
-
-
-// Replaced with new implementation below
-// let githubSync = null;
 
 const fs_ = require("fs-extra");
 const axios_ = require("axios");
@@ -836,8 +799,6 @@ async function initGitHubSync(config) {
 function getGitHubSync() {
         return githubSyncInstance;
 }
-
-
 const utils = {
         CustomError,
         TaskQueue,
@@ -848,6 +809,8 @@ const utils = {
         defaultStderrClearLine,
         enableStderrClearLine,
         formatNumber,
+        formatMoney,
+        parseAmount,
         getExtFromAttachmentType,
         getExtFromMimeType,
         getExtFromUrl,
@@ -880,7 +843,7 @@ const utils = {
             return text;
           };
         })(),
-        getTime,
+                getTime,
         getType,
         isHexColor,
         isNumber,
@@ -895,7 +858,6 @@ const utils = {
         removeHomeDir,
         splitPage,
         translateAPI,
-        // async functions
         downloadFile,
         findUid,
         getStreamsFromAttachment,
@@ -919,5 +881,8 @@ const utils = {
                        ownerUIDs.includes(id) || ownerUIDs.includes(senderID);
         },
 };
+
+global.parseAmount = parseAmount;
+global.formatMoney = formatMoney;
 
 module.exports = utils;
