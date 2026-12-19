@@ -18,7 +18,7 @@ function fakeGraphql(query, data, obj = {}) {
 			if (!Array.isArray(data[key]))
 				obj[key] = data.hasOwnProperty(key) ? fakeGraphql(query[key], data[key] || {}, obj[key]) : null;
 			else
-				obj[key] = data.hasOwnProperty(key) ? data[key].map(item => fakeGraphql(query[key], item, {})) : null;
+				obj[key] = data.hasOwnProperty(key) ? data.map(item => fakeGraphql(query[key], item, {})) : null;
 		}
 		else
 			obj[key] = data.hasOwnProperty(key) ? data[key] : null;
@@ -111,6 +111,11 @@ module.exports = async function (api) {
 		globalData,
 		sequelize
 	};
+
+	if (typeof global.parseAmount !== "function" && typeof global.utils?.parseAmount === "function")
+		global.parseAmount = global.utils.parseAmount;
+	if (typeof global.formatMoney !== "function" && typeof global.utils?.formatMoney === "function")
+		global.formatMoney = global.utils.formatMoney;
 
 	return {
 		threadModel,
