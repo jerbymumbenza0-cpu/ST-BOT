@@ -17,20 +17,25 @@ function formatBytes(bytes) {
 	return mb >= 1024 ? `${(mb / 1024).toFixed(2)} Go` : `${mb.toFixed(1)} Mo`;
 }
 
+function formatUptime(sec) {
+	const s = Math.max(0, Math.floor(sec));
+	const h = Math.floor(s / 3600);
+	const m = Math.floor((s % 3600) / 60);
+	const r = s % 60;
+	if (h > 0) return `${h}h ${m}m ${r}s`;
+	if (m > 0) return `${m}m ${r}s`;
+	return `${r}s`;
+}
+
 function isE2EEThreadID(threadID) {
-	const id = safeStr(threadID);
-	return id.includes("@");
+	return safeStr(threadID).includes("@");
 }
 
 function readRestartState() {
-	if (!fs.existsSync(PATH_FILE)) {
-		return null;
-	}
+	if (!fs.existsSync(PATH_FILE)) return null;
 
 	const raw = safeStr(fs.readFileSync(PATH_FILE, "utf-8"));
-	if (!raw) {
-		return null;
-	}
+	if (!raw) return null;
 
 	try {
 		const data = JSON.parse(raw);
@@ -39,65 +44,115 @@ function readRestartState() {
 				threadID: safeStr(data.threadID),
 				messageID: safeStr(data.messageID),
 				isE2EE: Boolean(data.isE2EE ?? isE2EEThreadID(data.threadID)),
-				time: Number(data.time) || Date.now()
+				time: Number(data.time) || Date.now(),
+				attempts: Number(data.attempts) || 0
 			};
 		}
 	} catch (_) {
-		// Compatibilité avec l'ancien format texte "threadID time"
+		// Compatibilité ancien format texte "threadID time"
 	}
 
 	const [rawThreadID, rawTime] = raw.split(/\s+/);
 	const threadID = safeStr(rawThreadID);
 	const parsedTime = Number(rawTime);
-	if (!threadID || !Number.isFinite(parsedTime)) {
-		return null;
-	}
+	if (!threadID || !Number.isFinite(parsedTime)) return null;
 
 	return {
 		threadID,
 		messageID: "",
 		isE2EE: isE2EEThreadID(threadID),
-		time: parsedTime
+		time: parsedTime,
+		attempts: 0
 	};
 }
 
-function buildRestartSummary(data) {
+function saveRestartState(data) {
+	fs.ensureDirSync(TMP_DIR);
+	fs.writeFileSync(PATH_FILE, JSON.stringify(data, null, 2), "utf-8");
+}
+
+function buildRestartSummary(data, attempt = 1) {
 	const startTime = Number(data?.time) || Date.now();
 	const elapsedSec = Math.max(0, (Date.now() - startTime) / 1000).toFixed(2);
 	const mem = process.memoryUsage();
-	const stateCleaned = !fs.existsSync(PATH_FILE);
+	const load = os.loadavg?.()?.[0];
 
 	return (
 		"✅ **Bot redémarré avec succès**\n" +
 		"━━━━━━━━━━━━━━\n" +
-		`• **Durée :** ${elapsedSec}s\n` +
+		`• **Temps total :** ${elapsedSec}s\n` +
+		`• **Uptime process :** ${formatUptime(process.uptime())}\n` +
 		`• **Discussion :** \`${safeStr(data?.threadID) || "N/A"}\`\n` +
 		`• **Mode E2EE :** ${data?.isE2EE ? "Oui" : "Non"}\n` +
-		`• **RAM utilisée :** ${formatBytes(mem.rss)}\n` +
-		`• **Environnement :** Node ${process.version}\n` +
-		`• **Fichier temporaire :** ${stateCleaned ? "Nettoyé" : "Conservé"}`
+		`• **RAM (RSS / Heap) :** ${formatBytes(mem.rss)} / ${formatBytes(mem.heapUsed)}\n` +
+		(typeof load === "number" ? `• **Charge CPU (1m) :** ${load.toFixed(2)}\n` : "") +
+		`• **Hôte :** ${os.hostname()} (${os.platform()})\n` +
+		`• **Node.js :** ${process.version}\n` +
+		`• **Tentative notif :** #${attempt}`
 	);
 }
 
-async function sendRestartNotification(api, data) {
-	if (!api || typeof api.sendMessage !== "function" || !data?.threadID) {
-		return;
+function sendMessageSafe(api, body, threadID, messageID) {
+	return new Promise((resolve, reject) => {
+		if (!api || typeof api.sendMessage !== "function") {
+			return reject(new Error("api.sendMessage indisponible"));
+		}
+
+		const cb = (err, info) => {
+			if (err) return reject(err);
+			resolve(info);
+		};
+
+		try {
+			const maybePromise = messageID
+				? api.sendMessage(body, threadID, cb, messageID)
+				: api.sendMessage(body, threadID, cb);
+
+			if (maybePromise && typeof maybePromise.then === "function") {
+				maybePromise.then(resolve).catch(reject);
+			}
+		} catch (err) {
+			reject(err);
+		}
+	});
+}
+
+async function sendRestartNotificationWithRetry(api, data) {
+	const maxAttempts = 6;
+	let current = { ...data, attempts: Number(data?.attempts) || 0 };
+
+	for (let i = 1; i <= maxAttempts; i++) {
+		current.attempts = i;
+		const summary = buildRestartSummary(current, i);
+
+		try {
+			await sendMessageSafe(api, summary, current.threadID, current.messageID);
+			try {
+				if (fs.existsSync(PATH_FILE)) fs.removeSync(PATH_FILE);
+			} catch (_) {}
+			return true;
+		} catch (err) {
+			console.warn(`[RESTART] Tentative ${i}/${maxAttempts} échouée :`, err?.message || err);
+			try {
+				saveRestartState(current);
+			} catch (_) {}
+
+			if (i < maxAttempts) {
+				await new Promise((r) => setTimeout(r, 2500 * i));
+			}
+		}
 	}
 
+	// Si impossible d'envoyer après 6 essais, on garde une trace log mais on évite de boucler à l'infini
+	console.error("[RESTART] Impossible d'envoyer la notification après plusieurs essais.");
 	try {
-		if (fs.existsSync(PATH_FILE)) {
-			fs.removeSync(PATH_FILE);
-		}
+		if (fs.existsSync(PATH_FILE)) fs.removeSync(PATH_FILE);
 	} catch (_) {}
-
-	const summary = buildRestartSummary(data);
-	await api.sendMessage(summary, data.threadID);
+	return false;
 }
 
 function queueE2EERestartNotification(api, data) {
-	if (!global.GoatBot) {
-		global.GoatBot = {};
-	}
+	if (!global.GoatBot) global.GoatBot = {};
 	if (!Array.isArray(global.GoatBot.pendingE2eeRestartNotifications)) {
 		global.GoatBot.pendingE2eeRestartNotifications = [];
 	}
@@ -110,7 +165,7 @@ function queueE2EERestartNotification(api, data) {
 			...data,
 			pathFile: PATH_FILE,
 			source: "restart",
-			buildSummary: () => buildRestartSummary(data)
+			buildSummary: () => buildRestartSummary(data, 1)
 		});
 	}
 
@@ -126,21 +181,13 @@ async function runRestart({ message, event, getLang }) {
 	const threadID = safeStr(event?.threadID);
 	const messageID = safeStr(event?.messageID);
 
-	fs.ensureDirSync(TMP_DIR);
-	fs.writeFileSync(
-		PATH_FILE,
-		JSON.stringify(
-			{
-				threadID,
-				messageID,
-				isE2EE: isE2EEThreadID(threadID),
-				time: Date.now()
-			},
-			null,
-			2
-		),
-		"utf-8"
-	);
+	saveRestartState({
+		threadID,
+		messageID,
+		isE2EE: isE2EEThreadID(threadID),
+		time: Date.now(),
+		attempts: 0
+	});
 
 	if (message && typeof message.reply === "function") {
 		await message.reply(getLang("restartting"));
@@ -148,13 +195,13 @@ async function runRestart({ message, event, getLang }) {
 
 	setTimeout(() => {
 		process.exit(2);
-	}, 500);
+	}, 600);
 }
 
 module.exports = {
 	config: {
 		name: "restart",
-		version: "1.4.0",
+		version: "1.5.0",
 		author: "NTKhang",
 		countDown: 5,
 		role: 2,
@@ -185,17 +232,18 @@ module.exports = {
 
 	onLoad: function ({ api }) {
 		const data = readRestartState();
-		if (!data) {
-			return;
-		}
+		if (!data) return;
 
 		if (isE2EEThreadID(data.threadID)) {
 			return queueE2EERestartNotification(api, data);
 		}
 
-		sendRestartNotification(api, data).catch((err) => {
-			console.error("RESTART NOTIFY ERROR:", err?.message || err);
-		});
+		// Laisse le temps au client MQTT / session FB de se stabiliser
+		setTimeout(() => {
+			sendRestartNotificationWithRetry(api, data).catch((err) => {
+				console.error("RESTART NOTIFY ERROR:", err?.message || err);
+			});
+		}, 2000);
 	},
 
 	onStart: async function ({ message, event, getLang }) {
@@ -206,4 +254,3 @@ module.exports = {
 		return runRestart({ message, event, getLang });
 	}
 };
-		
