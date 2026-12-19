@@ -1,492 +1,527 @@
-const title = "🏦| 𝗣𝗲𝗱𝗿𝗼𝗕𝗮𝗻𝗸 v1.0";
-const API_BASE = "https://secure-bank-api.vercel.app";
+const fs = require("fs");
+const path = require("path");
+const { createCanvas, loadImage } = require("canvas");
 
-function cleanUrl(base, endpoint) {
-  const b = String(base || API_BASE).replace(/\/+$/, "");
-  const e = String(endpoint || "").replace(/^\/+/, "");
-  return `${b}/${e}`;
+const FONT_MAP = {
+  a: "ᥲ", b: "ᑲ", c: "ᥴ", d: "ძ", e: "ᥱ", f: "𝖿", g: "g", h: "һ", i: "і", j: "ȷ",
+  k: "k", l: "ᥣ", m: "m", n: "ᥒ", o: "᥆", p: "⍴", q: "𝗊", r: "r", s: "s", t: "𝗍",
+  u: "ᥙ", v: "᥎", w: "ᥕ", x: "᥊", y: "ᥡ", z: "z",
+  A: "ᥲ", B: "ᑲ", C: "ᥴ", D: "ძ", E: "ᥱ", F: "𝖿", G: "g", H: "һ", I: "і", J: "ȷ",
+  K: "k", L: "ᥣ", M: "m", N: "ᥒ", O: "᥆", P: "⍴", Q: "𝗊", R: "r", S: "s", T: "𝗍",
+  U: "ᥙ", V: "᥎", W: "ᥕ", X: "᥊", Y: "ᥡ", Z: "z",
+  é: "ᥱ́", è: "ᥱ̀", ê: "ᥱ̂", à: "ᥲ̀", â: "ᥲ̂", ç: "ᥴ̧", ù: "ᥙ̀", û: "ᥙ̂", î: "і̂", ô: "᥆̂"
+};
+
+function s(text) {
+  return String(text).split("").map((ch) => FONT_MAP[ch] || ch).join("");
 }
 
-function formatMoney(val) {
-  const n = Number(val);
-  return Number.isFinite(n) ? n.toLocaleString("fr-FR") : "0";
-}
+const BANK_NAME = "᥎ᥲᥙᥣ𝗍᥊ ᑲᥲᥒk";
+const HEADER = `🏦 | ${BANK_NAME} v4.0`;
+const DATA_DIR = path.join(__dirname, "cache", "vaultx_bank");
+const ASSETS_DIR = path.join(DATA_DIR, "assets");
+const SNAP_DIR = path.join(DATA_DIR, "snapshots");
+const DB_FILE = path.join(DATA_DIR, "vaultx_bank_db.json");
+const BAK_FILE = path.join(DATA_DIR, "vaultx_bank_db.bak.json");
+const TMP_FILE = path.join(DATA_DIR, "vaultx_bank_db.tmp.json");
 
-async function httpRequest(url, options = {}) {
-  let fetchFn = globalThis.fetch;
-  if (typeof fetchFn !== "function") {
-    try {
-      const mod = await import("node-fetch");
-      fetchFn = mod.default;
-    } catch (_) {
-      throw new Error("Fetch indisponible dans cet environnement Node.js");
-    }
+const ASSET_FILES = {
+  banner: path.join(ASSETS_DIR, "banner.png"),
+  card: path.join(ASSETS_DIR, "card.png"),
+  receipt: path.join(ASSETS_DIR, "receipt.png"),
+  cardTopup: path.join(ASSETS_DIR, "card_topup.png")
+};
+
+fs.mkdirSync(ASSETS_DIR, { recursive: true });
+fs.mkdirSync(SNAP_DIR, { recursive: true });
+
+const userLocks = new Map();
+async function withUserLock(senderID, fn) {
+  const key = String(senderID);
+  const prev = userLocks.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  userLocks.set(key, next.catch(() => {}));
+  try { return await next; } finally {
+    if (userLocks.get(key) === next) userLocks.delete(key);
   }
-  const res = await fetchFn(url, options);
-  const text = await res.text();
-  let json = null;
+}
+function getInitialMarkets() {
+  return {
+    poles: {
+      GOM: { code: "GOM", label: "Gombe FinTech", unitPrice: 140, change24h: 2.4 },
+      CGO: { code: "CGO", label: "Congo Grid", unitPrice: 260, change24h: 1.1 },
+      KIV: { code: "KIV", label: "Kivu Agro", unitPrice: 95, change24h: -0.6 },
+      AERO: { code: "AERO", label: "Orbital Freight", unitPrice: 410, change24h: 4.2 }
+    },
+    tokens: {
+      VLT: { code: "VLT", label: "VaultCore", price: 18.4, change24h: 5.8 },
+      NBO: { code: "NBO", label: "NebulaNode", price: 74.0, change24h: -2.1 },
+      KRY: { code: "KRY", label: "KryosChain", price: 3.15, change24h: 9.4 },
+      SOLX: { code: "SOLX", label: "HeliosMint", price: 122.0, change24h: 1.7 }
+    }
+  };
+}
+
+function validateDB(p) {
+  return Boolean(p && typeof p === "object" && p.users && typeof p.users === "object" && p.markets?.poles && p.markets?.tokens);
+}
+
+function tryReadJson(filePath) {
   try {
-    json = text ? JSON.parse(text) : {};
-  } catch (_) {
-    throw new Error(`Réponse API invalide (HTTP ${res.status})`);
-  }
-  if (!res.ok && json && typeof json === "object" && json.success === undefined) {
-    throw new Error(json.message || `Erreur HTTP ${res.status}`);
-  }
-  return json;
-}
-async function getSafeUser(usersData, senderID) {
-  if (!usersData || typeof usersData.get !== "function") {
-    return { name: "Utilisateur", money: 0 };
-  }
-  const raw = (await usersData.get(senderID).catch(() => null)) || {};
-  const rawMoney = raw?.money ?? raw?.data?.money ?? 0;
-  const money = Number.isFinite(Number(rawMoney)) ? Math.max(0, Number(rawMoney)) : 0;
-  const name = raw?.name || raw?.userName || raw?.data?.name || "Utilisateur";
-  return { ...raw, name, money };
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return validateDB(parsed) ? parsed : null;
+  } catch { return null; }
 }
 
-async function updateUserMoney(usersData, senderID, newMoney) {
-  if (!usersData || typeof usersData.set !== "function") return;
-  const clamped = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Number(newMoney) || 0));
-  if (typeof usersData.get === "function") {
-    const current = (await usersData.get(senderID).catch(() => null)) || {};
-    if (current && typeof current === "object" && current.data && typeof current.data === "object") {
-      await usersData.set(senderID, { ...current, data: { ...current.data, money: clamped } });
-      return;
+function getLatestSnapshot() {
+  try {
+    const files = fs.readdirSync(SNAP_DIR).filter((f) => f.startsWith("db_") && f.endsWith(".json")).sort().reverse();
+    for (const f of files) {
+      const db = tryReadJson(path.join(SNAP_DIR, f));
+      if (db) return db;
     }
-    await usersData.set(senderID, { ...current, money: clamped });
+  } catch {}
+  return null;
+}
+
+function writeAtomic(targetPath, payload) {
+  fs.writeFileSync(TMP_FILE, payload, "utf8");
+  fs.renameSync(TMP_FILE, targetPath);
+}
+
+function saveDB(db, { snapshot = false } = {}) {
+  db.schemaVersion = 4;
+  const payload = JSON.stringify(db, null, 2);
+  if (fs.existsSync(DB_FILE) && validateDB(tryReadJson(DB_FILE))) {
+    try { fs.copyFileSync(DB_FILE, BAK_FILE); } catch {}
+  }
+  writeAtomic(DB_FILE, payload);
+  try { fs.copyFileSync(DB_FILE, BAK_FILE); } catch {}
+  const now = Date.now();
+  if (snapshot || !db.lastSnapshot || now - db.lastSnapshot > 15 * 60 * 1000) {
+    db.lastSnapshot = now;
+    try {
+      const snapName = `db_${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+      fs.writeFileSync(path.join(SNAP_DIR, snapName), payload, "utf8");
+      const files = fs.readdirSync(SNAP_DIR).filter((f) => f.startsWith("db_") && f.endsWith(".json")).sort();
+      while (files.length > 12) fs.unlink(path.join(SNAP_DIR, files.shift()), () => {});
+    } catch {}
+  }
+}
+
+function readFreshDB() {
+  const main = tryReadJson(DB_FILE);
+  if (main) return main;
+  const bak = tryReadJson(BAK_FILE);
+  if (bak) { saveDB(bak, { snapshot: true }); return bak; }
+  const snap = getLatestSnapshot();
+  if (snap) { saveDB(snap, { snapshot: true }); return snap; }
+  const fresh = { schemaVersion: 4, users: {}, markets: getInitialMarkets(), lastMarketCycle: Date.now(), lastSnapshot: 0, bootCount: 1 };
+  saveDB(fresh, { snapshot: true });
+  return fresh;
+}
+
+let ioQueue = Promise.resolve();
+function runWithDB(mutator, { snapshot = false } = {}) {
+  const job = ioQueue.then(async () => {
+    const db = readFreshDB();
+    refreshCycles(db);
+    const out = await mutator(db);
+    saveDB(db, { snapshot });
+    return out;
+  });
+  ioQueue = job.catch(() => {});
+  return job;
+}
+
+(() => { const db = readFreshDB(); db.bootCount = (db.bootCount || 0) + 1; saveDB(db); })();
+function refreshCycles(db) {
+  const now = Date.now();
+  if (!db.lastMarketCycle || now - db.lastMarketCycle > 45 * 60 * 1000) {
+    for (const p of Object.values(db.markets.poles)) {
+      const pct = (Math.random() - 0.47) * 8;
+      p.unitPrice = Math.max(20, Number((p.unitPrice * (1 + pct / 100)).toFixed(2)));
+      p.change24h = Number(pct.toFixed(1));
+    }
+    for (const t of Object.values(db.markets.tokens)) {
+      const pct = (Math.random() - 0.48) * 14;
+      t.price = Math.max(0.05, Number((t.price * (1 + pct / 100)).toFixed(3)));
+      t.change24h = Number(pct.toFixed(1));
+    }
+    db.lastMarketCycle = now;
+  }
+}
+
+function getAccount(db, userId) {
+  const key = String(userId);
+  if (!db.users[key]) {
+    db.users[key] = { bank: 0, cardBalance: 0, card: null, poles: {}, tokens: {}, lastInterest: 0, trustScore: 650, history: [], createdAt: new Date().toLocaleDateString("fr-FR") };
+  }
+  const acc = db.users[key];
+  acc.poles = acc.poles || {};
+  acc.tokens = acc.tokens || {};
+  acc.history = Array.isArray(acc.history) ? acc.history : [];
+  return acc;
+}
+
+function logTx(acc, kind, label, amount) {
+  acc.history.unshift({ id: "VX-" + Math.random().toString(36).substring(2, 8).toUpperCase(), kind, label, amount, at: new Date().toLocaleString("fr-FR") });
+  if (acc.history.length > 50) acc.history.pop();
+}
+
+function fmt(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return "0";
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(n);
+  const units = [
+    { value: 1e33, symbol: "Dc" }, { value: 1e30, symbol: "No" }, { value: 1e27, symbol: "Oc" },
+    { value: 1e24, symbol: "Sp" }, { value: 1e21, symbol: "Sx" }, { value: 1e18, symbol: "Qi" },
+    { value: 1e15, symbol: "Qa" }, { value: 1e12, symbol: "T" },  { value: 1e9,  symbol: "B" },
+    { value: 1e6,  symbol: "M" },  { value: 1e3,  symbol: "K" }
+  ];
+  for (const u of units) {
+    if (abs >= u.value) return `${sign}${(abs / u.value).toFixed(2).replace(/\.?0+$/, "")}${u.symbol}`;
+  }
+  return `${sign}${Math.round(abs).toLocaleString("fr-FR")}`;
+}
+
+function genCardNumber() { const g = () => Math.floor(1000 + Math.random() * 9000); return `4532 ${g()} ${g()} ${g()}`; }
+function genExpiry() { const d = new Date(); return `${String(d.getMonth() + 1).padStart(2, "0")}/${String((d.getFullYear() + 5) % 100).padStart(2, "0")}`; }
+
+async function getWalletUser(usersData, senderID) {
+  if (!usersData?.get) return { name: "Membre", money: 0 };
+  const raw = (await usersData.get(senderID).catch(() => null)) || {};
+  const money = Number(raw?.money ?? raw?.data?.money ?? 0);
+  return { name: raw?.name || raw?.userName || raw?.data?.name || "Membre", money: Number.isFinite(money) ? Math.max(0, money) : 0 };
+}
+
+async function setWalletMoney(usersData, senderID, amount) {
+  if (!usersData?.set) return;
+  const clamped = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Number(amount) || 0));
+  const cur = (await usersData.get(senderID).catch(() => null)) || {};
+  if (cur?.data && typeof cur.data === "object") {
+    await usersData.set(senderID, { ...cur, data: { ...cur.data, money: clamped } });
     return;
   }
-  await usersData.set(senderID, { money: clamped });
+  await usersData.set(senderID, { ...cur, money: clamped });
+}
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }
 
-const bankHandlers = {
-  showHelp: async function (message, usersData, senderID) {
-    const userData = await getSafeUser(usersData, senderID);
-    const helpText = `${title}\n━━━━━━━━━━━━━\nBonjour ${userData.name} ! Choisissez votre service :\n\n💰 BANQUE DE BASE\n• bank balance - Voir le solde du compte\n• bank deposit <montant> - Déposer de l'argent\n• bank withdraw <montant> - Retirer de l'argent\n• bank interest - Collecter les intérêts quotidiens\n• bank history - Voir l'historique des transactions\n• bank leaderboard - Voir les meilleurs utilisateurs\n\n💳 CARTE DE DÉBIT\n• bank card create - Créer une carte de débit\n• bank card deposit <montant> - Déposer sur la carte\n• bank card withdraw <montant> - Retirer de la carte\n\n📈 INVESTISSEMENTS\n• bank stocks list - Voir les actions disponibles\n• bank stocks buy <symbole> <parts> - Acheter des actions\n• bank stocks sell <symbole> <parts> - Vendre des actions\n\n₿ CRYPTOMONNAIE\n• bank crypto list - Voir les cryptos disponibles\n• bank crypto buy <nom> <montant> - Acheter des cryptos\n• bank crypto sell <nom> <montant> - Vendre des cryptos\n\n🎰 LOTERIE\n• bank lottery info - Voir les infos de la loterie\n• bank lottery buy <numéro> - Acheter un ticket (1-100)\n\n━━━━━━━━━━━━━\nCommencez avec \`bank balance\` pour voir votre compte !`;
-    return message.reply(helpText);
+async function safeLoadAsset(assetPath) {
+  try { if (assetPath && fs.existsSync(assetPath)) return await loadImage(assetPath); } catch {}
+  return null;
+}
+
+async function renderBannerImage() {
+  if (await safeLoadAsset(ASSET_FILES.banner)) return ASSET_FILES.banner;
+  const canvas = createCanvas(1024, 340);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#0b101b"; ctx.fillRect(0, 0, 1024, 340);
+  ctx.fillStyle = "#e6c665"; ctx.font = "bold 54px sans-serif"; ctx.fillText("VAULTX BANK", 64, 165);
+  ctx.fillStyle = "#cbd5e1"; ctx.font = "600 22px sans-serif"; ctx.fillText("PRIVATE BANKING • ANTI-RESET", 64, 215);
+  const out = path.join(DATA_DIR, `banner_${Date.now()}.png`);
+  fs.writeFileSync(out, canvas.toBuffer("image/png"));
+  return out;
+}
+
+async function renderCardImage({ holder, number, expiry, cvv, balance, locked, tag, tagColor = "#16a34a", topup = false }) {
+  const canvas = createCanvas(960, 580);
+  const ctx = canvas.getContext("2d");
+  const bgAsset = await safeLoadAsset(topup ? ASSET_FILES.cardTopup : ASSET_FILES.card);
+  if (bgAsset) {
+    ctx.drawImage(bgAsset, 0, 0, 960, 580);
+    ctx.fillStyle = "rgba(9, 12, 18, 0.72)"; roundRect(ctx, 42, 42, 876, 496, 26); ctx.fill();
+  } else {
+    ctx.fillStyle = "#0b101b"; ctx.fillRect(0, 0, 960, 580);
+  }
+  roundRect(ctx, 80, 72, 800, 436, 32);
+  ctx.fillStyle = locked ? "rgba(45, 23, 28, 0.92)" : "rgba(18, 24, 38, 0.92)"; ctx.fill();
+  ctx.strokeStyle = locked ? "#f87171" : "#e6c665"; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.fillStyle = locked ? "#f87171" : "#e6c665"; ctx.font = "bold 34px sans-serif"; ctx.fillText("VAULTX BANK", 128, 140);
+  ctx.textAlign = "right"; ctx.fillStyle = "#94a3b8"; ctx.font = "600 14px sans-serif"; ctx.fillText("SOLDE CARTE", 832, 128);
+  ctx.fillStyle = "#ffffff"; ctx.font = "bold 34px sans-serif"; ctx.fillText(`$${fmt(balance)}`, 832, 166);
+  ctx.textAlign = "left"; ctx.fillStyle = "#f8fafc"; ctx.font = "bold 40px monospace"; ctx.fillText(number, 128, 358);
+  ctx.fillStyle = "#ffffff"; ctx.font = "bold 22px sans-serif";
+  ctx.fillText(String(holder).toUpperCase().slice(0, 22), 128, 458); ctx.fillText(expiry, 500, 458); ctx.fillText(String(cvv), 640, 458);
+  if (tag) {
+    roundRect(ctx, 280, 36, 400, 46, 23); ctx.fillStyle = tagColor; ctx.fill();
+    ctx.textAlign = "center"; ctx.fillStyle = "#ffffff"; ctx.font = "bold 20px sans-serif"; ctx.fillText(tag, 480, 66); ctx.textAlign = "left";
+  }
+  const out = path.join(DATA_DIR, `card_${Date.now()}_${Math.floor(Math.random() * 1000)}.png`);
+  fs.writeFileSync(out, canvas.toBuffer("image/png"));
+  return out;
+}
+
+async function renderReceiptImage({ title, holder, amount, fee, walletAfter, bankAfter, refId, positive }) {
+  const canvas = createCanvas(760, 560);
+  const ctx = canvas.getContext("2d");
+  const asset = await safeLoadAsset(ASSET_FILES.receipt);
+  if (asset) { ctx.drawImage(asset, 0, 0, 760, 560); ctx.fillStyle = "rgba(10, 14, 22, 0.84)"; ctx.fillRect(0, 0, 760, 560); }
+  else { ctx.fillStyle = "#080b11"; ctx.fillRect(0, 0, 760, 560); }
+  roundRect(ctx, 50, 40, 660, 480, 22); ctx.fillStyle = "#121824"; ctx.fill();
+  ctx.strokeStyle = positive ? "#22c55e" : "#f59e0b"; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.fillStyle = positive ? "#22c55e" : "#f59e0b"; ctx.font = "bold 28px sans-serif"; ctx.fillText("VAULTX BANK", 90, 102);
+  ctx.textAlign = "right"; ctx.fillStyle = "#94a3b8"; ctx.font = "600 15px monospace"; ctx.fillText(`REF: ${refId}`, 670, 96);
+  ctx.textAlign = "left"; ctx.fillStyle = "#ffffff"; ctx.font = "bold 24px sans-serif"; ctx.fillText(title, 90, 148);
+  ctx.fillStyle = positive ? "#4ade80" : "#fbbf24"; ctx.font = "bold 46px sans-serif"; ctx.fillText(`${positive ? "+" : "-"} $${fmt(amount)}`, 90, 250);
+  const lines = [["Titulaire", holder], ["Frais", fee > 0 ? `$${fmt(fee)}` : "$0"], ["Portefeuille", `$${fmt(walletAfter)}`], ["Banque", `$${fmt(bankAfter)}`]];
+  let y = 325;
+  for (const [k, v] of lines) {
+    ctx.fillStyle = "#94a3b8"; ctx.font = "500 19px sans-serif"; ctx.fillText(k, 90, y);
+    ctx.textAlign = "right"; ctx.fillStyle = "#f8fafc"; ctx.font = "bold 19px sans-serif"; ctx.fillText(String(v), 670, y);
+    ctx.textAlign = "left"; y += 42;
+  }
+  const out = path.join(DATA_DIR, `rcpt_${Date.now()}_${Math.floor(Math.random() * 1000)}.png`);
+  fs.writeFileSync(out, canvas.toBuffer("image/png"));
+  return out;
+}
+
+async function replySafeImg(message, body, filePath, deleteAfter = true) {
+  try { await message.reply({ body, attachment: fs.createReadStream(filePath) }); }
+  catch { await message.reply(body); }
+  finally { if (deleteAfter && filePath && fs.existsSync(filePath) && !filePath.startsWith(ASSETS_DIR)) fs.unlink(filePath, () => {}); }
+}
+const handlers = {
+  help: async (message, usersData, senderID) => {
+    const u = await getWalletUser(usersData, senderID);
+    const db = readFreshDB();
+    const bannerPath = await renderBannerImage();
+    await replySafeImg(message, `🏦 | ${BANK_NAME}`, bannerPath, !bannerPath.startsWith(ASSETS_DIR));
+    const txt = [
+      HEADER, "━━━━━━━━━━━━━", s(`Bonjour ${u.name} !`), "",
+      `💰 ${s("BANQUE")}`, "• bank balance | deposit <n> | withdraw <n> | transfer <uid> <n>", "• bank interest | history | top", "",
+      `💳 ${s("CARTE")}`, "• bank card create | info | lock | deposit <n> | withdraw <n>", "",
+      `🏭 ${s("INVESTISSEMENT")}`, "• bank invest list | buy <code> <n> | sell <code> <n>", "",
+      `⚡ ${s("CRYPTO")}`, "• bank crypto list | buy <code> <n> | sell <code> <n>", "",
+      `🛡️ ${s("ADMIN")}`, "• bank backup | bank status", "━━━━━━━━━━━━━", s("Sauvegarde auto active (anti-reset).")
+    ].join("\n");
+    return message.reply(txt);
   },
 
-  showBalance: async function (message, senderID, usersData) {
-    try {
-      const data = await httpRequest(cleanUrl(API_BASE, `/balance/${senderID}`));
-      const userData = await getSafeUser(usersData, senderID);
-      if (data && data.success && data.data) {
-        const d = data.data;
-        const txt = `${title}\n━━━━━━━━━━━━━\nBonjour ${userData.name} !\n\n💳 APERÇU DE VOTRE COMPTE\n\n💰 ACTIFS LIQUIDES\n• Espèces en portefeuille (bot): $${formatMoney(userData.money)}\n• Espèces (banque): $${formatMoney(d.cash)}\n• Compte bancaire: $${formatMoney(d.bank)}\n• Carte de débit: $${formatMoney(d.card)}\n\n📊 PORTEFEUILLE D'INVESTISSEMENT\n• Actions: $${formatMoney(d.stocks)}\n• Cryptomonnaies: $${formatMoney(d.crypto)}\n\n💎 RÉSUMÉ DU COMPTE\n• Patrimoine net: $${formatMoney(d.totalAssets)}\n• Score de crédit: ${d.creditScore ?? "N/A"}/850\n• Tickets de loterie: ${d.lotteryTickets ?? 0} actifs\n• ID du compte: ${d.userId || senderID}\n\n💡 ASTUCE: Diversifiez votre portefeuille avec des actions et des cryptos !`;
-        return message.reply(txt);
-      }
-      return message.reply(`${title}\n\n❌ ${data?.message || "Impossible de lire le solde."}`);
-    } catch (error) {
-      console.error("Balance error:", error);
-      return message.reply(`${title}\n\n❌ Erreur lors de la récupération du solde.`);
-    }
+  balance: async (message, senderID, usersData) => {
+    const db = readFreshDB(); refreshCycles(db);
+    const acc = getAccount(db, senderID); const u = await getWalletUser(usersData, senderID);
+    let polesVal = 0, tokensVal = 0;
+    for (const [c, q] of Object.entries(acc.poles)) if (db.markets.poles[c]) polesVal += db.markets.poles[c].unitPrice * Number(q || 0);
+    for (const [c, q] of Object.entries(acc.tokens)) if (db.markets.tokens[c]) tokensVal += db.markets.tokens[c].price * Number(q || 0);
+    return message.reply([
+      HEADER, "━━━━━━━━━━━━━", s(`Titulaire : ${u.name}`),
+      `💵 ${s("Portefeuille")} : $${fmt(u.money)}`, `🏦 ${s("Banque")} : $${fmt(acc.bank)}`, `💳 ${s("Carte")} : $${fmt(acc.cardBalance)}`,
+      `🏭 ${s("Investissement")} : $${fmt(Math.round(polesVal))}`, `⚡ ${s("Crypto")} : $${fmt(Math.round(tokensVal))}`,
+      `💎 ${s("Total")} : $${fmt(Math.round(u.money + acc.bank + acc.cardBalance + polesVal + tokensVal))}`
+    ].join("\n"));
   },
-    deposit: async function (message, args, usersData, senderID) {
+
+  deposit: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
     const amount = parseInt(args[1], 10);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return message.reply(`${title}\n\n❌ Veuillez entrer un montant valide à déposer.`);
-    }
-    try {
-      const currentUserData = await getSafeUser(usersData, senderID);
-      if (currentUserData.money < amount) {
-        return message.reply(`${title}\n\nBonjour ${currentUserData.name} !\n\n❌ Fonds insuffisants dans votre portefeuille. Vous avez $${formatMoney(currentUserData.money)}, mais il vous faut $${formatMoney(amount)}.`);
-      }
-      const data = await httpRequest(cleanUrl(API_BASE, "/deposit"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: senderID, amount })
-      });
-      if (data && data.success) {
-        const newMoney = Math.max(0, currentUserData.money - amount);
-        await updateUserMoney(usersData, senderID, newMoney);
-        const bonusMessage = Number(data.depositInterest) > 0 ? `\n💰 Intérêts bonus: $${formatMoney(data.depositInterest)}` : "";
-        return message.reply(`${title}\n\nBonjour ${currentUserData.name} !\n\n✅ ${data.message || "Dépôt effectué"}${bonusMessage}\nPortefeuille: $${formatMoney(newMoney)} | Banque: $${formatMoney(data.newBank)}`);
-      }
-      return message.reply(`${title}\n\n❌ ${data?.message || "Dépôt refusé."}`);
-    } catch (error) {
-      console.error("Deposit error:", error);
-      return message.reply(`${title}\n\n❌ Erreur lors du traitement du dépôt. Veuillez réessayer.`);
-    }
-  },
+    if (!Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Montant invalide.")}`);
+    const u = await getWalletUser(usersData, senderID);
+    if (u.money < amount) return message.reply(`${HEADER}\n\n❌ ${s("Portefeuille insuffisant.")}`);
+    const walletAfter = u.money - amount;
+    const res = await runWithDB((db) => {
+      const a = getAccount(db, senderID); a.bank += amount; a.trustScore = Math.min(850, a.trustScore + 1);
+      logTx(a, "dep", s("Dépôt banque"), amount); return { bank: a.bank, refId: a.history[0].id };
+    }, { snapshot: amount >= 50000 });
+    await setWalletMoney(usersData, senderID, walletAfter);
+    const img = await renderReceiptImage({ title: "DÉPÔT BANCAIRE", holder: u.name, amount, fee: 0, walletAfter, bankAfter: res.bank, refId: res.refId, positive: true });
+    return replySafeImg(message, `${HEADER}\n\n✅ ${s(`+$${fmt(amount)} déposé.`)}`, img, true);
+  }),
 
-  withdraw: async function (message, args, usersData, senderID) {
+  withdraw: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
     const amount = parseInt(args[1], 10);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return message.reply(`${title}\n\n❌ Veuillez entrer un montant valide à retirer.`);
-    }
+    if (!Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Montant invalide.")}`);
+    const fee = Math.floor(amount * 0.02), need = amount + fee;
+    const u = await getWalletUser(usersData, senderID);
+    let res;
     try {
-      const balanceData = await httpRequest(cleanUrl(API_BASE, `/balance/${senderID}`));
-      if (!balanceData || !balanceData.success || !balanceData.data) {
-        return message.reply(`${title}\n\n❌ Erreur d'accès à votre compte bancaire.`);
-      }
-      const bankBalance = Number(balanceData.data.bank || 0);
-      const gstAmount = Math.floor(amount * 0.02);
-      const totalNeeded = amount + gstAmount;
-      if (bankBalance < totalNeeded) {
-        return message.reply(`${title}\n\n❌ Solde bancaire insuffisant. Vous avez $${formatMoney(bankBalance)} mais il vous faut $${formatMoney(totalNeeded)} (incluant $${formatMoney(gstAmount)} de taxe).`);
-      }
-      const data = await httpRequest(cleanUrl(API_BASE, "/withdraw"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: senderID, amount })
-      });
-      if (data && data.success) {
-        const currentUserData = await getSafeUser(usersData, senderID);
-        const newMoney = Math.min(Number.MAX_SAFE_INTEGER, currentUserData.money + amount);
-        await updateUserMoney(usersData, senderID, newMoney);
-        const gstMessage = Number(data.gstAmount) > 0 ? `\n💸 Taxe déduite: $${formatMoney(data.gstAmount)}` : "";
-        return message.reply(`${title}\n\nBonjour ${currentUserData.name} !\n\n✅ ${data.message || "Retrait effectué"}${gstMessage}\nPortefeuille: $${formatMoney(newMoney)} | Banque: $${formatMoney(data.newBank)}`);
-      }
-      return message.reply(`${title}\n\n❌ ${data?.message || "Retrait refusé."}`);
-    } catch (error) {
-      console.error("Withdraw error:", error);
-      return message.reply(`${title}\n\n❌ Erreur lors du traitement du retrait. Veuillez réessayer.`);
-    }
-  },
+      res = await runWithDB((db) => {
+        const a = getAccount(db, senderID); if (a.bank < need) throw new Error("LOW");
+        a.bank -= need; logTx(a, "wd", s("Retrait banque"), amount); return { bank: a.bank, refId: a.history[0].id };
+      }, { snapshot: amount >= 50000 });
+    } catch (e) { if (e.message === "LOW") return message.reply(`${HEADER}\n\n❌ ${s(`Requis : $${fmt(need)}.`)}`); throw e; }
+    const walletAfter = u.money + amount;
+    await setWalletMoney(usersData, senderID, walletAfter);
+    const img = await renderReceiptImage({ title: "RETRAIT BANCAIRE", holder: u.name, amount, fee, walletAfter, bankAfter: res.bank, refId: res.refId, positive: false });
+    return replySafeImg(message, `${HEADER}\n\n✅ ${s(`-$${fmt(amount)} retiré.`)}`, img, true);
+  }),
 
-  collectInterest: async function (message, senderID) {
+  transfer: async (message, args, senderID) => withUserLock(senderID, async () => {
+    const target = String(args[1] || "").replace(/[^0-9]/g, ""), amount = parseInt(args[2], 10);
+    if (!target || target === String(senderID) || !Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank transfer <uid> <montant>")}`);
     try {
-      const data = await httpRequest(cleanUrl(API_BASE, `/interest/collect/${senderID}`), { method: "POST" });
-      if (data && data.success) {
-        return message.reply(`${title}\n\n💰 Intérêts collectés ! Vous avez gagné $${formatMoney(data.interest)} après ${data.hoursWaited ?? 0} heures d'attente.\nNouveau solde bancaire: $${formatMoney(data.newBank)}`);
-      }
-      return message.reply(`${title}\n\n❌ ${data?.message || "Aucun intérêt disponible."}`);
-    } catch (error) {
-      console.error("Interest error:", error);
-      return message.reply(`${title}\n\n❌ Erreur lors de la collecte des intérêts.`);
-    }
-  },
+      await runWithDB((db) => {
+        const sAcc = getAccount(db, senderID); if (sAcc.bank < amount) throw new Error("LOW");
+        const rAcc = getAccount(db, target); sAcc.bank -= amount; rAcc.bank += amount;
+        logTx(sAcc, "tr_out", s(`Virement -> ${target}`), amount); logTx(rAcc, "tr_in", s(`Virement <- ${senderID}`), amount);
+      }, { snapshot: true });
+      return message.reply(`${HEADER}\n\n✅ ${s(`Virement de $${fmt(amount)} envoyé.`)}`);
+    } catch (e) { if (e.message === "LOW") return message.reply(`${HEADER}\n\n❌ ${s("Solde insuffisant.")}`); throw e; }
+  }),
 
-  showLeaderboard: async function (message, api) {
-    try {
-      const data = await httpRequest(cleanUrl(API_BASE, "/leaderboard"));
-      if (data && data.success && Array.isArray(data.leaderboard)) {
-        let leaderboardText = `${title}\n\n🏆 CLASSEMENT DES JOUEURS LES PLUS RICHES\n━━━━━━━━━━\n\n`;
-        const userIds = data.leaderboard.map((u) => u.userId).filter(Boolean);
-        let userInfos = {};
-        try {
-          if (api && typeof api.getUserInfo === "function" && userIds.length > 0) {
-            userInfos = (await api.getUserInfo(userIds)) || {};
-          }
-        } catch (_) {}
-        data.leaderboard.forEach((user, index) => {
-          const medal = index === 0 ? "🥇" : index === 1 ? "🥈" : index === 2 ? "🥉" : `${index + 1}.`;
-          const userName = userInfos[user.userId]?.name || "Utilisateur inconnu";
-          leaderboardText += `${medal} ${userName}\n   🆔 UID: ${user.userId}\n   📅 Inscrit le: ${user.createdDate || "N/A"}\n   💎 Actifs totaux: $${formatMoney(user.totalAssets)}\n   💰 Espèces: $${formatMoney(user.cash)}\n   🏦 Banque: $${formatMoney(user.bank)}\n   💳 Carte: $${formatMoney(user.card)}\n   📈 Actions: $${formatMoney(user.stocksValue)}\n   ₿ Crypto: $${formatMoney(user.cryptoValue)}\n   📊 Crédit: ${user.creditScore ?? "N/A"}\n━━━━━━━━━━\n\n`;
-        });
-        leaderboardText += `💡 ASTUCE: Investissez dans les actions et les cryptos pour grimper dans le classement !`;
-        return message.reply(leaderboardText.trim());
-      }
-      return message.reply(`${title}\n\n❌ ${data?.message || "Classement indisponible."}`);
-    } catch (error) {
-      console.error("Leaderboard error:", error);
-      return message.reply(`${title}\n\n❌ Erreur lors de la récupération du classement.`);
-    }
+  interest: async (message, senderID) => {
+    const res = await runWithDB((db) => {
+      const a = getAccount(db, senderID); const now = Date.now(), h = (now - (a.lastInterest || 0)) / 3600000;
+      if (h < 12) return { ok: false, wait: Math.ceil(12 - h) }; if (a.bank <= 0) return { ok: false, empty: true };
+      const gain = Math.min(250000, Math.floor(a.bank * 0.03)); a.bank += gain; a.lastInterest = now;
+      logTx(a, "int", s("Intérêts"), gain); return { ok: true, gain, bank: a.bank };
+    });
+    if (!res.ok && res.empty) return message.reply(`${HEADER}\n\n❌ ${s("Banque vide.")}`);
+    if (!res.ok) return message.reply(`${HEADER}\n\n⏳ ${s(`Encore ${res.wait}h.`)}`);
+    return message.reply(`${HEADER}\n\n💰 ${s(`+$${fmt(res.gain)} (Solde : $${fmt(res.bank)})`)}`);
   },
-        handleCard: async function (message, args, usersData, senderID) {
-    const action = args[1]?.toLowerCase();
-    const amount = parseInt(args[2], 10);
+    card: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
+    const action = (args[1] || "info").toLowerCase(), amount = parseInt(args[2], 10);
+    const u = await getWalletUser(usersData, senderID);
     if (action === "create") {
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, "/card/create"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: senderID })
-        });
-        if (data && data.success) {
-          return message.reply(`${title}\n\n✅ Carte de débit créée !\nNuméro de carte: ${data.cardNumber}\nLimite quotidienne: $${formatMoney(data.dailyLimit)}`);
-        }
-        return message.reply(`${title}\n\n❌ ${data?.message || "Impossible de créer la carte."}`);
-      } catch (error) {
-        console.error("Card create error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors de la création de la carte.`);
-      }
+      const a = await runWithDB((db) => {
+        const acc = getAccount(db, senderID);
+        if (!acc.card) { acc.card = { number: genCardNumber(), expiry: genExpiry(), cvv: Math.floor(100 + Math.random() * 900), locked: false }; logTx(acc, "card", s("Création carte"), 0); }
+        return acc;
+      }, { snapshot: true });
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: "CARTE ACTIVE" });
+      return replySafeImg(message, `${HEADER}\n\n💳 ${s("Carte prête.")}`, img, true);
+    }
+    if (action === "lock") {
+      const a = await runWithDB((db) => { const acc = getAccount(db, senderID); if (!acc.card) return null; acc.card.locked = !acc.card.locked; return acc; });
+      if (!a) return message.reply(`${HEADER}\n\n❌ ${s("Faites : bank card create")}`);
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: a.card.locked ? "VERROUILLÉE" : "DÉVERROUILLÉE", tagColor: a.card.locked ? "#dc2626" : "#16a34a" });
+      return replySafeImg(message, `${HEADER}\n\n🔐 ${s(a.card.locked ? "Carte verrouillée." : "Carte déverrouillée.")}`, img, true);
+    }
+    const snap = getAccount(readFreshDB(), senderID);
+    if (!snap.card) return message.reply(`${HEADER}\n\n❌ ${s("Faites : bank card create")}`);
+    if (snap.card.locked && (action === "deposit" || action === "withdraw")) return message.reply(`${HEADER}\n\n🔒 ${s("Carte verrouillée.")}`);
+    if (action === "info") {
+      const img = await renderCardImage({ holder: u.name, number: snap.card.number, expiry: snap.card.expiry, cvv: snap.card.cvv, balance: snap.cardBalance, locked: Boolean(snap.card.locked) });
+      return replySafeImg(message, `${HEADER}\n\n💳 ${s(`Solde : $${fmt(snap.cardBalance)}`)}`, img, true);
     }
     if (action === "deposit") {
-      if (!Number.isFinite(amount) || amount <= 0) return message.reply(`${title}\n\n❌ Veuillez entrer un montant valide.`);
-      const currentUserData = await getSafeUser(usersData, senderID);
-      if (currentUserData.money < amount) return message.reply(`${title}\n\n❌ Fonds insuffisants dans le portefeuille.`);
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, "/card/deposit"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: senderID, amount })
-        });
-        if (data && data.success) {
-          const newMoney = Math.max(0, currentUserData.money - amount);
-          await updateUserMoney(usersData, senderID, newMoney);
-          return message.reply(`${title}\n\n✅ Dépôt de $${formatMoney(amount)} sur la carte effectué.\nSolde de la carte: $${formatMoney(data.newCardBalance)}`);
-        }
-        return message.reply(`${title}\n\n❌ ${data?.message || "Dépôt carte refusé."}`);
-      } catch (error) {
-        console.error("Card deposit error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors du dépôt sur la carte.`);
-      }
+      if (!Number.isFinite(amount) || amount <= 0 || u.money < amount) return message.reply(`${HEADER}\n\n❌ ${s("Montant invalide ou fonds insuffisants.")}`);
+      const a = await runWithDB((db) => { const acc = getAccount(db, senderID); acc.cardBalance += amount; logTx(acc, "card_in", s("Recharge carte"), amount); return acc; });
+      await setWalletMoney(usersData, senderID, u.money - amount);
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: `+ $${fmt(amount)} RECHARGÉ`, topup: true });
+      return replySafeImg(message, `${HEADER}\n\n✅ ${s(`Carte rechargée de $${fmt(amount)}.`)}`, img, true);
     }
     if (action === "withdraw") {
-      if (!Number.isFinite(amount) || amount <= 0) return message.reply(`${title}\n\n❌ Veuillez entrer un montant valide.`);
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, "/card/withdraw"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: senderID, amount })
-        });
-        if (data && data.success) {
-          const currentUserData = await getSafeUser(usersData, senderID);
-          const newMoney = Math.min(Number.MAX_SAFE_INTEGER, currentUserData.money + amount);
-          await updateUserMoney(usersData, senderID, newMoney);
-          return message.reply(`${title}\n\n✅ Retrait de $${formatMoney(amount)} de la carte effectué.\nPortefeuille: $${formatMoney(newMoney)}`);
-        }
-        return message.reply(`${title}\n\n❌ ${data?.message || "Retrait carte refusé."}`);
-      } catch (error) {
-        console.error("Card withdraw error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors du retrait de la carte.`);
-      }
+      if (!Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Montant invalide.")}`);
+      const fee = Math.floor(amount * 0.01), need = amount + fee;
+      let a;
+      try { a = await runWithDB((db) => { const acc = getAccount(db, senderID); if (acc.cardBalance < need) throw new Error("LOW"); acc.cardBalance -= need; logTx(acc, "card_out", s("Retrait carte"), amount); return acc; }); }
+      catch (e) { if (e.message === "LOW") return message.reply(`${HEADER}\n\n❌ ${s(`Requis : $${fmt(need)}.`)}`); throw e; }
+      await setWalletMoney(usersData, senderID, u.money + amount);
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: `- $${fmt(amount)} RETIRÉ`, tagColor: "#d97706", topup: true });
+      return replySafeImg(message, `${HEADER}\n\n✅ ${s(`Retrait carte de $${fmt(amount)}.`)}`, img, true);
     }
-    return message.reply(`${title}\n\n❌ Utilisation: \`bank card <create/deposit/withdraw> [montant]\``);
-  },
-
-  handleStocks: async function (message, args, usersData, senderID) {
-    const action = args[1]?.toLowerCase();
+    return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank card <create/info/lock/deposit/withdraw>")}`);
+  }),
+    invest: async (message, args, senderID) => {
+    const action = (args[1] || "list").toLowerCase(), db = readFreshDB(); refreshCycles(db);
+    const acc = getAccount(db, senderID);
     if (action === "list") {
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, "/stocks/list"));
-        if (data && data.success && Array.isArray(data.stocks)) {
-          let stockList = `${title}\n\n📈 MARCHÉ BOURSIER - POTENTIEL DE GAIN ÉLEVÉ\n━━━━━━━━━━\n\n`;
-          data.stocks.forEach((stock) => {
-            const mult = Number(stock.multiplier || 1);
-            const vol = Number(stock.volatility || 0);
-            stockList += `${stock.trend || "📊"} ${stock.symbol}: $${formatMoney(stock.price)}\n   💰 Multiplicateur de gain: ${mult}x\n   📊 Volatilité: ${(vol * 100).toFixed(1)}%\n   🎯 Potentiel: ${mult > 2 ? "ÉLEVÉ" : mult > 1.5 ? "MOYEN" : "STABLE"}\n\n`;
-          });
-          stockList += `💡 CONSEILS:\n• Multiplicateurs élevés = Plus de potentiel de profit\n• Prix bas = Point d'entrée facile\n• Vérifiez les tendances avant d'acheter\n\nUtilisation:\n• bank stocks buy <symbole> <parts>\n• bank stocks sell <symbole> <parts>`;
-          return message.reply(stockList.trim());
-        }
-        return message.reply(`${title}\n\n❌ ${data?.message || "Actions indisponibles."}`);
-      } catch (error) {
-        console.error("Stocks list error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors de la récupération des actions.`);
-      }
+      let msg = `${HEADER}\n\n🏭 ${s("INVESTISSEMENT")}\n━━━━━━━━━━`;
+      for (const [code, p] of Object.entries(db.markets.poles)) msg += `\n• ${code} (${s(p.label)}) : $${fmt(p.unitPrice)} (${p.change24h >= 0 ? "+" : ""}${p.change24h}%) | ${s("Détenu")} : ${acc.poles[code] || 0}`;
+      return message.reply(msg);
     }
-    const symbol = args[2]?.toUpperCase();
-    const shares = parseInt(args[3], 10);
-    if (action === "buy") {
-      if (!symbol || !Number.isFinite(shares) || shares <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`bank stocks buy <symbole> <parts>\``);
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, "/stocks/buy"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: senderID, symbol, shares })
-        });
-        if (data && data.success) return message.reply(`${title}\n\n✅ Achat de ${data.shares} parts de ${data.symbol} pour $${formatMoney(data.totalCost)}`);
-        return message.reply(`${title}\n\n❌ ${data?.message || "Achat d'actions impossible."}`);
-      } catch (error) {
-        console.error("Stocks buy error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors de l'achat d'actions.`);
-      }
-    }
-    if (action === "sell") {
-      if (!symbol || !Number.isFinite(shares) || shares <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`bank stocks sell <symbole> <parts>\``);
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, "/stocks/sell"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: senderID, symbol, shares })
-        });
-        if (data && data.success) return message.reply(`${title}\n\n✅ Vente de ${data.shares} parts de ${data.symbol} pour $${formatMoney(data.totalValue)}`);
-        return message.reply(`${title}\n\n❌ ${data?.message || "Vente d'actions impossible."}`);
-      } catch (error) {
-        console.error("Stocks sell error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors de la vente d'actions.`);
-      }
-    }
-    return message.reply(`${title}\n\n❌ Utilisation: \`bank stocks <list/buy/sell>\``);
-  },
-            handleCrypto: async function (message, args, usersData, senderID) {
-    const action = args[1]?.toLowerCase();
-    if (action === "list") {
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, "/crypto/list"));
-        if (data && data.success && Array.isArray(data.cryptos)) {
-          let cryptoList = `${title}\n\n₿ CRYPTOMONNAIES - POTENTIEL ÉNORME\n━━━━━━━━━━\n\n`;
-          data.cryptos.forEach((crypto) => {
-            const mult = Number(crypto.multiplier || 1);
-            const vol = Number(crypto.volatility || 0);
-            const price = Number(crypto.price || 0);
-            cryptoList += `${crypto.trend || "₿"} ${String(crypto.name || "").toUpperCase()} (${crypto.symbol}): $${price.toFixed(3)}\n   🚀 Multiplicateur de gain: ${mult}x\n   📊 Volatilité: ${(vol * 100).toFixed(1)}%\n   🎯 Niveau de risque: ${mult > 2.5 ? "EXTRÊME" : mult > 2 ? "ÉLEVÉ" : "MOYEN"}\n\n`;
-          });
-          cryptoList += `💡 CONSEILS CRYPTO:\n• Multiplicateurs élevés = Risque/récompense élevé\n• DOGE a une volatilité extrême pour de gros gains\n• Commencez petit, réinvestissez les profits\n\nUtilisation:\n• bank crypto buy <nom> <montant>\n• bank crypto sell <nom> <montant>`;
-          return message.reply(cryptoList.trim());
-        }
-        return message.reply(`${title}\n\n❌ ${data?.message || "Cryptos indisponibles."}`);
-      } catch (error) {
-        console.error("Crypto list error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors de la récupération des cryptos.`);
-      }
-    }
-    const cryptoName = args[2]?.toLowerCase();
-    const amount = parseFloat(args[3]);
-    if (action === "buy") {
-      if (!cryptoName || !Number.isFinite(amount) || amount <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`bank crypto buy <nom> <montant>\``);
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, "/crypto/buy"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: senderID, cryptoName, amount })
-        });
-        if (data && data.success) return message.reply(`${title}\n\n✅ Achat de ${data.amount} ${String(data.cryptoName || cryptoName).toUpperCase()} pour $${formatMoney(data.totalCost)}`);
-        return message.reply(`${title}\n\n❌ ${data?.message || "Achat crypto impossible."}`);
-      } catch (error) {
-        console.error("Crypto buy error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors de l'achat de cryptos.`);
-      }
-    }
-    if (action === "sell") {
-      if (!cryptoName || !Number.isFinite(amount) || amount <= 0) return message.reply(`${title}\n\n❌ Utilisation: \`bank crypto sell <nom> <montant>\``);
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, "/crypto/sell"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: senderID, cryptoName, amount })
-        });
-        if (data && data.success) return message.reply(`${title}\n\n✅ Vente de ${data.amount} ${String(data.cryptoName || cryptoName).toUpperCase()} pour $${formatMoney(data.totalValue)}`);
-        return message.reply(`${title}\n\n❌ ${data?.message || "Vente crypto impossible."}`);
-      } catch (error) {
-        console.error("Crypto sell error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors de la vente de cryptos.`);
-      }
-    }
-    return message.reply(`${title}\n\n❌ Utilisation: \`bank crypto <list/buy/sell>\``);
-  },
-        handleLottery: async function (message, args, usersData, senderID) {
-    const action = args[1]?.toLowerCase();
-    if (action === "info") {
-      try {
-        const data = await httpRequest(cleanUrl(API_BASE, `/lottery/info/${senderID}`));
-        if (data && data.success) {
-          const txt = `${title}\n🎰 INFORMATIONS SUR LA LOTERIE\n━━━━━━━━━━\n\n💰 Cagnotte: $${formatMoney(data.prizePool)}\n🎫 Prix du ticket: $${formatMoney(data.ticketPrice)}\n🎟️ Vos tickets: ${data.userTickets ?? 0}\n⏰ Prochain tirage: ${data.nextDraw || "Bientôt"}\n\n🎯 Comment jouer:\n• Choisissez un nombre entre 1-100\n• Achetez des tickets avec \`bank lottery buy <numéro>\`\n• Gagnez si votre numéro est tiré !\n\n💡 ASTUCE: Chaque ticket vous donne une chance de gagner la cagnotte !`;
-          return message.reply(txt);
-        }
-        return message.reply(`${title}\n\n❌ ${data?.message || "Infos loterie indisponibles."}`);
-      } catch (error) {
-        console.error("Lottery info error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors de la récupération des infos de la loterie.`);
-      }
-    }
-    if (action === "buy") {
-      const number = parseInt(args[2], 10);
-      if (!Number.isFinite(number) || number < 1 || number > 100) return message.reply(`${title}\n\n❌ Utilisation: \`bank lottery buy <numéro>\` (1-100)`);
-      try {
-        const currentUserData = await getSafeUser(usersData, senderID);
-        const data = await httpRequest(cleanUrl(API_BASE, "/lottery/buy"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: senderID, number })
-        });
-        if (data && data.success) {
-          const ticketPrice = Number(data.ticketPrice || 0);
-          if (ticketPrice > 0) {
-            const newMoney = Math.max(0, currentUserData.money - ticketPrice);
-            await updateUserMoney(usersData, senderID, newMoney);
-          }
-          return message.reply(`${title}\n\n🎫 Ticket de loterie #${data.number ?? number} acheté pour $${formatMoney(ticketPrice)} !\nCagnotte: $${formatMoney(data.prizePool)}`);
-        }
-        return message.reply(`${title}\n\n❌ ${data?.message || "Achat de ticket impossible."}`);
-      } catch (error) {
-        console.error("Lottery buy error:", error);
-        return message.reply(`${title}\n\n❌ Erreur lors de l'achat du ticket de loterie.`);
-      }
-    }
-    return message.reply(`${title}\n\n❌ Utilisation: \`bank lottery <info/buy>\``);
-  },
-
-  showHistory: async function (message, senderID) {
+    const code = (args[2] || "").toUpperCase(), amount = parseFloat(args[3]), pole = db.markets.poles[code];
+    if (!pole || !Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank invest <list/buy/sell> <code> <montant>")}`);
+    const qty = Number((amount / pole.unitPrice).toFixed(4));
     try {
-      const data = await httpRequest(cleanUrl(API_BASE, `/transactions/${senderID}?limit=10`));
-      if (data && data.success && Array.isArray(data.transactions)) {
-        let historyText = `${title}\n\n📋 HISTORIQUE DES TRANSACTIONS (10 dernières)\n━━━━━━━━━━\n\n`;
-        if (data.transactions.length === 0) {
-          historyText += `📭 Aucune transaction trouvée\nCommencez à utiliser la banque pour voir votre historique ici !`;
-        } else {
-          data.transactions.forEach((tx) => {
-            historyText += `${tx.icon || "•"} ${tx.description}\n   🕒 ${tx.timeAgo || ""} (${tx.date || ""})\n`;
-            if (tx.type === "stock_buy" || tx.type === "stock_sell") {
-              historyText += `   💹 ${tx.type === "stock_buy" ? "Investissement" : "Profit"}: $${formatMoney(tx.amount)}\n`;
-            } else if (tx.type === "crypto_buy" || tx.type === "crypto_sell") {
-              historyText += `   ₿ ${tx.type === "crypto_buy" ? "Investissement" : "Profit"}: $${formatMoney(tx.amount)}\n`;
-            }
-            historyText += `━━━━━━━━━━\n`;
-          });
-          historyText += `\n📊 RÉSUMÉ:\n• Total des transactions: ${data.totalTransactions ?? data.transactions.length}\n• Affichage: ${data.transactions.length} dernières transactions\n\n💡 ASTUCE: Utilisez \`bank balance\` pour voir la valeur actuelle du portefeuille !`;
-        }
-        return message.reply(historyText.trim());
-      }
-      return message.reply(`${title}\n\n❌ ${data?.message || "Historique indisponible."}`);
-    } catch (error) {
-      console.error("History error:", error);
-      return message.reply(`${title}\n\n❌ Erreur lors de la récupération de l'historique des transactions.`);
+      await runWithDB((dbNow) => {
+        const a = getAccount(dbNow, senderID);
+        if (action === "buy") { if (a.bank < amount) throw new Error("LOW"); a.bank = Number((a.bank - amount).toFixed(2)); a.poles[code] = Number(((a.poles[code] || 0) + qty).toFixed(4)); logTx(a, "inv_buy", s(`Invest +${code}`), amount); }
+        else if (action === "sell") { const have = a.poles[code] || 0; if (have < qty) throw new Error("NO_QTY"); a.poles[code] = Number((have - qty).toFixed(4)); a.bank = Number((a.bank + amount).toFixed(2)); logTx(a, "inv_sell", s(`Invest -${code}`), amount); }
+        else throw new Error("BAD");
+      });
+      return message.reply(`${HEADER}\n\n✅ ${s(`${action === "buy" ? "Achat" : "Vente"} ${qty} ${code} ($${fmt(amount)}).`)}`);
+    } catch (e) { return message.reply(`${HEADER}\n\n❌ ${s(e.message === "LOW" ? "Solde insuffisant." : e.message === "NO_QTY" ? "Parts insuffisantes." : "Action invalide.")}`); }
+  },
+
+  crypto: async (message, args, senderID) => {
+    const action = (args[1] || "list").toLowerCase(), db = readFreshDB(); refreshCycles(db);
+    const acc = getAccount(db, senderID);
+    if (action === "list") {
+      let msg = `${HEADER}\n\n⚡ ${s("CRYPTO")}\n━━━━━━━━━━`;
+      for (const [code, t] of Object.entries(db.markets.tokens)) msg += `\n• ${code} (${s(t.label)}) : $${t.price} (${t.change24h >= 0 ? "+" : ""}${t.change24h}%) | ${s("Détenu")} : ${acc.tokens[code] || 0}`;
+      return message.reply(msg);
     }
+    const code = (args[2] || "").toUpperCase(), amount = parseFloat(args[3]), tok = db.markets.tokens[code];
+    if (!tok || !Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank crypto <list/buy/sell> <code> <montant>")}`);
+    const qty = Number((amount / tok.price).toFixed(4));
+    try {
+      await runWithDB((dbNow) => {
+        const a = getAccount(dbNow, senderID);
+        if (action === "buy") { if (a.bank < amount) throw new Error("LOW"); a.bank = Number((a.bank - amount).toFixed(2)); a.tokens[code] = Number(((a.tokens[code] || 0) + qty).toFixed(4)); logTx(a, "tok_buy", s(`Crypto +${code}`), amount); }
+        else if (action === "sell") { const have = a.tokens[code] || 0; if (have < qty) throw new Error("NO_QTY"); a.tokens[code] = Number((have - qty).toFixed(4)); a.bank = Number((a.bank + amount).toFixed(2)); logTx(a, "tok_sell", s(`Crypto -${code}`), amount); }
+        else throw new Error("BAD");
+      });
+      return message.reply(`${HEADER}\n\n✅ ${s(`${action === "buy" ? "Achat" : "Vente"} ${qty} ${code} ($${fmt(amount)}).`)}`);
+    } catch (e) { return message.reply(`${HEADER}\n\n❌ ${s(e.message === "LOW" ? "Solde insuffisant." : e.message === "NO_QTY" ? "Jetons insuffisants." : "Action invalide.")}`); }
+  },
+    history: async (message, senderID) => {
+    const acc = getAccount(readFreshDB(), senderID);
+    if (!acc.history.length) return message.reply(`${HEADER}\n\n📭 ${s("Aucune transaction.")}`);
+    let msg = `${HEADER}\n\n📋 ${s("HISTORIQUE")}\n━━━━━━━━━━`;
+    acc.history.slice(0, 10).forEach((tx) => { msg += `\n• ${tx.label} : $${fmt(tx.amount)} (${tx.id})`; });
+    return message.reply(msg);
+  },
+
+  top: async (message, api) => {
+    const db = readFreshDB();
+    const list = Object.entries(db.users).map(([id, a]) => ({ id, total: (a.bank || 0) + (a.cardBalance || 0) })).sort((a, b) => b.total - a.total).slice(0, 10);
+    if (!list.length) return message.reply(`${HEADER}\n\n📭 ${s("Aucun compte.")}`);
+    let infos = {};
+    try { if (api?.getUserInfo) infos = (await api.getUserInfo(list.map((x) => x.id))) || {}; } catch {}
+    let msg = `${HEADER}\n\n🏆 ${s("CLASSEMENT")}\n━━━━━━━━━━`;
+    list.forEach((x, i) => { msg += `\n${i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `${i + 1}.`} ${s(infos[x.id]?.name || x.id)} — $${fmt(x.total)}`; });
+    return message.reply(msg);
+  },
+
+  backup: async (message) => { saveDB(readFreshDB(), { snapshot: true }); return message.reply(`${HEADER}\n\n💾 ${s("Snapshot créé.")}`); },
+  status: async (message) => {
+    const db = readFreshDB();
+    return message.reply([HEADER, `📊 ${s("Comptes")} : ${Object.keys(db.users || {}).length}`, `🔄 ${s("Boots")} : ${db.bootCount || 1}`, `💾 ${s("Snapshots")} : ${fs.existsSync(SNAP_DIR) ? fs.readdirSync(SNAP_DIR).length : 0}`].join("\n"));
   }
 };
 
 module.exports = {
   config: {
     name: "bank",
-    aliases: ["pedrobank", "pbank"],
-    version: "2.2",
-    author: "Christus & Pedro",
+    aliases: ["vaultx"],
+    author: "国︱PEDRI ぐ條",
+    version: "4.0",
     countDown: 2,
     role: 0,
-    description: {
-      fr: "Système bancaire PedroBank avec portefeuille, carte, bourse, crypto et loterie",
-      en: "PedroBank banking system with wallet, card, stocks, crypto, and lottery"
-    },
+    description: { fr: "VaultX Bank v4.0", en: "VaultX Bank v4.0" },
     category: "game",
-    guide: {
-      fr: "Utilisez {pn} help pour voir toutes les commandes",
-      en: "Use {pn} help to see all commands"
-    }
-  },
-  langs: {
-    fr: { help: "Liste des commandes bancaires", success: "Succès", error: "Erreur", insufficientFunds: "Fonds insuffisants", invalidAmount: "Montant invalide" },
-    en: { help: "Banking commands list", success: "Success", error: "Error", insufficientFunds: "Insufficient funds", invalidAmount: "Invalid amount" }
+    guide: { fr: "{pn} help", en: "{pn} help" }
   },
   onStart: async function ({ message, args, event, usersData, api }) {
     const { senderID } = event;
-    const command = args[0]?.toLowerCase();
-    switch (command) {
-      case "help":
-      case undefined:
-        return bankHandlers.showHelp(message, usersData, senderID);
-      case "balance":
-      case "bal":
-        return bankHandlers.showBalance(message, senderID, usersData);
-      case "deposit":
-      case "dep":
-        return bankHandlers.deposit(message, args, usersData, senderID);
-      case "withdraw":
-      case "wd":
-        return bankHandlers.withdraw(message, args, usersData, senderID);
-      case "interest":
-        return bankHandlers.collectInterest(message, senderID);
-      case "leaderboard":
-      case "top":
-        return bankHandlers.showLeaderboard(message, api);
-      case "card":
-        return bankHandlers.handleCard(message, args, usersData, senderID);
-      case "stocks":
-        return bankHandlers.handleStocks(message, args, usersData, senderID);
-      case "crypto":
-        return bankHandlers.handleCrypto(message, args, usersData, senderID);
-      case "lottery":
-        return bankHandlers.handleLottery(message, args, usersData, senderID);
-      case "history":
-      case "transactions":
-        return bankHandlers.showHistory(message, senderID);
-      default:
-        return message.reply(`${title}\n\n❌ Commande inconnue. Utilisez \`bank help\` pour voir toutes les commandes.`);
+    const cmd = (args[0] || "help").toLowerCase();
+    switch (cmd) {
+      case "help": return handlers.help(message, usersData, senderID);
+      case "balance": case "bal": return handlers.balance(message, senderID, usersData);
+      case "deposit": case "dep": return handlers.deposit(message, args, usersData, senderID);
+      case "withdraw": case "wd": return handlers.withdraw(message, args, usersData, senderID);
+      case "transfer": return handlers.transfer(message, args, senderID);
+      case "interest": return handlers.interest(message, senderID);
+      case "card": return handlers.card(message, args, usersData, senderID);
+      case "invest": return handlers.invest(message, args, senderID);
+      case "crypto": return handlers.crypto(message, args, senderID);
+      case "history": return handlers.history(message, senderID);
+      case "top": case "leaderboard": return handlers.top(message, api);
+      case "backup": return handlers.backup(message);
+      case "status": return handlers.status(message);
+      default: return message.reply(`${HEADER}\n\n❌ ${s("Faites bank help")}`);
     }
   }
 };
-                                                                                       
