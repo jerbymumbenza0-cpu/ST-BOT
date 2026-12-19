@@ -57,24 +57,52 @@ function readVaultXBankBalance(uid, userDoc = null) {
   return Number.isFinite(fallback) ? fallback : 0;
 }
 
+function cleanCanvasText(value) {
+  return String(value ?? "")
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]/gu, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+async function fetchCleanAvatar(url) {
+  if (!url || typeof url !== "string") return null;
+  try {
+    if (typeof fetch === "function") {
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+      try {
+        const res = await fetch(url, { signal: ctrl?.signal });
+        if (!res.ok) return null;
+        const ct = String(res.headers.get("content-type") || "").toLowerCase();
+        if (ct && !ct.startsWith("image/")) return null;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (!buf.length) return null;
+        return await loadImage(buf);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    return await loadImage(url);
+  } catch {
+    return null;
+  }
+}
+
 function formatMoney(amount) {
   const n = Number(amount);
   if (!Number.isFinite(n)) return "0";
   const sign = n < 0 ? "-" : "";
   const abs = Math.abs(n);
 
+  if (abs >= 1e36) {
+    return `${sign}${abs.toExponential(2)}`;
+  }
+
   const units = [
-    { value: 1e33, symbol: "Dc" },
-    { value: 1e30, symbol: "No" },
-    { value: 1e27, symbol: "Oc" },
-    { value: 1e24, symbol: "Sp" },
-    { value: 1e21, symbol: "Sx" },
-    { value: 1e18, symbol: "Qi" },
-    { value: 1e15, symbol: "Qa" },
-    { value: 1e12, symbol: "T" },
-    { value: 1e9, symbol: "B" },
-    { value: 1e6, symbol: "M" },
-    { value: 1e3, symbol: "K" }
+    { value: 1e33, symbol: "Dc" }, { value: 1e30, symbol: "No" }, { value: 1e27, symbol: "Oc" },
+    { value: 1e24, symbol: "Sp" }, { value: 1e21, symbol: "Sx" }, { value: 1e18, symbol: "Qi" },
+    { value: 1e15, symbol: "Qa" }, { value: 1e12, symbol: "T" },  { value: 1e9,  symbol: "B" },
+    { value: 1e6,  symbol: "M" },  { value: 1e3,  symbol: "K" }
   ];
 
   for (const u of units) {
@@ -317,6 +345,8 @@ module.exports = {
       const h = Math.max(420, 138 + count * (rowH + gap) + 28);
       const canvas = createCanvas(w, h);
       const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
 
       const bg = ctx.createLinearGradient(0, 0, w, h);
       bg.addColorStop(0, "#07090f");
@@ -333,12 +363,12 @@ module.exports = {
       ctx.textAlign = "center";
       ctx.fillStyle = "#f7dc84";
       ctx.font = "bold 38px Arial";
-      ctx.fillText(headerTitle, w / 2, 66);
+      ctx.fillText(cleanCanvasText(headerTitle), w / 2, 66);
 
       ctx.fillStyle = "#c4ab6a";
       ctx.font = "18px Arial";
       ctx.fillText(
-        `PAGE ${pageNum}/${totalPages} • CLASSEMENT #${startRank} A #${endRank} • PORTEFEUILLE + VAULTX BANK`,
+        cleanCanvasText(`PAGE ${pageNum}/${totalPages} • CLASSEMENT #${startRank} A #${endRank} • PORTEFEUILLE + VAULTX BANK`),
         w / 2,
         96
       );
@@ -389,16 +419,14 @@ module.exports = {
         ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
         ctx.fill();
 
-        if (entry.avatarUrl) {
-          try {
-            const avImg = await loadImage(entry.avatarUrl);
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
-            ctx.clip();
-            ctx.drawImage(avImg, avCx - avR, avCy - avR, avR * 2, avR * 2);
-            ctx.restore();
-          } catch (_) {}
+        const avImg = await fetchCleanAvatar(entry.avatarUrl);
+        if (avImg) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.drawImage(avImg, avCx - avR, avCy - avR, avR * 2, avR * 2);
+          ctx.restore();
         }
 
         ctx.strokeStyle = accent;
@@ -410,12 +438,12 @@ module.exports = {
         ctx.textAlign = "left";
         ctx.fillStyle = "#ffffff";
         ctx.font = "bold 21px Arial";
-        ctx.fillText(entry.name, rowX + 148, ry + 31, 470);
+        ctx.fillText(cleanCanvasText(entry.name) || entry.id, rowX + 148, ry + 31, 470);
 
         ctx.fillStyle = "#94a3b8";
         ctx.font = "15px Arial";
         ctx.fillText(
-          `Argent : ${formatMoney(entry.money)}  •  VaultX Bank : ${formatMoney(entry.bank)}`,
+          cleanCanvasText(`Argent : ${formatMoney(entry.money)}  •  VaultX Bank : ${formatMoney(entry.bank)}`),
           rowX + 148,
           ry + 56,
           470
@@ -424,7 +452,7 @@ module.exports = {
         ctx.textAlign = "right";
         ctx.fillStyle = isTop3 ? "#f7dc84" : "#ffffff";
         ctx.font = "bold 22px Arial";
-        ctx.fillText(`${formatMoney(entry.total)} pièces`, rowX + rowW - 22, ry + rowH / 2 + 8, 290);
+        ctx.fillText(cleanCanvasText(`${formatMoney(entry.total)} pièces`), rowX + rowW - 22, ry + rowH / 2 + 8, 290);
       }
 
       const buffer = canvas.toBuffer("image/png");
@@ -478,6 +506,8 @@ module.exports = {
     const h = 800;
     const canvas = createCanvas(w, h);
     const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
 
     const bg = ctx.createLinearGradient(0, 0, w, h);
     bg.addColorStop(0, "#07090f");
@@ -505,19 +535,15 @@ module.exports = {
 
     const avatarY = 228;
     const avatarR = 72;
-    if (avatarUrl) {
-      try {
-        const avatar = await loadImage(avatarUrl);
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(w / 2, avatarY, avatarR, 0, Math.PI * 2);
-        ctx.closePath();
-        ctx.clip();
-        ctx.drawImage(avatar, w / 2 - avatarR, avatarY - avatarR, avatarR * 2, avatarR * 2);
-        ctx.restore();
-      } catch (error) {
-        console.log("Photo indisponible :", error);
-      }
+    const avatar = await fetchCleanAvatar(avatarUrl);
+    if (avatar) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(w / 2, avatarY, avatarR, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.clip();
+      ctx.drawImage(avatar, w / 2 - avatarR, avatarY - avatarR, avatarR * 2, avatarR * 2);
+      ctx.restore();
     }
     ctx.strokeStyle = "#f2cf68";
     ctx.lineWidth = 5;
@@ -527,7 +553,7 @@ module.exports = {
 
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 34px Arial";
-    ctx.fillText(name, w / 2, 344, w - 140);
+    ctx.fillText(cleanCanvasText(name) || "Utilisateur", w / 2, 344, w - 140);
 
     ctx.fillStyle = "#9ca3af";
     ctx.font = "18px Arial";
@@ -542,7 +568,7 @@ module.exports = {
 
     ctx.fillStyle = "#f5d77f";
     ctx.font = "bold 19px Arial";
-    ctx.fillText(`🏆 RANG #${rank}  •  ${totalPlayers} JOUEURS`, w / 2, 419);
+    ctx.fillText(cleanCanvasText(`RANG #${rank}  •  ${totalPlayers} JOUEURS`), w / 2, 419);
 
     const drawBalanceBox = (x, y, boxW, boxH, badgeText, labelText, value, accentColor) => {
       ctx.fillStyle = "rgba(24, 20, 12, 0.94)";
@@ -560,22 +586,22 @@ module.exports = {
       ctx.textAlign = "center";
       ctx.fillStyle = accentColor;
       ctx.font = "bold 15px Arial";
-      ctx.fillText(badgeText, x + boxW / 2, y + 36);
+      ctx.fillText(cleanCanvasText(badgeText), x + boxW / 2, y + 36);
 
       ctx.fillStyle = "#e5e7eb";
       ctx.font = "bold 22px Arial";
-      ctx.fillText(labelText, x + boxW / 2, y + 76, boxW - 36);
+      ctx.fillText(cleanCanvasText(labelText), x + boxW / 2, y + 76, boxW - 36);
 
       ctx.fillStyle = "#ffffff";
       ctx.font = "bold 32px Arial";
-      ctx.fillText(`${formatMoney(value)} pièces`, x + boxW / 2, y + 122, boxW - 36);
+      ctx.fillText(cleanCanvasText(`${formatMoney(value)} pièces`), x + boxW / 2, y + 122, boxW - 36);
     };
 
     const cardY = 456;
     const cardW = 472;
     const cardH = 144;
-    drawBalanceBox(70, cardY, cardW, cardH, "PORTEFEUILLE BOT", "💰 SOLDE NORMAL", money, "#e8c25a");
-    drawBalanceBox(w - 70 - cardW, cardY, cardW, cardH, "COMPTE BANCAIRE", "🏦 SOLDE VAULTX BANK", bank, "#38bdf8");
+    drawBalanceBox(70, cardY, cardW, cardH, "PORTEFEUILLE BOT", "SOLDE NORMAL", money, "#e8c25a");
+    drawBalanceBox(w - 70 - cardW, cardY, cardW, cardH, "COMPTE BANCAIRE", "SOLDE VAULTX BANK", bank, "#38bdf8");
 
     const totalBoxX = 70;
     const totalBoxY = 624;
@@ -598,16 +624,16 @@ module.exports = {
     ctx.textAlign = "center";
     ctx.fillStyle = "#f7dc84";
     ctx.font = "bold 20px Arial";
-    ctx.fillText("💎 FORTUNE TOTALE (SOLDE NORMAL + VAULTX BANK)", w / 2, totalBoxY + 38);
+    ctx.fillText(cleanCanvasText("FORTUNE TOTALE (SOLDE NORMAL + VAULTX BANK)"), w / 2, totalBoxY + 38);
 
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 38px Arial";
-    ctx.fillText(`${formatMoney(total)} PIÈCES`, w / 2, totalBoxY + 84, totalBoxW - 40);
+    ctx.fillText(cleanCanvasText(`${formatMoney(total)} PIÈCES`), w / 2, totalBoxY + 84, totalBoxW - 40);
 
     ctx.fillStyle = "#cbd5e1";
     ctx.font = "16px Arial";
     ctx.fillText(
-      `Détail : ${formatMoney(money)} (Portefeuille) + ${formatMoney(bank)} (VaultX Bank)`,
+      cleanCanvasText(`Détail : ${formatMoney(money)} (Portefeuille) + ${formatMoney(bank)} (VaultX Bank)`),
       w / 2,
       totalBoxY + 112,
       totalBoxW - 40
