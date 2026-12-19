@@ -6,6 +6,40 @@ const GIFEncoder = require("gif-encoder-2");
 const FALLBACK_AVATAR_URL = "https://i.imgur.com/gK9u5iL.png";
 let fallbackAvatarCache = null;
 
+const ECONOMY_UNITS = [
+	{ value: 1e93, symbol: "Tg" },
+	{ value: 1e90, symbol: "Nov" },
+	{ value: 1e87, symbol: "Ocv" },
+	{ value: 1e84, symbol: "Spv" },
+	{ value: 1e81, symbol: "Sxv" },
+	{ value: 1e78, symbol: "Qiv" },
+	{ value: 1e75, symbol: "Qav" },
+	{ value: 1e72, symbol: "Tv" },
+	{ value: 1e69, symbol: "Dv" },
+	{ value: 1e66, symbol: "Uv" },
+	{ value: 1e63, symbol: "Vg" },
+	{ value: 1e60, symbol: "Nod" },
+	{ value: 1e57, symbol: "Ocd" },
+	{ value: 1e54, symbol: "Spd" },
+	{ value: 1e51, symbol: "Sxd" },
+	{ value: 1e48, symbol: "Qid" },
+	{ value: 1e45, symbol: "Qad" },
+	{ value: 1e42, symbol: "Td" },
+	{ value: 1e39, symbol: "Dd" },
+	{ value: 1e36, symbol: "Ud" },
+	{ value: 1e33, symbol: "Dc" },
+	{ value: 1e30, symbol: "No" },
+	{ value: 1e27, symbol: "Oc" },
+	{ value: 1e24, symbol: "Sp" },
+	{ value: 1e21, symbol: "Sx" },
+	{ value: 1e18, symbol: "Qi" },
+	{ value: 1e15, symbol: "Qa" },
+	{ value: 1e12, symbol: "T" },
+	{ value: 1e9,  symbol: "B" },
+	{ value: 1e6,  symbol: "M" },
+	{ value: 1e3,  symbol: "K" }
+];
+
 function cleanCanvasText(value) {
 	return String(value ?? "")
 		.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]/gu, "")
@@ -15,14 +49,30 @@ function cleanCanvasText(value) {
 
 function formatMoney(num) {
 	const n = Number(num) || 0;
+	if (!Number.isFinite(n)) return "0.00$";
 	if (n === 0) return "0.00$";
+
+	if (typeof global.formatMoney === "function") {
+		const formatted = global.formatMoney(n);
+		return formatted.endsWith("$") ? formatted : `${formatted}$`;
+	}
+
+	const sign = n < 0 ? "-" : "";
 	const absNum = Math.abs(n);
-	if (absNum < 1000) return `${absNum.toFixed(2)}$`;
-	if (absNum >= 1e12) return `${(n / 1e12).toFixed(2)}T$`;
-	if (absNum >= 1e9) return `${(n / 1e9).toFixed(2)}B$`;
-	if (absNum >= 1e6) return `${(n / 1e6).toFixed(2)}M$`;
-	if (absNum >= 1e3) return `${(n / 1e3).toFixed(2)}K$`;
-	return `${absNum.toFixed(2)}$`;
+	if (absNum < 1000) return `${sign}${absNum.toFixed(2)}$`;
+
+	const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
+		? global.ECONOMY_UNITS
+		: ECONOMY_UNITS;
+
+	for (const unit of units) {
+		if (absNum >= unit.value) {
+			const short = (absNum / unit.value).toFixed(2).replace(/\.?0+$/, "");
+			return `${sign}${short}${unit.symbol}$`;
+		}
+	}
+
+	return `${sign}${absNum.toFixed(2)}$`;
 }
 
 async function getFallbackAvatar() {
