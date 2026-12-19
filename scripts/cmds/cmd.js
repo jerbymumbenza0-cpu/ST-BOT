@@ -99,7 +99,6 @@ function isBotAdmin(userID) {
 	const target = String(userID).trim();
 	return adminList.some(id => String(id).trim() === target);
 }
-
 module.exports = {
 	config: {
 		name: "cmd",
@@ -188,8 +187,8 @@ module.exports = {
 		) {
 			if (!args[1])
 				return message.reply(getLang("missingFileName"));
+			refreshUtilsCache();
 			if (args[1].toLowerCase() === "utils" || args[1].toLowerCase() === "utils.js") {
-				refreshUtilsCache();
 				return message.reply("✅ | utils.js & helpers économie rechargés");
 			}
 			const infoLoad = loadScripts("cmds", args[1], log, configCommands, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang);
@@ -207,8 +206,7 @@ module.exports = {
 			(args[0] || "").toLowerCase() == "loadall"
 			|| (args[0] == "load" && args.length > 2)
 		) {
-			if ((args[0] || "").toLowerCase() == "loadall")
-				refreshUtilsCache();
+			refreshUtilsCache();
 			const fileNeedToLoad = args[0].toLowerCase() == "loadall" ?
 				fs.readdirSync(__dirname)
 					.filter(file =>
@@ -247,7 +245,7 @@ module.exports = {
 				message.reply(getLang("unloaded", infoUnload.name)) :
 				message.reply(getLang("unloadedError", infoUnload.name, infoUnload.error.name, infoUnload.error.message));
 		}
-		else if (args[0] == "del" || args[0] == "delete") {
+					else if (args[0] == "del" || args[0] == "delete") {
 			if (!args[1])
 				return message.reply(getLang("missingCommandNameUnload"));
 
@@ -668,8 +666,7 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 				}
 			}
 		}
-
-		const oldCommand = require(pathCommand);
+				const oldCommand = require(pathCommand);
 		const oldCommandName = oldCommand?.config?.name;
 		if (!oldCommandName) {
 			if (GoatBot[setMap].get(oldCommandName)?.location != pathCommand)
@@ -804,7 +801,6 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 		};
 	}
 }
-
 function unloadScripts(folder, fileName, configCommands, getLang) {
 	const pathCommand = `${process.cwd()}/scripts/${folder}/${fileName}.js`;
 	if (!fs.existsSync(pathCommand)) {
