@@ -3,173 +3,269 @@ const fs = require("fs-extra");
 const path = require("path");
 const GIFEncoder = require("gif-encoder-2");
 
-// --- Utility functions ---
+const FALLBACK_AVATAR_URL = "https://i.imgur.com/gK9u5iL.png";
+let fallbackAvatarCache = null;
+
 function formatMoney(num) {
-    if (num === null || num === undefined || num === 0) return "0.00$";
-    const absNum = Math.abs(num);
-    if (absNum < 1000) return absNum.toFixed(2) + "$";
-    if (absNum >= 1e12) return (num / 1e12).toFixed(2) + "T$";
-    if (absNum >= 1e9) return (num / 1e9).toFixed(2) + "B$";
-    if (absNum >= 1e6) return (num / 1e6).toFixed(2) + "M$";
-    if (absNum >= 1e3) return (num / 1e3).toFixed(2) + "K$";
-    return absNum.toFixed(2) + "$";
+	const n = Number(num) || 0;
+	if (n === 0) return "0.00$";
+	const absNum = Math.abs(n);
+	if (absNum < 1000) return `${absNum.toFixed(2)}$`;
+	if (absNum >= 1e12) return `${(n / 1e12).toFixed(2)}T$`;
+	if (absNum >= 1e9) return `${(n / 1e9).toFixed(2)}B$`;
+	if (absNum >= 1e6) return `${(n / 1e6).toFixed(2)}M$`;
+	if (absNum >= 1e3) return `${(n / 1e3).toFixed(2)}K$`;
+	return `${absNum.toFixed(2)}$`;
 }
 
-async function getAvatar(api, userID) {
-    try {
-        const info = await api.getUserInfo(userID);
-        const url = info[userID].thumbSrc;
-        return await loadImage(url);
-    } catch {
-        return await loadImage('https://i.imgur.com/gK9u5iL.png');
-    }
+async function getFallbackAvatar() {
+	if (fallbackAvatarCache) return fallbackAvatarCache;
+	try {
+		fallbackAvatarCache = await loadImage(FALLBACK_AVATAR_URL);
+	} catch {
+		fallbackAvatarCache = null;
+	}
+	return fallbackAvatarCache;
+}
+
+async function fetchAvatarWithTimeout(api, userID, timeoutMs = 2500) {
+	const fallback = await getFallbackAvatar();
+	if (!api || typeof api.getUserInfo !== "function") return fallback;
+
+	try {
+		const info = await Promise.race([
+			api.getUserInfo(userID),
+			new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs))
+		]);
+		const url = info?.[userID]?.thumbSrc;
+		if (!url) return fallback;
+		return await Promise.race([
+			loadImage(url),
+			new Promise((_, reject) => setTimeout(() => reject(new Error("img timeout")), timeoutMs))
+		]);
+	} catch {
+		return fallback;
+	}
+}
+
+async function loadAvatarsInBatches(api, users, batchSize = 5) {
+	const map = new Map();
+	for (let i = 0; i < users.length; i += batchSize) {
+		const chunk = users.slice(i, i + batchSize);
+		await Promise.all(
+			chunk.map(async (u) => {
+				const uid = String(u.userID || u.id || "");
+				if (!uid) return;
+				const av = await fetchAvatarWithTimeout(api, uid);
+				map.set(uid, av);
+			})
+		);
+	}
+	return map;
+}
+
+async function runRichest({ api, message, usersData }) {
+	let processingMsg;
+	let gifPath = null;
+
+	try {
+		if (!usersData || typeof usersData.getAll !== "function") {
+			return message.reply("❌ usersData indisponible.");
+		}
+
+		processingMsg = await message.reply("⏳ Génération du classement...");
+
+		let allUsers = await usersData.getAll();
+		if (allUsers && !Array.isArray(allUsers) && typeof allUsers === "object") {
+			allUsers = Object.entries(allUsers).map(([userID, u]) => ({ userID, ...u }));
+		}
+		if (!Array.isArray(allUsers) || !allUsers.length) {
+			return message.reply("ℹ️ Aucun utilisateur trouvé.");
+		}
+
+		const topUsers = [...allUsers]
+			.sort((a, b) => (Number(b?.money) || 0) - (Number(a?.money) || 0))
+			.slice(0, 15);
+
+		const avatarMap = await loadAvatarsInBatches(api, topUsers, 5);
+
+		// Résolution réduite pour un rendu rapide et léger sur Messenger
+		const width = 700;
+		const height = 805;
+		const cacheDir = path.join(__dirname, "cache");
+		gifPath = path.join(cacheDir, `top_rich_${Date.now()}.gif`);
+		await fs.ensureDir(cacheDir);
+
+		const encoder = new GIFEncoder(width, height);
+		const gifStream = fs.createWriteStream(gifPath);
+		const streamDone = new Promise((resolve, reject) => {
+			gifStream.on("finish", resolve);
+			gifStream.on("error", reject);
+		});
+
+		encoder.createReadStream().pipe(gifStream);
+		encoder.start();
+		encoder.setRepeat(0);
+		encoder.setDelay(110);
+		encoder.setQuality(20);
+
+		const canvas = createCanvas(width, height);
+		const ctx = canvas.getContext("2d");
+
+		const particles = Array.from({ length: 30 }, () => ({
+			x: Math.random() * width,
+			y: Math.random() * height,
+			size: Math.random() * 2 + 1,
+			phase: Math.random() * Math.PI * 2
+		}));
+
+		const frames = 8;
+		for (let i = 0; i < frames; i++) {
+			const hue = (i * 45) % 360;
+			const rgbColor = `hsl(${hue}, 100%, 65%)`;
+
+			ctx.fillStyle = "#05050a";
+			ctx.fillRect(0, 0, width, height);
+
+			// Sparkles légers (sans shadowBlur coûteux)
+			for (const p of particles) {
+				const alpha = 0.2 + 0.6 * Math.abs(Math.sin(i * 0.7 + p.phase));
+				ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+				ctx.beginPath();
+				ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+				ctx.fill();
+			}
+
+			// Titre
+			ctx.fillStyle = "#FFD700";
+			ctx.font = "bold 36px Arial";
+			ctx.textAlign = "center";
+			ctx.fillText("🏆 RICHEST USERS LEADERBOARD 🏆", width / 2, 56);
+
+			// Top 3 cards
+			const cardW = 196;
+			const cardH = 216;
+			const startY = 110;
+			const positions = [
+				{ idx: 0, x: width / 2 - cardW / 2, y: startY - 12, color: "#FFD700", label: "1ST" },
+				{ idx: 1, x: 35, y: startY + 14, color: "#C0C0C0", label: "2ND" },
+				{ idx: 2, x: width - cardW - 35, y: startY + 14, color: "#CD7F32", label: "3RD" }
+			];
+
+			for (const pos of positions) {
+				const user = topUsers[pos.idx];
+				if (!user) continue;
+				const uid = String(user.userID || user.id || "");
+				const name = String(user.name || "Utilisateur").slice(0, 15);
+
+				ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+				ctx.fillRect(pos.x, pos.y, cardW, cardH);
+				ctx.strokeStyle = pos.idx === 0 ? rgbColor : pos.color;
+				ctx.lineWidth = 3;
+				ctx.strokeRect(pos.x, pos.y, cardW, cardH);
+
+				const av = avatarMap.get(uid);
+				const avR = 42;
+				const avCX = pos.x + cardW / 2;
+				const avCY = pos.y + 58;
+
+				ctx.save();
+				ctx.beginPath();
+				ctx.arc(avCX, avCY, avR, 0, Math.PI * 2);
+				ctx.clip();
+				if (av) ctx.drawImage(av, avCX - avR, avCY - avR, avR * 2, avR * 2);
+				ctx.restore();
+
+				// Point actif
+				ctx.beginPath();
+				ctx.arc(avCX + 30, avCY + 28, 8, 0, Math.PI * 2);
+				ctx.fillStyle = "#00FF00";
+				ctx.fill();
+				ctx.strokeStyle = "#05050a";
+				ctx.lineWidth = 2;
+				ctx.stroke();
+
+				ctx.fillStyle = "#FFF";
+				ctx.font = "bold 18px Arial";
+				ctx.textAlign = "center";
+				ctx.fillText(name, avCX, pos.y + 134);
+
+				ctx.fillStyle = "#FFD700";
+				ctx.font = "bold 20px Arial";
+				ctx.fillText(formatMoney(user.money), avCX, pos.y + 168);
+
+				ctx.fillStyle = pos.color;
+				ctx.font = "bold 16px Arial";
+				ctx.fillText(pos.label, avCX, pos.y + 198);
+			}
+
+			// Rang 4 à 15
+			let listY = 362;
+			for (let j = 3; j < topUsers.length; j++) {
+				const user = topUsers[j];
+				const uid = String(user.userID || user.id || "");
+				const name = String(user.name || "Utilisateur").slice(0, 24);
+
+				ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
+				ctx.fillRect(35, listY, width - 70, 34);
+
+				ctx.textAlign = "left";
+				ctx.fillStyle = rgbColor;
+				ctx.font = "bold 16px Arial";
+				ctx.fillText(`#${j + 1}`, 48, listY + 23);
+
+				const av = avatarMap.get(uid);
+				ctx.save();
+				ctx.beginPath();
+				ctx.arc(102, listY + 17, 12, 0, Math.PI * 2);
+				ctx.clip();
+				if (av) ctx.drawImage(av, 90, listY + 5, 24, 24);
+				ctx.restore();
+
+				ctx.fillStyle = "#E5E7EB";
+				ctx.font = "15px Arial";
+				ctx.fillText(name, 126, listY + 23);
+
+				ctx.textAlign = "right";
+				ctx.fillStyle = "#FFD700";
+				ctx.font = "bold 17px Arial";
+				ctx.fillText(formatMoney(user.money), width - 48, listY + 23);
+
+				listY += 36;
+			}
+
+			encoder.addFrame(ctx);
+		}
+
+		encoder.finish();
+		await streamDone;
+
+		if (processingMsg?.messageID && api?.unsendMessage) {
+			api.unsendMessage(processingMsg.messageID, () => {});
+		}
+
+		await message.reply({ attachment: fs.createReadStream(gifPath) });
+	} catch (err) {
+		console.error("[RICHEST ERROR]:", err?.message || err);
+		await message.reply("❌ Erreur lors de la génération du classement.");
+	} finally {
+		if (gifPath) {
+			setTimeout(() => {
+				fs.remove(gifPath).catch(() => {});
+			}, 2000);
+		}
+	}
 }
 
 module.exports = {
-  config: {
-    name: "richest",
-    version: "2.4.78",
-    author: "Zihad Ahmed",
-    role: 0,
-    category: "group",
-    description: "Top 3 Special Cards with Active Dot on Photo and Jil Jil Effect"
-  },
-
-  ST: async function ({ api, message, usersData }) {
-    let processingMsg;
-    try {
-      processingMsg = await message.reply("⏳ Generating the Rich Leaderboard...");
-
-      const allUsers = await usersData.getAll();
-      const topUsers = allUsers.sort((a, b) => (b.money || 0) - (a.money || 0)).slice(0, 15);
-
-      const avatarMap = new Map();
-      await Promise.all(topUsers.map(async (user) => {
-          const avatar = await getAvatar(api, user.userID);
-          avatarMap.set(user.userID, avatar);
-      }));
-
-      const width = 1000, height = 1150;
-      const gifPath = path.join(__dirname, "cache", `top_rich_${Date.now()}.gif`);
-      await fs.ensureDir(path.dirname(gifPath));
-
-      const encoder = new GIFEncoder(width, height);
-      const gifStream = fs.createWriteStream(gifPath);
-      encoder.createReadStream().pipe(gifStream);
-      encoder.start();
-      encoder.setRepeat(0);
-      encoder.setDelay(80);
-      encoder.setQuality(10);
-
-      const canvas = createCanvas(width, height);
-      const ctx = canvas.getContext("2d");
-
-      const particles = Array.from({ length: 60 }, () => ({
-          x: Math.random() * width, y: Math.random() * height,
-          size: Math.random() * 3 + 1, opacity: Math.random()
-      }));
-
-      for (let i = 0; i < 12; i++) {
-        const rgbColor = `hsl(${(i * 30) % 360}, 100%, 65%)`;
-
-        ctx.fillStyle = '#05050a';
-        ctx.fillRect(0, 0, width, height);
-
-        // Sparkle (Jil Jil) Effect
-        particles.forEach(p => {
-            ctx.fillStyle = `rgba(255, 255, 255, ${Math.abs(Math.sin(i / 2 + p.opacity * 10))})`;
-            ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
-        });
-
-        // Title
-        ctx.fillStyle = '#FFD700';
-        ctx.font = 'bold 55px Arial';
-        ctx.textAlign = 'center';
-        ctx.shadowBlur = 15; ctx.shadowColor = rgbColor;
-        ctx.fillText("🏆 RICHEST USERS LEADERBOARD 🏆", width / 2, 80);
-        ctx.shadowBlur = 0;
-
-        // --- Top 3 Visual Cards ---
-        const cardWidth = 280, cardHeight = 310, startY = 160;
-        const positions = [
-            { idx: 0, x: width/2 - 140, y: startY - 20, color: '#FFD700', label: '1ST' }, 
-            { idx: 1, x: 50, y: startY + 20, color: '#C0C0C0', label: '2ND' },            
-            { idx: 2, x: width - 330, y: startY + 20, color: '#CD7F32', label: '3RD' }    
-        ];
-
-        positions.forEach(pos => {
-            const user = topUsers[pos.idx];
-            if (!user) return;
-
-            ctx.save();
-            ctx.shadowBlur = 10; ctx.shadowColor = pos.color;
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
-            ctx.fillRect(pos.x, pos.y, cardWidth, cardHeight);
-            ctx.strokeStyle = (pos.idx === 0) ? rgbColor : pos.color;
-            ctx.lineWidth = 4; ctx.strokeRect(pos.x, pos.y, cardWidth, cardHeight);
-            ctx.restore();
-
-            // Avatar
-            const av = avatarMap.get(user.userID);
-            const avR = 65, avCX = pos.x + cardWidth/2, avCY = pos.y + 85;
-            ctx.save();
-            ctx.beginPath(); ctx.arc(avCX, avCY, avR, 0, Math.PI * 2); ctx.clip();
-            if (av) ctx.drawImage(av, avCX - avR, avCY - avR, avR * 2, avR * 2);
-            ctx.restore();
-
-            // --- Active Dot ON Avatar ---
-            ctx.beginPath();
-            ctx.arc(avCX + 45, avCY + 45, 12, 0, Math.PI * 2);
-            ctx.fillStyle = "#00FF00";
-            ctx.fill();
-            ctx.strokeStyle = "#05050a";
-            ctx.lineWidth = 3;
-            ctx.stroke();
-
-            // Name & Money
-            ctx.fillStyle = '#FFF'; ctx.font = 'bold 26px Arial';
-            ctx.fillText(user.name.slice(0, 15), avCX, pos.y + 195);
-            ctx.fillStyle = '#FFD700'; ctx.font = 'bold 30px Arial';
-            ctx.fillText(formatMoney(user.money), avCX, pos.y + 245);
-            ctx.fillStyle = pos.color; ctx.font = 'bold 22px Arial';
-            ctx.fillText(pos.label, avCX, pos.y + 285);
-        });
-
-        // --- Rank 4 - 15 List ---
-        let listY = 520;
-        for (let j = 3; j < topUsers.length; j++) {
-            const user = topUsers[j];
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
-            ctx.fillRect(50, listY, width - 100, 48);
-
-            ctx.textAlign = 'left'; ctx.fillStyle = rgbColor;
-            ctx.font = 'bold 24px Arial'; ctx.fillText(`#${j + 1}`, 70, listY + 32);
-
-            const av = avatarMap.get(user.userID);
-            ctx.save();
-            ctx.beginPath(); ctx.arc(135, listY + 24, 18, 0, Math.PI * 2); ctx.clip();
-            if (av) ctx.drawImage(av, 117, listY + 6, 36, 36);
-            ctx.restore();
-
-            ctx.fillStyle = '#E5E7EB'; ctx.font = '22px Arial';
-            ctx.fillText(user.name.slice(0, 25), 180, listY + 32);
-
-            ctx.textAlign = 'right'; ctx.fillStyle = '#FFD700';
-            ctx.font = 'bold 26px Arial'; ctx.fillText(formatMoney(user.money), width - 70, listY + 32);
-            listY += 52;
-        }
-        encoder.addFrame(ctx);
-      }
-
-      encoder.finish();
-      await new Promise(res => gifStream.on("finish", res));
-      if (processingMsg) api.unsendMessage(processingMsg.messageID);
-      await message.reply({ attachment: fs.createReadStream(gifPath) });
-      fs.unlinkSync(gifPath);
-
-    } catch (err) {
-      console.error(err);
-      message.reply("❌ Error occurred!");
-    }
-  }
+	config: {
+		name: "richest",
+		version: "2.5.0",
+		author: "Zihad Ahmed",
+		role: 0,
+		category: "group",
+		description: "Top 3 Special Cards with Active Dot on Photo and Jil Jil Effect"
+	},
+	onStart: runRichest,
+	ST: runRichest
 };
