@@ -1,4 +1,6 @@
+
 const axios = require("axios");
+const yts = require("yt-search");
 const fs = require("fs");
 const path = require("path");
 
@@ -6,65 +8,86 @@ module.exports = {
   config: {
     name: "sing",
     aliases: [],
-    version: "0.0.7",
-    author: "Azadx69x",
+    version: "2.4.72",
+    author: "ST | Sheikh Tamim",
     countDown: 5,
     role: 0,
-    description: "sing from YouTube",
-    category: "social",
-    guide: "{pn} <song name>"
+    shortDescription: "Search and download YouTube songs",
+    longDescription: "Search and download audio from YouTube",
+    category: "music",
+    guide: {
+      en: "{pn} <song name>"
+    }
   },
 
-  onStart: async function ({ api, args, event }) {
-    const query = args.join(" ").trim();
+  ST: async function ({ message, args }) {
+    const stbotApi = new global.utils.STBotApis();
+    const query = args.join(" ");
+    if (!query) return message.reply("🎵 Please enter a song name.");
 
-    if (!query) {
-      return;
-    }
+    const processingMsg = await message.pr("⏳ Searching and downloading audio...");
 
     try {
-      api.setMessageReaction("🔍", event.messageID, event.threadID, () => {}, true);
-
-      const apiUrl = `https://azadx69x-all-apis-top.vercel.app/api/sing?song=${encodeURIComponent(query)}`;
-      const res = await axios.get(apiUrl, { timeout: 30000 });
-
-      if (!res.data?.success || !res.data?.audio?.url) {
-        api.setMessageReaction("❌", event.messageID, event.threadID, () => {}, true);
-        return api.sendMessage("Failed to get audio", event.threadID, event.messageID);
+      const searchResult = await yts(query);
+      if (!searchResult.videos.length) {
+        await processingMsg.error("❌ No videos found for your query.");
+        return;
       }
 
-      const { info, audio } = res.data;
-      const fileName = `sing_${Date.now()}.m4a`;
-      const filePath = path.join(__dirname, fileName);
+      const video = searchResult.videos[0];
+      const videoUrl = video.url;
+      const payload = { url: videoUrl };
 
-      api.setMessageReaction("⬇️", event.messageID, event.threadID, () => {}, true);
-
-      const downloadRes = await axios({
-        url: audio.url,
-        method: "GET",
-        responseType: "arraybuffer",
-        timeout: 60000,
-        headers: { "User-Agent": "Mozilla/5.0" }
-      });
-
-      fs.writeFileSync(filePath, Buffer.from(downloadRes.data));
-
-      await api.sendMessage(
-        {
-          body: `${info.title}\n${info.artist}`,
-          attachment: fs.createReadStream(filePath)
-        },
-        event.threadID,
-        () => {
-          if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-          api.setMessageReaction("✅", event.messageID, event.threadID, () => {}, true);
-        },
-        event.messageID
+      const response = await axios.post(
+        `${stbotApi.baseURL}/cyt/youtube`,
+        payload,
+        { 
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': stbotApi.xApiKey
+          }
+        }
       );
 
-    } catch (error) {
-      api.setMessageReaction("❌", event.messageID, event.threadID, () => {}, true);
-      return api.sendMessage(`Error: ${error.message}`, event.threadID, event.messageID);
+      if (response.data.success && response.data.medias) {
+        const audioMedia = response.data.medias.find(m => m.type === 'audio');
+
+        if (!audioMedia) {
+          await processingMsg.error("❌ No audio format found.");
+          return;
+        }
+
+        const audioUrl = `${stbotApi.baseURL}${audioMedia.downloadUrl || audioMedia.proxyUrl}`;
+        const title = response.data.title;
+        const filename = `audio_${Date.now()}.mp3`;
+
+        const cacheDir = path.join(__dirname, "cache");
+        if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
+        const cachePath = path.join(cacheDir, filename);
+
+        const audioResponse = await axios.get(audioUrl, {
+          responseType: "arraybuffer"
+        });
+
+        fs.writeFileSync(cachePath, Buffer.from(audioResponse.data));
+
+        await processingMsg.success();
+
+        await message.reply({
+          body: `🎶 Now Playing: ${title}`,
+          attachment: fs.createReadStream(cachePath)
+        });
+
+        setTimeout(() => {
+          if (fs.existsSync(cachePath)) fs.unlinkSync(cachePath);
+        }, 5000);
+      } else {
+        await processingMsg.error("❌ Failed to download the audio.");
+      }
+
+    } catch (err) {
+      global.logger.error('Sing command error', err);
+      await processingMsg.error("⚠️ Error while processing your request: " + err.message);
     }
   }
 };
