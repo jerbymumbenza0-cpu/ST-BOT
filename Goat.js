@@ -8,14 +8,39 @@ const log = require('./logger/log.js');
 const path = require("path");
 global.File = class File {};
 
-// ──────────────── ECONOMY BOOT GLOBALS (K -> Dc) ──────────────── //
+// ──────────────── ECONOMY BOOT GLOBALS (K -> Tg) ──────────────── //
 const ECONOMY_SUFFIX_MAP = {
-  k: 1e3, m: 1e6, b: 1e9, t: 1e12,
+  k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
   qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
-  oc: 1e27, no: 1e30, dc: 1e33
+  oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
+  dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
+  sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
+  vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
+  qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
+  ocv: 1e87, nov: 1e90, tg: 1e93
 };
 
 const ECONOMY_UNITS = [
+  { value: 1e93, symbol: "Tg" },
+  { value: 1e90, symbol: "Nov" },
+  { value: 1e87, symbol: "Ocv" },
+  { value: 1e84, symbol: "Spv" },
+  { value: 1e81, symbol: "Sxv" },
+  { value: 1e78, symbol: "Qiv" },
+  { value: 1e75, symbol: "Qav" },
+  { value: 1e72, symbol: "Tv" },
+  { value: 1e69, symbol: "Dv" },
+  { value: 1e66, symbol: "Uv" },
+  { value: 1e63, symbol: "Vg" },
+  { value: 1e60, symbol: "Nod" },
+  { value: 1e57, symbol: "Ocd" },
+  { value: 1e54, symbol: "Spd" },
+  { value: 1e51, symbol: "Sxd" },
+  { value: 1e48, symbol: "Qid" },
+  { value: 1e45, symbol: "Qad" },
+  { value: 1e42, symbol: "Td" },
+  { value: 1e39, symbol: "Dd" },
+  { value: 1e36, symbol: "Ud" },
   { value: 1e33, symbol: "Dc" },
   { value: 1e30, symbol: "No" },
   { value: 1e27, symbol: "Oc" },
@@ -32,7 +57,7 @@ const ECONOMY_UNITS = [
 function bootParseAmount(raw) {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
   const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
-  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,2})$/);
+  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,3})$/);
   if (!match) return NaN;
   const value = Number(match[1]);
   const suffix = match[2].toLowerCase();
