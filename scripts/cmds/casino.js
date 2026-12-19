@@ -4,10 +4,55 @@ const path = require('path');
 const GIFEncoder = require('gif-encoder-2');
 
 const MIN_BET = 1;
-const MAX_BET = 1_000_000_000;
+const MAX_BET = 1e93; // 1Tg (10^93)
 const DEFAULT_BET = 10_000;
 
 if (!global.blackjackData) global.blackjackData = new Map();
+
+const ECONOMY_SUFFIX_MAP = {
+  k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
+  q: 1e15,  qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
+  oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
+  dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
+  sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
+  vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
+  qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
+  ocv: 1e87, nov: 1e90, tg: 1e93
+};
+
+const ECONOMY_UNITS = [
+  { value: 1e93, suffix: "Tg" },
+  { value: 1e90, suffix: "Nov" },
+  { value: 1e87, suffix: "Ocv" },
+  { value: 1e84, suffix: "Spv" },
+  { value: 1e81, suffix: "Sxv" },
+  { value: 1e78, suffix: "Qiv" },
+  { value: 1e75, suffix: "Qav" },
+  { value: 1e72, suffix: "Tv" },
+  { value: 1e69, suffix: "Dv" },
+  { value: 1e66, suffix: "Uv" },
+  { value: 1e63, suffix: "Vg" },
+  { value: 1e60, suffix: "Nod" },
+  { value: 1e57, suffix: "Ocd" },
+  { value: 1e54, suffix: "Spd" },
+  { value: 1e51, suffix: "Sxd" },
+  { value: 1e48, suffix: "Qid" },
+  { value: 1e45, suffix: "Qad" },
+  { value: 1e42, suffix: "Td" },
+  { value: 1e39, suffix: "Dd" },
+  { value: 1e36, suffix: "Ud" },
+  { value: 1e33, suffix: "Dc" },
+  { value: 1e30, suffix: "No" },
+  { value: 1e27, suffix: "Oc" },
+  { value: 1e24, suffix: "Sp" },
+  { value: 1e21, suffix: "Sx" },
+  { value: 1e18, suffix: "Qi" },
+  { value: 1e15, suffix: "Qa" },
+  { value: 1e12, suffix: "T" },
+  { value: 1e9,  suffix: "B" },
+  { value: 1e6,  suffix: "M" },
+  { value: 1e3,  suffix: "K" }
+];
 
 const slotSymbols = [
   { emoji: "🍒", mult3: 10, mult2: 2 }, { emoji: "🍋", mult3: 15, mult2: 2 },
@@ -26,17 +71,24 @@ function formatMoney(amount) {
   if (isNaN(amount) || amount === null || amount === undefined) return "0$";
   amount = Number(amount);
   if (!isFinite(amount)) return amount > 0 ? "∞$" : "-∞$";
-  const scales = [
-    { value: 1e18, suffix: "Qi" }, { value: 1e15, suffix: "Qa" },
-    { value: 1e12, suffix: "T" },  { value: 1e9, suffix: "B" },
-    { value: 1e6, suffix: "M" },  { value: 1e3, suffix: "K" }
-  ];
-  const scale = scales.find((s) => Math.abs(amount) >= s.value);
-  if (scale) {
-    const scaled = (amount / scale.value).toFixed(2);
-    return `${amount < 0 ? "-" : ""}${scaled.endsWith(".00") ? scaled.slice(0, -3) : scaled}${scale.suffix}$`;
+
+  if (typeof global.formatMoney === "function") {
+    const formatted = global.formatMoney(amount);
+    return String(formatted).endsWith("$") ? String(formatted) : `${formatted}$`;
   }
-  return `${Math.floor(amount).toLocaleString("en-US")}$`;
+
+  const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
+    ? global.ECONOMY_UNITS.map((u) => ({ value: u.value, suffix: u.suffix || u.symbol }))
+    : ECONOMY_UNITS;
+
+  const sign = amount < 0 ? "-" : "";
+  const abs = Math.abs(amount);
+  const scale = units.find((s) => abs >= s.value);
+  if (scale) {
+    const scaled = (abs / scale.value).toFixed(2).replace(/\.?0+$/, "");
+    return `${sign}${scaled}${scale.suffix}$`;
+  }
+  return `${sign}${Math.floor(abs).toLocaleString("en-US")}$`;
 }
 
 function parseBet(input, balance = 0) {
@@ -44,11 +96,22 @@ function parseBet(input, balance = 0) {
   const cleaned = String(input).trim().toLowerCase().replace(/[$€£,\s]/g, "");
   if (["all", "tout", "max"].includes(cleaned)) return Math.min(Math.floor(balance), MAX_BET);
   if (["half", "moitie", "moitié", "demi"].includes(cleaned)) return Math.floor(balance / 2);
-  const match = cleaned.match(/^(\d+(?:\.\d+)?)([kmbtq]?)$/);
+
+  if (typeof global.parseAmount === "function") {
+    const parsedGlobal = global.parseAmount(cleaned);
+    if (Number.isFinite(parsedGlobal)) return Math.floor(parsedGlobal);
+  }
+
+  const match = cleaned.match(/^(\d+(?:\.\d+)?)(tg|nov|ocv|spv|sxv|qiv|qav|qad|qid|sxd|spd|ocd|nod|qa|qi|sx|sp|oc|no|dc|ud|dd|td|vg|uv|dv|tv|k|m|b|t|q)?$/i);
   if (!match) return NaN;
   let num = parseFloat(match[1]);
-  const mults = { k: 1e3, m: 1e6, b: 1e9, t: 1e12, q: 1e15 };
-  if (match[2] && mults[match[2]]) num *= mults[match[2]];
+  const suffix = (match[2] || "").toLowerCase();
+
+  const suffixMap = global.ECONOMY_SUFFIX_MAP && typeof global.ECONOMY_SUFFIX_MAP === "object"
+    ? { ...ECONOMY_SUFFIX_MAP, ...global.ECONOMY_SUFFIX_MAP }
+    : ECONOMY_SUFFIX_MAP;
+
+  if (suffix && suffixMap[suffix]) num *= suffixMap[suffix];
   return Number.isFinite(num) ? Math.floor(num) : NaN;
 }
 
@@ -77,8 +140,9 @@ function registerReplyHandler(messageID, payload) {
 
 async function safeUnlink(filePath) {
   try { if (filePath && await fs.pathExists(filePath)) await fs.unlink(filePath); } catch (_) {}
-                }
-                         function drawCardCanvas(ctx, card, x, y, width, height) {
+}
+
+function drawCardCanvas(ctx, card, x, y, width, height) {
   const suit = card.slice(-1);
   const value = card.slice(0, -1);
   const color = (suit === "♥" || suit === "♦") ? "#B91C1C" : "#111827";
@@ -223,14 +287,14 @@ module.exports = {
   config: {
     name: "casino",
     aliases: ["cas", "gamble"],
-    version: "3.0.0",
+    version: "3.1.0",
     author: "Mahi-- | enhanced by ST",
     countDown: 3,
     role: 0,
-    shortDescription: { en: "Casino world with Slots, Blackjack, and Roulette (1$ to 1B)", fr: "Casino complet : Slots, Blackjack et Roulette (1$ à 1B)" },
+    shortDescription: { en: "Casino world with Slots, Blackjack, and Roulette (1$ to 1Tg)", fr: "Casino complet : Slots, Blackjack et Roulette (1$ à 1Tg)" },
     longDescription: { en: "Play Slots, interactive Blackjack, and animated Roulette.", fr: "Jouez aux Slots, au Blackjack interactif et à la Roulette animée." },
     category: "game",
-    guide: { fr: "▸ `{pn} slots <montant|all|half>`\n▸ `{pn} blackjack <montant|all|half>`\n▸ `{pn} roulette <red|black|green> <montant|all|half>`\n💸 Mise : 1$ à 1B" }
+    guide: { fr: "▸ `{pn} slots <montant|all|half>`\n▸ `{pn} blackjack <montant|all|half>`\n▸ `{pn} roulette <red|black|green> <montant|all|half>`\n💸 Mise : 1$ à 1Tg" }
   },
 
   onStart: async function ({ message, event, args, usersData }) {
@@ -240,7 +304,7 @@ module.exports = {
     const game = (args[0] || "").toLowerCase();
 
     if (!["slots", "blackjack", "roulette"].includes(game)) {
-      return message.reply(`🎲 Casino (1$ à 1B) :\n▸ \`casino slots <montant|all|half>\`\n▸ \`casino blackjack <montant|all|half>\`\n▸ \`casino roulette <red|black|green> <montant|all|half>\`\n▸ Solde : **${formatMoney(currentMoney)}**`);
+      return message.reply(`🎲 Casino (1$ à 1Tg) :\n▸ \`casino slots <montant|all|half>\`\n▸ \`casino blackjack <montant|all|half>\`\n▸ \`casino roulette <red|black|green> <montant|all|half>\`\n▸ Solde : **${formatMoney(currentMoney)}**`);
     }
 
     if (game === "slots") {
@@ -313,7 +377,8 @@ module.exports = {
     });
     await safeUnlink(gifPath);
   },
-           onReply: async function ({ message, event, usersData, Reply }) {
+
+  onReply: async function ({ message, event, usersData, Reply }) {
     const { senderID, body } = event;
     if (Reply?.author && String(senderID) !== String(Reply.author)) return;
     const sessionKey = String(Reply?.author || senderID);
@@ -375,4 +440,3 @@ module.exports = {
     await safeUnlink(canvasPath);
   }
 };
-        
