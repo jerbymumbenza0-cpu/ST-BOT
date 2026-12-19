@@ -84,6 +84,12 @@ function saveRestartState(data) {
 	fs.writeFileSync(PATH_FILE, JSON.stringify(data, null, 2), "utf-8");
 }
 
+function removeRestartStateFile() {
+	try {
+		if (fs.existsSync(PATH_FILE)) fs.removeSync(PATH_FILE);
+	} catch (_) {}
+}
+
 function buildRestartSummary(data, attempt = 1) {
 	const isCommandRestart = data?.source !== "startup";
 	const startTime = Number(data?.time) || Date.now();
@@ -92,25 +98,25 @@ function buildRestartSummary(data, attempt = 1) {
 	const load = os.loadavg?.()?.[0];
 
 	const header = isCommandRestart
-		? "✅ **Bot redémarré avec succès**"
-		: "🟢 **Bot démarré / redémarré**";
+		? "✅ Bot redémarré avec succès"
+		: "🟢 Bot démarré / redémarré";
 
 	const timingLine = isCommandRestart
-		? `• **Temps total :** ${elapsedSec}s\n`
-		: "• **Origine :** Démarrage / redémarrage externe\n";
+		? `• Temps total : ${elapsedSec}s\n`
+		: "• Origine : Démarrage / redémarrage externe\n";
 
 	return (
 		`${header}\n` +
 		"━━━━━━━━━━━━━━\n" +
 		timingLine +
-		`• **Uptime process :** ${formatUptime(process.uptime())}\n` +
-		`• **Discussion :** \`${safeStr(data?.threadID) || "N/A"}\`\n` +
-		`• **Mode E2EE :** ${data?.isE2EE ? "Oui" : "Non"}\n` +
-		`• **RAM (RSS / Heap) :** ${formatBytes(mem.rss)} / ${formatBytes(mem.heapUsed)}\n` +
-		(typeof load === "number" ? `• **Charge CPU (1m) :** ${load.toFixed(2)}\n` : "") +
-		`• **Hôte :** ${os.hostname()} (${os.platform()})\n` +
-		`• **Node.js :** ${process.version}\n` +
-		`• **Tentative notif :** #${attempt}`
+		`• Uptime process : ${formatUptime(process.uptime())}\n` +
+		`• Discussion : ${safeStr(data?.threadID) || "N/A"}\n` +
+		`• Mode E2EE : ${data?.isE2EE ? "Oui" : "Non"}\n` +
+		`• RAM (RSS / Heap) : ${formatBytes(mem.rss)} / ${formatBytes(mem.heapUsed)}\n` +
+		(typeof load === "number" ? `• Charge CPU (1m) : ${load.toFixed(2)}\n` : "") +
+		`• Hôte : ${os.hostname()} (${os.platform()})\n` +
+		`• Node.js : ${process.version}\n` +
+		`• Tentative notif : #${attempt}`
 	);
 }
 
@@ -153,25 +159,58 @@ function sendMessageSafe(api, body, threadID, messageID) {
 	});
 }
 
+function isParseLogin404Error(err) {
+	const msg = String(err?.message || err || "").toLowerCase();
+	return msg.includes("parseandchecklogin") && msg.includes("404");
+}
+
+async function waitForApiReady(api, maxWaitMs = 20000) {
+	const start = Date.now();
+	while (Date.now() - start < maxWaitMs) {
+		const hasApi = Boolean(api && typeof api.sendMessage === "function");
+		const statusOk = !global.statusAccountBot || global.statusAccountBot === "good";
+		const listening = Boolean(global.GoatBot?.Listening);
+		if (hasApi && statusOk && listening) {
+			return true;
+		}
+		await new Promise((r) => setTimeout(r, 1000));
+	}
+	return Boolean(api && typeof api.sendMessage === "function");
+}
+
 async function sendRestartNotificationWithRetry(api, data) {
 	const shouldPersistFile = data?.source === "restart";
 	const maxAttempts = 6;
 	let current = { ...data, attempts: Number(data?.attempts) || 0 };
+	let consecutive404 = 0;
+
+	await waitForApiReady(api, 20000);
 
 	for (let i = 1; i <= maxAttempts; i++) {
 		current.attempts = i;
 		const summary = buildRestartSummary(current, i);
+		const replyMessageID = i <= 2 ? current.messageID : "";
 
 		try {
-			await sendMessageSafe(api, summary, current.threadID, current.messageID);
+			await sendMessageSafe(api, summary, current.threadID, replyMessageID);
 			if (shouldPersistFile) {
-				try {
-					if (fs.existsSync(PATH_FILE)) fs.removeSync(PATH_FILE);
-				} catch (_) {}
+				removeRestartStateFile();
 			}
 			return true;
 		} catch (err) {
-			console.warn(`[RESTART] Tentative ${i}/${maxAttempts} échouée :`, err?.message || err);
+			const detail = err?.stack || err?.message || err;
+			console.warn(`[RESTART] Tentative ${i}/${maxAttempts} échouée :`, detail);
+
+			if (isParseLogin404Error(err)) {
+				consecutive404++;
+				if (consecutive404 >= 2) {
+					console.error("[RESTART] Arrêt des retries : 404 persistant dans parseAndCheckLogin (vérifier stfca / cookies / Render).");
+					break;
+				}
+			} else {
+				consecutive404 = 0;
+			}
+
 			if (shouldPersistFile) {
 				try {
 					saveRestartState(current);
@@ -186,9 +225,7 @@ async function sendRestartNotificationWithRetry(api, data) {
 
 	console.error("[RESTART] Impossible d'envoyer la notification après plusieurs essais.");
 	if (shouldPersistFile) {
-		try {
-			if (fs.existsSync(PATH_FILE)) fs.removeSync(PATH_FILE);
-		} catch (_) {}
+		removeRestartStateFile();
 	}
 	return false;
 }
@@ -247,7 +284,7 @@ async function runRestart({ message, event, getLang }) {
 module.exports = {
 	config: {
 		name: "restart",
-		version: "1.6.0",
+		version: "1.6.1",
 		author: "NTKhang",
 		countDown: 5,
 		role: 2,
@@ -302,10 +339,9 @@ module.exports = {
 			return queueE2EERestartNotification(api, data);
 		}
 
-		// Laisse le temps au client MQTT / session FB de se stabiliser
 		setTimeout(() => {
 			sendRestartNotificationWithRetry(api, data).catch((err) => {
-				console.error("RESTART NOTIFY ERROR:", err?.message || err);
+				console.error("RESTART NOTIFY ERROR:", err?.stack || err?.message || err);
 			});
 		}, 2000);
 	},
