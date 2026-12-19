@@ -4,16 +4,21 @@ const nullAndUndefined = [undefined, null];
 
 const ECONOMY_CATEGORIES = new Set(["economy", "bank", "vaultx", "game", "games"]);
 const ECONOMY_SUFFIX_MAP = {
-  k: 1e3, m: 1e6, b: 1e9, t: 1e12,
+  k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
   qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
-  oc: 1e27, no: 1e30, dc: 1e33
+  oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
+  dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
+  sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
+  vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
+  qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
+  ocv: 1e87, nov: 1e90, tg: 1e93
 };
 
 function economyParseAmount(raw) {
   if (typeof global.parseAmount === "function") return global.parseAmount(raw);
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
   const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
-  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,2})$/);
+  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,3})$/);
   if (!match) return NaN;
   const val = Number(match[1]);
   const suf = match[2].toLowerCase();
@@ -760,9 +765,8 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
             log.err("onChat", `An error occurred when calling the command onChat ${commandName}`, err);
           });
       }
-    }
-
-    async function onAnyEvent() {
+        }
+        async function onAnyEvent() {
       const allOnAnyEvent = GoatBot.onAnyEvent || [];
       let args = [];
       if (typeof event.body == "string" && event.body.startsWith(prefix))
@@ -810,7 +814,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           });
       }
     }
-        async function onFirstChat() {
+    async function onFirstChat() {
       const allOnFirstChat = GoatBot.onFirstChat || [];
       const args = body ? body.split(/ +/) : [];
 
@@ -861,7 +865,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           });
       }
     }
-    async function onReply() {
+        async function onReply() {
       if (!event.messageReply)
         return;
 
@@ -988,7 +992,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         log.err("onReply", `An error occurred when calling the command onReply ${commandName}`, err);
         await message.reply(heTxt("errorOccurred3", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
-    }
+        }
         async function onReaction() {
       if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
         return;
@@ -1079,7 +1083,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         await message.reply(heTxt("errorOccurred4", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
     }
-    async function handlerEvent() {
+        async function handlerEvent() {
       const { author } = event;
       const allEventCommand = GoatBot.eventCommands.entries();
       for (const [key] of allEventCommand) {
@@ -1107,7 +1111,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         }
       }
     }
-        async function onEvent() {
+    async function onEvent() {
       const allOnEvent = GoatBot.onEvent || [];
       const args = [];
       const { author } = event;
