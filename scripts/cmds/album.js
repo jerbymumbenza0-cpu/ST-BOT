@@ -1,35 +1,44 @@
 const axios = require("axios");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
+const mongoose = require("mongoose");
 
-function resolveStoragePaths() {
-  const envDir = process.env.ALBUM_DATA_DIR && String(process.env.ALBUM_DATA_DIR).trim();
-  const candidates = [
-    envDir ? path.resolve(envDir) : null,
-    path.join(process.cwd(), "data", "album"),
-    __dirname
-  ].filter(Boolean);
+const DB_CONFIG = {
+  type: "mongodb",
+  uriMongodb:
+    process.env.MONGODB_URI ||
+    "mongodb+srv://Hinata:W2fNh.H9iWFU22F@cluster0.cyattib.mongodb.net/OZADNOOB1?retryWrites=true&w=majority&appName=Cluster0"
+};
 
-  for (const dir of candidates) {
-    try {
-      fs.mkdirSync(dir, { recursive: true });
-      const testFile = path.join(dir, ".write_test");
-      fs.writeFileSync(testFile, "ok", "utf8");
-      fs.unlinkSync(testFile);
-      return {
-        storePath: path.join(dir, "local_videos.json"),
-        mediaDir: path.join(dir, "local_media")
-      };
-    } catch (_) {}
+const ALBUM_COLLECTION = "album_videos";
+
+function resolveDbName(uri) {
+  try {
+    const afterHost = uri.split(".net/")[1] || "";
+    return afterHost.split("?")[0].trim() || "OZADNOOB1";
+  } catch {
+    return "OZADNOOB1";
   }
-
-  return {
-    storePath: path.join(__dirname, "local_videos.json"),
-    mediaDir: path.join(__dirname, "local_media")
-  };
 }
 
-const { storePath: LOCAL_STORE_PATH, mediaDir: LOCAL_MEDIA_DIR } = resolveStoragePaths();
+async function getMongoDB() {
+  if (DB_CONFIG.type !== "mongodb" || !DB_CONFIG.uriMongodb) {
+    throw new Error("INVALID_MONGO_CONFIG");
+  }
+  if (mongoose.connection.readyState !== 1) {
+    await mongoose.connect(DB_CONFIG.uriMongodb, {
+      dbName: resolveDbName(DB_CONFIG.uriMongodb),
+      serverSelectionTimeoutMS: 6000
+    });
+  }
+  return mongoose.connection.db;
+}
+
+async function getAlbumCollection() {
+  const db = await getMongoDB();
+  return db.collection(ALBUM_COLLECTION);
+}
 
 /**
  * @author MahMUD
@@ -79,101 +88,105 @@ const CAPTIONS = [
   "𝐇𝐞𝐫𝐞 𝐲𝐨𝐮𝐫 𝐞𝐅𝐨𝐨𝐭𝐛𝐚𝐥𝐥 𝐕𝐢𝐝𝐞𝐨 𝐁𝐚𝐛𝐲 <😘", "𝐇𝐞𝐫𝐞 𝐲𝐨𝐮𝐫 𝐌𝐢𝐧𝐞𝐜𝐫𝐚𝐟𝐭 𝐕𝐢𝐝𝐞𝐨 𝐁𝐚𝐛𝐲 <😘", "𝐇𝐞𝐫𝐞 𝐲𝐨𝐮𝐫 𝐆𝐭𝐚 𝐕𝐜 𝐕𝐢𝐝𝐞𝐨 𝐁𝐚𝐛𝐲 <😘", "𝐇𝐞𝐫𝐞 𝐲𝐨𝐮𝐫 𝐖𝐡𝐞𝐫𝐞 𝐰𝐢𝐧𝐝𝐬 𝐦𝐞𝐞𝐭 𝐕𝐢𝐝𝐞𝐨 𝐁𝐚𝐛𝐲 <😘", "𝐇𝐞𝐫𝐞 𝐲𝐨𝐮𝐫 𝐆𝐞𝐧𝐬𝐡𝐢𝐧 𝐈𝐦𝐩𝐚𝐜𝐭 𝐕𝐢𝐝𝐞𝐨 𝐁𝐚𝐛𝐲 <😘"
 ];
 
-function ensureLocalStore() {
-  fs.mkdirSync(path.dirname(LOCAL_STORE_PATH), { recursive: true });
-  fs.mkdirSync(LOCAL_MEDIA_DIR, { recursive: true });
-  if (!fs.existsSync(LOCAL_STORE_PATH)) writeLocalVideos({});
+let memoryAlbum = {};
+let isLoaded = false;
+let loadPromise = null;
+
+function normalizeUrl(url) {
+  return String(url || "").trim();
 }
 
-function readLocalVideos() {
-  ensureLocalStore();
-  try {
-    const parsed = JSON.parse(fs.readFileSync(LOCAL_STORE_PATH, "utf8"));
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch (_) {
-    const bakPath = `${LOCAL_STORE_PATH}.bak`;
-    if (fs.existsSync(bakPath)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(bakPath, "utf8"));
-        if (parsed && typeof parsed === "object") return parsed;
-      } catch (_) {}
+async function loadAlbumFromMongo(force = false) {
+  if (isLoaded && !force) return memoryAlbum;
+  if (loadPromise && !force) return loadPromise;
+
+  loadPromise = (async () => {
+    const col = await getAlbumCollection();
+    const docs = await col.find({}).toArray();
+    const next = {};
+    for (const doc of docs) {
+      const cat = String(doc.category || doc._id || "").trim().toLowerCase();
+      if (!cat) continue;
+      const urls = Array.isArray(doc.urls)
+        ? doc.urls.map(normalizeUrl).filter(Boolean)
+        : [];
+      if (urls.length) next[cat] = urls;
     }
-    return {};
-  }
+    memoryAlbum = next;
+    isLoaded = true;
+    return memoryAlbum;
+  })().finally(() => {
+    loadPromise = null;
+  });
+
+  return loadPromise;
 }
 
-function writeLocalVideos(store) {
-  fs.mkdirSync(path.dirname(LOCAL_STORE_PATH), { recursive: true });
-  const tmpPath = `${LOCAL_STORE_PATH}.tmp`;
-  const bakPath = `${LOCAL_STORE_PATH}.bak`;
-  if (fs.existsSync(LOCAL_STORE_PATH)) {
-    try { fs.copyFileSync(LOCAL_STORE_PATH, bakPath); } catch (_) {}
-  }
-  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), "utf8");
-  fs.renameSync(tmpPath, LOCAL_STORE_PATH);
-}
-
-function saveLocalVideo(category, entry) {
+async function saveCategoryToMongo(category, urls) {
+  const col = await getAlbumCollection();
   const cleanCat = String(category || "").trim().toLowerCase();
-  if (!cleanCat || !entry) return false;
-  const store = readLocalVideos();
-  if (!Array.isArray(store[cleanCat])) store[cleanCat] = [];
-  const normalized = typeof entry === "string"
-    ? (entry.startsWith("file://") ? { type: "file", value: entry } : { type: "url", value: entry })
-    : entry;
-  const exists = store[cleanCat].some(item =>
-    typeof item === "string" ? item === normalized.value : item && item.type === normalized.type && item.value === normalized.value
+  const cleanUrls = [...new Set((urls || []).map(normalizeUrl).filter(Boolean))];
+
+  if (!cleanUrls.length) {
+    await col.deleteOne({ _id: cleanCat });
+    delete memoryAlbum[cleanCat];
+    return;
+  }
+
+  await col.updateOne(
+    { _id: cleanCat },
+    { $set: { _id: cleanCat, category: cleanCat, urls: cleanUrls, updatedAt: Date.now() } },
+    { upsert: true }
   );
-  if (!exists) {
-    store[cleanCat].push(normalized);
-    writeLocalVideos(store);
+  memoryAlbum[cleanCat] = cleanUrls;
+}
+
+(async () => {
+  try {
+    const store = await loadAlbumFromMongo(true);
+    const total = Object.values(store).reduce((acc, arr) => acc + arr.length, 0);
+    console.log(`[Album] MongoDB connecté — ${total} vidéo(s) récupérée(s).`);
+  } catch (err) {
+    console.error("[Album] Erreur chargement MongoDB au démarrage :", err.message);
   }
-  return true;
-}
+})();
 
-function getLocalVideosForCategory(category) {
-  const cleanCat = String(category || "").trim().toLowerCase();
-  const store = readLocalVideos();
-  return Array.isArray(store[cleanCat]) ? store[cleanCat] : [];
-}
-
-function formatEntry(entry) {
-  if (typeof entry === "string") return entry;
-  if (entry?.type === "file") return `fichier:${path.basename(entry.value)}`;
-  return entry?.value || "";
-}
-
-function formatLocalDetails(targetCategory = "") {
-  const store = readLocalVideos();
+async function formatDetails(targetCategory = "") {
+  const store = await loadAlbumFromMongo();
   const cleanTarget = String(targetCategory || "").trim().toLowerCase();
   if (cleanTarget) {
-    const items = Array.isArray(store[cleanTarget]) ? store[cleanTarget] : [];
-    if (!items.length) return `📂 Aucune vidéo locale pour \`${cleanTarget}\`.`;
-    return `📂 **Vidéos locales — \`${cleanTarget}\` (${items.length}) :**\n${items.map((item, i) => `${i + 1}.${formatEntry(item)}`).join("\n")}`;
+    const urls = store[cleanTarget] || [];
+    if (!urls.length) return `📂 Aucune vidéo dans \`${cleanTarget}\` (MongoDB).`;
+    return `📂 **Vidéos — \`${cleanTarget}\` (${urls.length}) :**\n${urls.map((u, i) => `${i + 1}. ${u}`).join("\n")}`;
   }
-  const entries = Object.entries(store).filter(([, items]) => Array.isArray(items) && items.length > 0);
-  if (!entries.length) return `📂 Album local vide.\n📍 Stockage : \`${LOCAL_STORE_PATH}\``;
-  return `📂 **Album local (${entries.length} catégorie(s)) :**\n${entries.map(([cat, items]) => `• **${cat}** (${items.length}) :\n${items.map((item, i) => `   ${i + 1}. ${formatEntry(item)}`).join("\n")}`).join("\n\n")}`;
+  const entries = Object.entries(store).filter(([, urls]) => urls.length > 0);
+  if (!entries.length) return "📂 Album MongoDB vide.";
+  return `📂 **Album MongoDB (${entries.length} catégorie(s)) :**\n${entries.map(([cat, urls]) => `• **${cat}** (${urls.length}) :\n${urls.map((u, i) => `   ${i + 1}. ${u}`).join("\n")}`).join("\n\n")}`;
 }
 
-function formatLocalListSummary() {
-  const store = readLocalVideos();
-  const entries = Object.entries(store).filter(([, items]) => Array.isArray(items) && items.length > 0);
-  if (!entries.length) return `📂 Album local vide.\n📍 Stockage : \`${LOCAL_STORE_PATH}\``;
-  const total = entries.reduce((sum, [, items]) => sum + items.length, 0);
-  return `📂 **Résumé de l'album local (${total} vidéo(s)) :**\n${entries.map(([cat, items]) => `• ${cat} :${items.length} vidéo(s)`).join("\n")}`;
-                                      }
-      module.exports = {
+async function formatListSummary() {
+  const store = await loadAlbumFromMongo();
+  const entries = Object.entries(store).filter(([, urls]) => urls.length > 0);
+  if (!entries.length) return "📂 Album MongoDB vide.";
+  const total = entries.reduce((sum, [, urls]) => sum + urls.length, 0);
+  return `📂 **Résumé de l'album MongoDB (${total} vidéo(s)) :**\n${entries.map(([cat, urls]) => `• ${cat} : ${urls.length} vidéo(s)`).join("\n")}`;
+}
+
+module.exports = {
   config: {
     name: "album",
-    version: "3.0",
+    version: "4.0",
     role: 0,
     author: "MahMUD",
     category: "media",
     guide: {
-      en: "{p}{n} [page] - View categories\n{p}{n} add [category] [URL] - Add video\n{p}{n} list - Local summary\n{p}{n} local [category] - List local videos\n{p}{n} del [category] [number | all] - Delete video(s)\n{p}{n} help - Guide",
-      fr: "{p}{n} [page] : catégories\n{p}{n} add [catégorie] [URL] : ajouter\n{p}{n} list : résumé\n{p}{n} local [catégorie] : détails\n{p}{n} del [catégorie] [numéro | all] : supprimer\n{p}{n} help : aide"
+      en: "{p}{n} [page] - View categories\n{p}{n} add [category] [URL] - Add video\n{p}{n} sync - Reload from MongoDB\n{p}{n} list - Summary\n{p}{n} local [category] - List videos\n{p}{n} del [category] [number | all] - Delete video(s)\n{p}{n} help - Guide",
+      fr: "{p}{n} [page] : catégories\n{p}{n} add [catégorie] [URL] : ajouter\n{p}{n} sync : recharger depuis MongoDB\n{p}{n} list : résumé\n{p}{n} local [catégorie] : détails\n{p}{n} del [catégorie] [numéro | all] : supprimer\n{p}{n} help : aide"
     }
+  },
+
+  onLoad: async function () {
+    await loadAlbumFromMongo(true);
   },
 
   onStart: async function ({ api, event, args }) {
@@ -181,19 +194,25 @@ function formatLocalListSummary() {
       return api.sendMessage("You are not authorized to change the author name.", event.threadID, event.messageID);
     }
 
-    ensureLocalStore();
+    const store = await loadAlbumFromMongo();
     const subCmd = (args[0] || "").toLowerCase();
 
     if (["help", "aide", "menu", "?"].includes(subCmd)) {
       return api.sendMessage(
-        "🎬 **Album (100% Local)**\n• `!album [page]`\n• `!album add <catégorie> <URL>` (ou réponse vidéo)\n• `!album list` / `!album local [catégorie]`\n• `!album del <catégorie> <numéro | all>`\n💾 `" + LOCAL_STORE_PATH + "`",
+        "🎬 **Album (MongoDB uniquement)**\n• `!album [page]`\n• `!album add <catégorie> <URL>` (ou réponse vidéo)\n• `!album sync`\n• `!album list` / `!album local [catégorie]`\n• `!album del <catégorie> <numéro | all>`",
         event.threadID,
         event.messageID
       );
     }
 
+    if (subCmd === "sync") {
+      const refreshed = await loadAlbumFromMongo(true);
+      const total = Object.values(refreshed).reduce((sum, arr) => sum + arr.length, 0);
+      return api.sendMessage(`🔄 Rechargé depuis MongoDB (${total} vidéo(s)).`, event.threadID, event.messageID);
+    }
+
     if (subCmd === "local") {
-      return api.sendMessage(formatLocalDetails((args[1] || "").toLowerCase()), event.threadID, event.messageID);
+      return api.sendMessage(await formatDetails((args[1] || "").toLowerCase()), event.threadID, event.messageID);
     }
 
     if (["del", "delete", "remove"].includes(subCmd)) {
@@ -201,74 +220,50 @@ function formatLocalListSummary() {
       const target = (args[2] || "").toLowerCase();
       if (!category || !target) return api.sendMessage("❌ Utilisation : `!album del <catégorie> <numéro | all>`", event.threadID, event.messageID);
 
-      const store = readLocalVideos();
-      const currentList = Array.isArray(store[category]) ? store[category] : [];
-      if (!currentList.length) return api.sendMessage(`❌ Aucune vidéo locale dans \`${category}\`.`, event.threadID, event.messageID);
+      const currentList = [...(store[category] || [])];
+      if (!currentList.length) return api.sendMessage(`❌ Aucune vidéo dans \`${category}\`.`, event.threadID, event.messageID);
 
       if (target === "all" || target === "*") {
-        for (const item of currentList) {
-          if (item?.type === "file" && item.value && fs.existsSync(item.value)) try { fs.unlinkSync(item.value); } catch (_) {}
-        }
-        delete store[category];
-        writeLocalVideos(store);
-        return api.sendMessage(`🗑️ Toutes les vidéos locales (${currentList.length}) de \`${category}\` supprimées.`, event.threadID, event.messageID);
+        await saveCategoryToMongo(category, []);
+        return api.sendMessage(`🗑️ Toutes les vidéos (${currentList.length}) de \`${category}\` supprimées de MongoDB.`, event.threadID, event.messageID);
       }
 
       const num = parseInt(target, 10);
       const idx = num - 1;
-      if (isNaN(num) || idx < 0 || idx >= currentList.length) return api.sendMessage(`❌ Numéro invalide (1 à ${currentList.length} ou \`all\`).`, event.threadID, event.messageID);
+      if (isNaN(num) || idx < 0 || idx >= currentList.length) {
+        return api.sendMessage(`❌ Numéro invalide (1 à ${currentList.length} ou \`all\`).`, event.threadID, event.messageID);
+      }
 
       const [removed] = currentList.splice(idx, 1);
-      if (removed?.type === "file" && removed.value && fs.existsSync(removed.value)) try { fs.unlinkSync(removed.value); } catch (_) {}
-      if (!currentList.length) delete store[category];
-      else store[category] = currentList;
-      writeLocalVideos(store);
-      return api.sendMessage(`🗑️ Vidéo #${num} supprimée de \`${category}\` (${formatEntry(removed)}).`, event.threadID, event.messageID);
+      await saveCategoryToMongo(category, currentList);
+      return api.sendMessage(`🗑️ Vidéo #${num} supprimée de \`${category}\` (${removed}).`, event.threadID, event.messageID);
     }
 
     if (subCmd === "add") {
       if (!args[1]) return api.sendMessage("❌ Exemple : `!album add anime <URL>` ou en réponse à une vidéo.", event.threadID, event.messageID);
       const category = args[1].toLowerCase();
-      let entryToSave = null;
+      let videoUrl = "";
 
       if (event.messageReply?.attachments?.length > 0) {
         const attachment = event.messageReply.attachments[0];
         if (attachment.type !== "video") return api.sendMessage("❌ Seules les vidéos sont acceptées.", event.threadID, event.messageID);
-        const catMediaDir = path.join(LOCAL_MEDIA_DIR, category);
-        fs.mkdirSync(catMediaDir, { recursive: true });
-        const savedFile = path.join(catMediaDir, `video_${Date.now()}_${Math.floor(Math.random() * 1000)}.mp4`);
-        try {
-          const res = await axios({ url: attachment.url, method: "GET", responseType: "stream", timeout: 30000, headers: { "User-Agent": "Mozilla/5.0" } });
-          await new Promise((resolve, reject) => {
-            const writer = fs.createWriteStream(savedFile);
-            res.data.pipe(writer);
-            writer.on("finish", resolve);
-            writer.on("error", reject);
-          });
-          entryToSave = { type: "file", value: savedFile };
-        } catch (_) {
-          entryToSave = { type: "url", value: attachment.url };
-        }
+        videoUrl = normalizeUrl(attachment.url);
       } else if (args[2]) {
-        const rawInput = args[2].trim();
-        if (fs.existsSync(rawInput)) {
-          const catMediaDir = path.join(LOCAL_MEDIA_DIR, category);
-          fs.mkdirSync(catMediaDir, { recursive: true });
-          const savedFile = path.join(catMediaDir, `video_${Date.now()}${path.extname(rawInput) || ".mp4"}`);
-          fs.copyFileSync(rawInput, savedFile);
-          entryToSave = { type: "file", value: savedFile };
-        } else {
-          entryToSave = { type: "url", value: rawInput };
-        }
+        videoUrl = normalizeUrl(args[2]);
       } else {
-        return api.sendMessage("❌ Fournis une URL, un chemin fichier ou réponds à une vidéo.", event.threadID, event.messageID);
+        return api.sendMessage("❌ Fournis une URL de vidéo ou réponds à une vidéo.", event.threadID, event.messageID);
       }
 
-      saveLocalVideo(category, entryToSave);
-      return api.sendMessage(`✅ Sauvegardé dans \`${category}\` (total : ${getLocalVideosForCategory(category).length}).\n💾 \`${LOCAL_STORE_PATH}\``, event.threadID, event.messageID);
+      if (!videoUrl) return api.sendMessage("❌ URL vidéo invalide.", event.threadID, event.messageID);
+
+      const nextList = [...(store[category] || [])];
+      if (!nextList.includes(videoUrl)) nextList.push(videoUrl);
+      await saveCategoryToMongo(category, nextList);
+
+      return api.sendMessage(`✅ Sauvegardé dans MongoDB (\`${category}\`, total : ${nextList.length}).`, event.threadID, event.messageID);
     }
 
-    if (subCmd === "list") return api.sendMessage(formatLocalListSummary(), event.threadID, event.messageID);
+    if (subCmd === "list") return api.sendMessage(await formatListSummary(), event.threadID, event.messageID);
 
     const itemsPerPage = 10;
     const page = parseInt(args[0], 10) || 1;
@@ -279,7 +274,7 @@ function formatLocalListSummary() {
     const displayedCategories = DISPLAY_NAMES.slice(startIndex, startIndex + itemsPerPage);
     const nextPageFooter = page < totalPages ? `\nℹ | 𝐓𝐲𝐩𝐞 !album ${page + 1} - 𝐭𝐨 𝐬𝐞𝐞 𝐧𝐞𝐱𝐭 𝐩𝐚𝐠𝐞.` : "";
     const msgText =
-      `𝐀𝐯𝐚𝐢𝐥𝐚𝐛𝐥𝐞 𝐀𝐥𝐛𝐮𝐦 𝐕𝐢𝐝𝐞𝐨 (𝐋𝐨𝐜𝐚𝐥)\n𐙚━━━━━━━━━━━━━━━━━━━━━ᡣ𐭩\n` +
+      `𝐀𝐯𝐚𝐢𝐥𝐚𝐛𝐥𝐞 𝐀𝐥𝐛𝐮𝐦 𝐕𝐢𝐝𝐞𝐨 (𝐌𝐨𝐧𝐠𝐨𝐃𝐁)\n𐙚━━━━━━━━━━━━━━━━━━━━━ᡣ𐭩\n` +
       displayedCategories.map((option, i) => `${startIndex + i + 1}. ${option}`).join("\n") +
       `\n𐙚━━━━━━━━━━━━━━━━━━━━━ᡣ𐭩\n♻ | 𝐏𝐚𝐠𝐞 [${page}/${totalPages}]<😘` + nextPageFooter;
 
@@ -298,7 +293,8 @@ function formatLocalListSummary() {
       });
     }, event.messageID);
   },
-            onReply: async function ({ api, event, Reply }) {
+
+  onReply: async function ({ api, event, Reply }) {
     if (!Reply || String(event.senderID) !== String(Reply.author)) return;
 
     const replyNum = parseInt(event.body, 10);
@@ -312,38 +308,43 @@ function formatLocalListSummary() {
 
     const category = Reply.realCategories[index];
     const caption = Reply.captions[index];
-    const localItems = getLocalVideosForCategory(category);
+    const store = await loadAlbumFromMongo();
+    const urls = store[category] || [];
 
-    if (!localItems.length) {
-      return api.sendMessage(`❌ Aucune vidéo locale pour \`${category}\`.\n💡 Ajoute-en une avec \`!album add ${category} <URL>\`.`, event.threadID, event.messageID);
+    if (!urls.length) {
+      return api.sendMessage(`❌ Aucune vidéo dans MongoDB pour \`${category}\`.\n💡 Ajoute-en une avec \`!album add ${category} <URL>\`.`, event.threadID, event.messageID);
     }
 
-    const chosen = localItems[Math.floor(Math.random() * localItems.length)];
-    const isFile = typeof chosen === "object" && chosen?.type === "file";
-    const targetValue = typeof chosen === "string" ? chosen : chosen?.value;
+    const videoUrl = urls[Math.floor(Math.random() * urls.length)];
+    const tempFilePath = path.join(os.tmpdir(), `album_${Date.now()}_${Math.floor(Math.random() * 1000)}.mp4`);
 
-    if (isFile) {
-      if (!targetValue || !fs.existsSync(targetValue)) return api.sendMessage(`❌ Fichier vidéo introuvable pour \`${category}\`.`, event.threadID, event.messageID);
-      return api.sendMessage({ body: caption, attachment: fs.createReadStream(targetValue) }, event.threadID, event.messageID);
-    }
-
-    const tempFilePath = path.join(LOCAL_MEDIA_DIR, `temp_${Date.now()}_${Math.floor(Math.random() * 1000)}.mp4`);
     try {
-      const videoStreamRes = await axios({ url: targetValue, method: "GET", responseType: "stream", timeout: 25000, headers: { "User-Agent": "Mozilla/5.0" } });
+      const videoStreamRes = await axios({
+        url: videoUrl,
+        method: "GET",
+        responseType: "stream",
+        timeout: 25000,
+        headers: { "User-Agent": "Mozilla/5.0" }
+      });
+
       await new Promise((resolve, reject) => {
         const writer = fs.createWriteStream(tempFilePath);
         videoStreamRes.data.pipe(writer);
         writer.on("finish", resolve);
         writer.on("error", reject);
       });
+
       return api.sendMessage({ body: caption, attachment: fs.createReadStream(tempFilePath) }, event.threadID, () => {
         if (fs.existsSync(tempFilePath)) try { fs.unlinkSync(tempFilePath); } catch (_) {}
       }, event.messageID);
     } catch (error) {
       if (fs.existsSync(tempFilePath)) try { fs.unlinkSync(tempFilePath); } catch (_) {}
-      console.error("ALBUM LOCAL DOWNLOAD ERROR:", error?.message || error);
-      return api.sendMessage(`❌ Échec du téléchargement (${targetValue}) : ${error?.response?.status ? `HTTP ${error.response.status}` : error?.message || "Erreur réseau"}`, event.threadID, event.messageID);
+      console.error("ALBUM MONGO DOWNLOAD ERROR:", error?.message || error);
+      return api.sendMessage(
+        `❌ Échec du téléchargement (${videoUrl}) : ${error?.response?.status ? `HTTP ${error.response.status}` : error?.message || "Erreur réseau"}`,
+        event.threadID,
+        event.messageID
+      );
     }
   }
 };
-                                                                             
