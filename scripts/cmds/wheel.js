@@ -53,6 +53,40 @@ function multiplyBigIntByFactor(amount, factor) {
   return (bigAmount * numerator) / denominator;
 }
 
+const WHEEL_SCALES = [
+  { minDigits: 94, divisor: 10n ** 93n, suffix: "Tg" },
+  { minDigits: 91, divisor: 10n ** 90n, suffix: "Nov" },
+  { minDigits: 88, divisor: 10n ** 87n, suffix: "Ocv" },
+  { minDigits: 85, divisor: 10n ** 84n, suffix: "Spv" },
+  { minDigits: 82, divisor: 10n ** 81n, suffix: "Sxv" },
+  { minDigits: 79, divisor: 10n ** 78n, suffix: "Qiv" },
+  { minDigits: 76, divisor: 10n ** 75n, suffix: "Qav" },
+  { minDigits: 73, divisor: 10n ** 72n, suffix: "Tv" },
+  { minDigits: 70, divisor: 10n ** 69n, suffix: "Dv" },
+  { minDigits: 67, divisor: 10n ** 66n, suffix: "Uv" },
+  { minDigits: 64, divisor: 10n ** 63n, suffix: "Vg" },
+  { minDigits: 61, divisor: 10n ** 60n, suffix: "Nod" },
+  { minDigits: 58, divisor: 10n ** 57n, suffix: "Ocd" },
+  { minDigits: 55, divisor: 10n ** 54n, suffix: "Spd" },
+  { minDigits: 52, divisor: 10n ** 51n, suffix: "Sxd" },
+  { minDigits: 49, divisor: 10n ** 48n, suffix: "Qid" },
+  { minDigits: 46, divisor: 10n ** 45n, suffix: "Qad" },
+  { minDigits: 43, divisor: 10n ** 42n, suffix: "Td" },
+  { minDigits: 40, divisor: 10n ** 39n, suffix: "Dd" },
+  { minDigits: 37, divisor: 10n ** 36n, suffix: "Ud" },
+  { minDigits: 34, divisor: 10n ** 33n, suffix: "Dc" },
+  { minDigits: 31, divisor: 10n ** 30n, suffix: "No" },
+  { minDigits: 28, divisor: 10n ** 27n, suffix: "Oc" },
+  { minDigits: 25, divisor: 10n ** 24n, suffix: "Sp" },
+  { minDigits: 22, divisor: 10n ** 21n, suffix: "Sx" },
+  { minDigits: 19, divisor: 10n ** 18n, suffix: "Qi" },
+  { minDigits: 16, divisor: 10n ** 15n, suffix: "Qa" },
+  { minDigits: 13, divisor: 10n ** 12n, suffix: "T" },
+  { minDigits: 10, divisor: 10n ** 9n,  suffix: "B" },
+  { minDigits: 7,  divisor: 10n ** 6n,  suffix: "M" },
+  { minDigits: 4,  divisor: 10n ** 3n,  suffix: "K" }
+];
+
 function formatMoney(amount) {
   if (amount === null || amount === undefined) return "0$";
   if (typeof amount === "number") {
@@ -69,23 +103,7 @@ function formatMoney(amount) {
   const absStr = absBig.toString();
   const len = absStr.length;
 
-  if (len > 24) {
-    const lead = absStr[0];
-    const decimals = absStr.slice(1, 3).padEnd(2, "0");
-    return `${isNeg ? "-" : ""}${lead}.${decimals}e+${len - 1}$`;
-  }
-
-  const scales = [
-    { minDigits: 22, divisor: 10n ** 21n, suffix: "Sx" },
-    { minDigits: 19, divisor: 10n ** 18n, suffix: "Qi" },
-    { minDigits: 16, divisor: 10n ** 15n, suffix: "Qa" },
-    { minDigits: 13, divisor: 10n ** 12n, suffix: "T" },
-    { minDigits: 10, divisor: 10n ** 9n, suffix: "B" },
-    { minDigits: 7, divisor: 10n ** 6n, suffix: "M" },
-    { minDigits: 4, divisor: 10n ** 3n, suffix: "K" }
-  ];
-
-  const scale = scales.find(s => len >= s.minDigits);
+  const scale = WHEEL_SCALES.find(s => len >= s.minDigits);
   if (scale) {
     const hundredths = (absBig * 100n) / scale.divisor;
     const whole = hundredths / 100n;
@@ -101,21 +119,22 @@ function formatMoney(amount) {
 function parseAmount(input) {
   if (!input || typeof input !== "string") return null;
   const cleaned = input.trim().toLowerCase().replace(/\s+/g, "");
-  const match = cleaned.match(/^([\d,.]+)(sx|qi|qa|k|m|b|t|q)?$/i);
+  const match = cleaned.match(
+    /^([\d,.]+)(tg|nov|ocv|spv|sxv|qiv|qav|tv|dv|uv|vg|nod|ocd|spd|sxd|qid|qad|td|dd|ud|dc|no|oc|sp|sx|qi|qa|k|m|b|t|q)?$/i
+  );
   if (!match) return null;
 
   const rawNum = match[1].replace(/,/g, ".");
   const suffix = (match[2] || "").toLowerCase();
   const suffixExp = {
     "": 0,
-    k: 3,
-    m: 6,
-    b: 9,
-    t: 12,
-    q: 15,
-    qa: 15,
-    qi: 18,
-    sx: 21
+    k: 3,   m: 6,   b: 9,   t: 12,
+    q: 15,  qa: 15, qi: 18,
+    sx: 21, sp: 24, oc: 27, no: 30, dc: 33,
+    ud: 36, dd: 39, td: 42, qad: 45, qid: 48,
+    sxd: 51, spd: 54, ocd: 57, nod: 60, vg: 63,
+    uv: 66, dv: 69, tv: 72, qav: 75, qiv: 78,
+    sxv: 81, spv: 84, ocv: 87, nov: 90, tg: 93
   };
 
   if (!(suffix in suffixExp)) return null;
@@ -140,9 +159,9 @@ function parseAmount(input) {
 }
 
 const LIMIT_INTERVAL_HOURS = 1;
-const MAX_PLAYS = 100;
-const MAX_BET = 10_000_000_000_000_000_000n; // 10,000,000,000,000,000,000 (10 Qi)
-const MIN_BET = 1n;                             // 1$
+const MAX_PLAYS = 50;
+const MAX_BET = 10n ** 93n; // 1Tg
+const MIN_BET = 1n;        // 1$
 
 const WHEEL_SEGMENTS = [
   { label: "🏆 JACKPOT", multiplier: 25, probability: 0.015, type: "jackpot", emoji: "🏆", color: "#FFD700" },
@@ -171,13 +190,12 @@ function serializeUserData(data) {
     progressiveJackpot: toBigInt(data.progressiveJackpot, 0n).toString()
   };
 }
-
 module.exports = {
   config: {
     name: "wheel",
     aliases: ["roue", "fortune"],
     version: "5.2",
-    author: "Christus",
+    author: "Pedro",
     countDown: 5,
     role: 0,
     description: {
@@ -451,4 +469,3 @@ module.exports = {
     }
   }
 };
-    
