@@ -22,6 +22,40 @@ const BANK_DB_FILE = path.join(BANK_ROOT, "vaultx_bank_db.json");
 const BANK_BAK_FILE = path.join(BANK_ROOT, "vaultx_bank_db.bak.json");
 const BANK_SNAP_DIR = path.join(BANK_ROOT, "snapshots");
 
+const ECONOMY_UNITS = [
+  { value: 1e93, symbol: "Tg" },
+  { value: 1e90, symbol: "Nov" },
+  { value: 1e87, symbol: "Ocv" },
+  { value: 1e84, symbol: "Spv" },
+  { value: 1e81, symbol: "Sxv" },
+  { value: 1e78, symbol: "Qiv" },
+  { value: 1e75, symbol: "Qav" },
+  { value: 1e72, symbol: "Tv" },
+  { value: 1e69, symbol: "Dv" },
+  { value: 1e66, symbol: "Uv" },
+  { value: 1e63, symbol: "Vg" },
+  { value: 1e60, symbol: "Nod" },
+  { value: 1e57, symbol: "Ocd" },
+  { value: 1e54, symbol: "Spd" },
+  { value: 1e51, symbol: "Sxd" },
+  { value: 1e48, symbol: "Qid" },
+  { value: 1e45, symbol: "Qad" },
+  { value: 1e42, symbol: "Td" },
+  { value: 1e39, symbol: "Dd" },
+  { value: 1e36, symbol: "Ud" },
+  { value: 1e33, symbol: "Dc" },
+  { value: 1e30, symbol: "No" },
+  { value: 1e27, symbol: "Oc" },
+  { value: 1e24, symbol: "Sp" },
+  { value: 1e21, symbol: "Sx" },
+  { value: 1e18, symbol: "Qi" },
+  { value: 1e15, symbol: "Qa" },
+  { value: 1e12, symbol: "T" },
+  { value: 1e9,  symbol: "B" },
+  { value: 1e6,  symbol: "M" },
+  { value: 1e3,  symbol: "K" },
+];
+
 const THEMES = {
   gold: {
     label: "Royal Gold",
@@ -82,19 +116,17 @@ function getTheme(name) {
 }
 
 function formatScore(value) {
+  if (typeof global.formatMoney === "function") {
+    return global.formatMoney(value);
+  }
   const num = Number(value);
   if (!Number.isFinite(num)) return "0";
   const sign = num < 0 ? "-" : "";
   const abs = Math.abs(num);
 
-  const units = [
-    { value: 1e18, symbol: "Qi" },
-    { value: 1e15, symbol: "Qa" },
-    { value: 1e12, symbol: "T" },
-    { value: 1e9, symbol: "B" },
-    { value: 1e6, symbol: "M" },
-    { value: 1e3, symbol: "K" },
-  ];
+  const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
+    ? global.ECONOMY_UNITS
+    : ECONOMY_UNITS;
 
   for (const unit of units) {
     if (abs >= unit.value) {
@@ -153,7 +185,6 @@ function readVaultXBankBalance(uid, userDoc = null) {
   const fallback = Number(userDoc?.vaultxBank?.bank ?? userDoc?.pedroBank?.bank ?? 0);
   return Number.isFinite(fallback) ? fallback : 0;
 }
-
 function truncateText(ctx, text, maxWidth) {
   const clean = String(text || "Joueur");
   if (ctx.measureText(clean).width <= maxWidth) return clean;
@@ -267,7 +298,6 @@ function drawProgressBar(ctx, x, y, w, h, ratio, theme) {
   }
   ctx.restore();
 }
-
 async function generateLeaderboardImage({ title, subtitle, entries, themeKey }) {
   if (!canvasReady) {
     throw new Error("Le module 'canvas' n'est pas disponible.");
@@ -421,7 +451,6 @@ async function generateLeaderboardImage({ title, subtitle, entries, themeKey }) 
 
   return canvas.toBuffer("image/png");
 }
-
 async function collectEntries({ event, usersData, threadsData }) {
   const entries = [];
   const threadID = event?.threadID;
@@ -536,7 +565,7 @@ async function runCommand({ event, message, args = [], usersData, threadsData })
 module.exports = {
   config: {
     name: "top",
-    aliases: ["classement","leaderboard"],
+    aliases: ["classement", "leaderboard"],
     version: "2.1.0",
     author: "pedro",
     countDown: 5,
