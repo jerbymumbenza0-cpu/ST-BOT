@@ -14,6 +14,59 @@ const { log, loading, getText, colors, removeHomeDir } = global.utils;
 const { GoatBot } = global;
 const { configCommands } = GoatBot;
 
+const ECONOMY_CATEGORIES = new Set(["economy", "bank", "vaultx", "game", "games"]);
+const ECONOMY_SUFFIX_MAP = {
+        k: 1e3, m: 1e6, b: 1e9, t: 1e12,
+        qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
+        oc: 1e27, no: 1e30, dc: 1e33
+};
+
+function fallbackParseAmount(raw) {
+        if (typeof global.parseAmount === "function") return global.parseAmount(raw);
+        if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+        const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
+        const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,2})$/);
+        if (!match) return NaN;
+        const val = Number(match[1]);
+        const suf = match[2].toLowerCase();
+        if (!Number.isFinite(val)) return NaN;
+        if (!suf) return val;
+        return ECONOMY_SUFFIX_MAP[suf] ? val * ECONOMY_SUFFIX_MAP[suf] : NaN;
+}
+
+function shouldWrapEconomyCommand(command) {
+        const cfg = command?.config || {};
+        if (cfg.acceptShortMoney === true) return true;
+        const cat = String(cfg.category || "").toLowerCase().trim();
+        return ECONOMY_CATEGORIES.has(cat);
+}
+
+function wrapEconomyHandler(fn) {
+        if (typeof fn !== "function" || fn.__vaultxWrapped) return fn;
+        const wrapped = async function (ctx) {
+                if (ctx && Array.isArray(ctx.args)) {
+                        const rawArgs = [...ctx.args];
+                        const parsedArgs = ctx.args.map((arg) => {
+                                if (typeof arg !== "string") return arg;
+                                const trimmed = arg.trim();
+                                if (/^\d{10,}$/.test(trimmed)) return arg;
+                                const num = fallbackParseAmount(trimmed);
+                                return Number.isFinite(num) ? String(num) : arg;
+                        });
+                        ctx = {
+                                ...ctx,
+                                rawArgs,
+                                args: parsedArgs,
+                                formatMoney: global.formatMoney || ((v) => String(v)),
+                                parseAmount: fallbackParseAmount
+                        };
+                }
+                return fn.call(this, ctx);
+        };
+        wrapped.__vaultxWrapped = true;
+        return wrapped;
+}
+
 const regExpCheckPackage = /require(\s+|)\((\s+|)[`'"]([^`'"]+)[`'"](\s+|)\)/g;
 const packageAlready = [];
 const spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -79,7 +132,6 @@ async function migratePackage(filePath, fileName, oldName, newName, folder) {
                 }
         }
 }
-
 module.exports = async function (api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, createLine) {
 
         const aliasesData = await globalData.get("setalias", "data", []);
@@ -176,8 +228,7 @@ module.exports = async function (api, threadModel, userModel, dashBoardModel, gl
 
                                 // ──────────── CACHE CONTENT SCRIPT ──────────── //
                                 global.temp.contentScripts[folderModules][file] = contentFile;
-
-                                const command = require(pathCommand);
+                                                                const command = require(pathCommand);
                                 command.location = pathCommand;
                                 const configCommand = command.config;
                                 const commandName = configCommand?.name;
@@ -248,6 +299,13 @@ module.exports = async function (api, threadModel, userModel, dashBoardModel, gl
                                 if (onFirstChat) GoatBot.onFirstChat.push({ commandName, threadIDsChattedFirstTime: [] });
                                 if (onEvent) GoatBot.onEvent.push(commandName);
                                 if (onAnyEvent) GoatBot.onAnyEvent.push(commandName);
+
+                                if (folderModules === "cmds" && shouldWrapEconomyCommand(command)) {
+                                        if (typeof command.onStart === "function")
+                                                command.onStart = wrapEconomyHandler(command.onStart);
+                                        if (typeof command.ST === "function")
+                                                command.ST = wrapEconomyHandler(command.ST);
+                                }
 
                                 GoatBot[setMap].set(commandName.toLowerCase(), command);
                                 commandLoadSuccess++;
