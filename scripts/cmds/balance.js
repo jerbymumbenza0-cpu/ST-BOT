@@ -58,12 +58,35 @@ function readVaultXBankBalance(uid, userDoc = null) {
 }
 
 function formatMoney(amount) {
+  if (typeof global.formatMoney === "function") {
+    return global.formatMoney(amount);
+  }
   const n = Number(amount);
   if (!Number.isFinite(n)) return "0";
   const sign = n < 0 ? "-" : "";
   const abs = Math.abs(n);
 
-  const units = [
+  const units = global.ECONOMY_UNITS || [
+    { value: 1e93, symbol: "Tg" },
+    { value: 1e90, symbol: "Nov" },
+    { value: 1e87, symbol: "Ocv" },
+    { value: 1e84, symbol: "Spv" },
+    { value: 1e81, symbol: "Sxv" },
+    { value: 1e78, symbol: "Qiv" },
+    { value: 1e75, symbol: "Qav" },
+    { value: 1e72, symbol: "Tv" },
+    { value: 1e69, symbol: "Dv" },
+    { value: 1e66, symbol: "Uv" },
+    { value: 1e63, symbol: "Vg" },
+    { value: 1e60, symbol: "Nod" },
+    { value: 1e57, symbol: "Ocd" },
+    { value: 1e54, symbol: "Spd" },
+    { value: 1e51, symbol: "Sxd" },
+    { value: 1e48, symbol: "Qid" },
+    { value: 1e45, symbol: "Qad" },
+    { value: 1e42, symbol: "Td" },
+    { value: 1e39, symbol: "Dd" },
+    { value: 1e36, symbol: "Ud" },
     { value: 1e33, symbol: "Dc" },
     { value: 1e30, symbol: "No" },
     { value: 1e27, symbol: "Oc" },
@@ -72,9 +95,9 @@ function formatMoney(amount) {
     { value: 1e18, symbol: "Qi" },
     { value: 1e15, symbol: "Qa" },
     { value: 1e12, symbol: "T" },
-    { value: 1e9, symbol: "B" },
-    { value: 1e6, symbol: "M" },
-    { value: 1e3, symbol: "K" }
+    { value: 1e9,  symbol: "B" },
+    { value: 1e6,  symbol: "M" },
+    { value: 1e3,  symbol: "K" }
   ];
 
   for (const u of units) {
