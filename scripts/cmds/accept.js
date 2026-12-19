@@ -195,7 +195,7 @@ module.exports = {
     version: "2.0",
     author: "PEDRI",
     countDown: 15,
-    role: 3,
+    role: 2,
     shortDescription: "Accept or delete friend requests",
     longDescription: "View and manage incoming friend requests with Canvas interface",
     category: "Utility",
