@@ -15,7 +15,7 @@ const log = require("./logger/log.js");
 const { isHexColor, colors } = require("./func/colors.js");
 const Prism = require("./func/prism.js");
 
-const ECONOMY_SUFFIX_MAP = {
+const ECONOMY_SUFFIX_MAP = global.ECONOMY_SUFFIX_MAP || {
         k: 1e3,
         m: 1e6,
         b: 1e9,
@@ -29,7 +29,7 @@ const ECONOMY_SUFFIX_MAP = {
         dc: 1e33
 };
 
-const ECONOMY_UNITS = [
+const ECONOMY_UNITS = global.ECONOMY_UNITS || [
         { value: 1e33, symbol: "Dc" },
         { value: 1e30, symbol: "No" },
         { value: 1e27, symbol: "Oc" },
@@ -114,7 +114,6 @@ const word = [
 ];
 
 const regCheckURL = /https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)/;
-
 class CustomError extends Error {
         constructor(obj) {
                 if (typeof obj === 'string')
@@ -244,7 +243,6 @@ class TaskQueue {
                 return this.queue.length;
         }
 }
-
 function enableStderrClearLine(isEnable = true) {
         process.stderr.clearLine = isEnable ? defaultStderrClearLine : () => { };
 }
@@ -802,6 +800,8 @@ function getGitHubSync() {
 const utils = {
         CustomError,
         TaskQueue,
+        ECONOMY_SUFFIX_MAP,
+        ECONOMY_UNITS,
 
         colors,
         convertTime,
@@ -843,7 +843,7 @@ const utils = {
             return text;
           };
         })(),
-                getTime,
+                        getTime,
         getType,
         isHexColor,
         isNumber,
@@ -882,6 +882,8 @@ const utils = {
         },
 };
 
+global.ECONOMY_SUFFIX_MAP = Object.freeze({ ...ECONOMY_SUFFIX_MAP });
+global.ECONOMY_UNITS = Object.freeze([...ECONOMY_UNITS]);
 global.parseAmount = parseAmount;
 global.formatMoney = formatMoney;
 
