@@ -22,6 +22,9 @@ const HEADER = `🏦 | ${BANK_NAME} v4.0`;
 const DATA_DIR = path.join(__dirname, "cache", "vaultx_bank");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
+const DAILY_REWARD = 1e6; // 1M
+const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
 const DB_CONFIG = {
   type: "mongodb",
   uriMongodb:
@@ -35,29 +38,61 @@ async function withUserLock(senderID, fn) {
   const prev = userLocks.get(key) || Promise.resolve();
   const next = prev.then(fn, fn);
   userLocks.set(key, next.catch(() => {}));
-  try { return await next; } finally {
+  try {
+    return await next;
+  } finally {
     if (userLocks.get(key) === next) userLocks.delete(key);
   }
 }
+
 function getInitialMarkets() {
   return {
     poles: {
-      GOM: { code: "GOM", label: "Gombe FinTech", unitPrice: 140, change24h: 2.4 },
-      CGO: { code: "CGO", label: "Congo Grid", unitPrice: 260, change24h: 1.1 },
-      KIV: { code: "KIV", label: "Kivu Agro", unitPrice: 95, change24h: -0.6 },
-      AERO: { code: "AERO", label: "Orbital Freight", unitPrice: 410, change24h: 4.2 }
+      GOM:  { code: "GOM",  label: "Gombe FinTech",    unitPrice: 140, change24h: 2.4 },
+      CGO:  { code: "CGO",  label: "Congo Grid",       unitPrice: 260, change24h: 1.1 },
+      KIV:  { code: "KIV",  label: "Kivu Agro",        unitPrice: 95,  change24h: -0.6 },
+      AERO: { code: "AERO", label: "Orbital Freight",  unitPrice: 410, change24h: 4.2 },
+      MINE: { code: "MINE", label: "Katanga Minerals", unitPrice: 320, change24h: 3.1 },
+      PORT: { code: "PORT", label: "Matadi Logistics", unitPrice: 185, change24h: 1.6 },
+      SOLR: { code: "SOLR", label: "Inga Solar",       unitPrice: 215, change24h: 2.9 },
+      TELC: { code: "TELC", label: "KinNet Telecom",   unitPrice: 125, change24h: -1.2 },
+      IMMO: { code: "IMMO", label: "Fleuve Immo",      unitPrice: 540, change24h: 0.8 },
+      BANK: { code: "BANK", label: "VaultX Holding",   unitPrice: 680, change24h: 5.0 }
     },
     tokens: {
-      VLT: { code: "VLT", label: "VaultCore", price: 18.4, change24h: 5.8 },
-      NBO: { code: "NBO", label: "NebulaNode", price: 74.0, change24h: -2.1 },
-      KRY: { code: "KRY", label: "KryosChain", price: 3.15, change24h: 9.4 },
-      SOLX: { code: "SOLX", label: "HeliosMint", price: 122.0, change24h: 1.7 }
+      VLT:  { code: "VLT",  label: "VaultCore",  price: 18.4,  change24h: 5.8 },
+      NBO:  { code: "NBO",  label: "NebulaNode", price: 74.0,  change24h: -2.1 },
+      KRY:  { code: "KRY",  label: "KryosChain", price: 3.15,  change24h: 9.4 },
+      SOLX: { code: "SOLX", label: "HeliosMint", price: 122.0, change24h: 1.7 },
+      BTCX: { code: "BTCX", label: "BitCore",    price: 945.0, change24h: 3.6 },
+      ETHX: { code: "ETHX", label: "EtherFlow",  price: 310.0, change24h: 2.2 },
+      DOGX: { code: "DOGX", label: "CyberDoge",  price: 0.45,  change24h: 12.5 },
+      USDT: { code: "USDT", label: "VaultUSD",   price: 1.0,   change24h: 0.0 },
+      AVAX: { code: "AVAX", label: "AvalonX",    price: 42.8,  change24h: -1.5 },
+      QNTX: { code: "QNTX", label: "QuantumAI",  price: 265.0, change24h: 6.3 }
     }
   };
 }
 
+function syncMarkets(db) {
+  const defaults = getInitialMarkets();
+  db.markets = db.markets || { poles: {}, tokens: {} };
+  for (const [k, v] of Object.entries(defaults.poles)) {
+    if (!db.markets.poles[k]) db.markets.poles[k] = v;
+  }
+  for (const [k, v] of Object.entries(defaults.tokens)) {
+    if (!db.markets.tokens[k]) db.markets.tokens[k] = v;
+  }
+}
 function validateDB(p) {
-  return Boolean(p && typeof p === "object" && p.users && typeof p.users === "object" && p.markets?.poles && p.markets?.tokens);
+  return Boolean(
+    p &&
+    typeof p === "object" &&
+    p.users &&
+    typeof p.users === "object" &&
+    p.markets?.poles &&
+    p.markets?.tokens
+  );
 }
 
 function countAccounts(db) {
@@ -109,6 +144,7 @@ async function loadDB() {
   const mdb = await getMongoDB();
   const doc = await mdb.collection("vaultx_state").findOne({ _id: "main" });
   if (doc && validateDB(doc.data)) {
+    syncMarkets(doc.data);
     cachedDB = doc.data;
     return cachedDB;
   }
@@ -146,7 +182,9 @@ function runWithDB(mutator) {
     console.error("[VaultX] Erreur chargement MongoDB au démarrage:", err.message);
   }
 })();
+
 function refreshCycles(db) {
+  syncMarkets(db);
   const now = Date.now();
   if (!db.lastMarketCycle || now - db.lastMarketCycle > 45 * 60 * 1000) {
     for (const p of Object.values(db.markets.poles)) {
@@ -162,29 +200,50 @@ function refreshCycles(db) {
     db.lastMarketCycle = now;
   }
 }
-
 function getAccount(db, userId) {
   const key = String(userId);
   if (!db.users[key]) {
     db.users[key] = {
-      bank: 0, cardBalance: 0, card: null, poles: {}, tokens: {},
-      lastInterest: 0, trustScore: 650, history: [], createdAt: new Date().toLocaleDateString("fr-FR")
+      bank: 0,
+      cardBalance: 0,
+      card: null,
+      vip: true,
+      poles: {},
+      tokens: {},
+      lastInterest: 0,
+      lastDaily: 0,
+      trustScore: 650,
+      history: [],
+      createdAt: new Date().toLocaleDateString("fr-FR")
     };
   }
   const acc = db.users[key];
   acc.bank = Number.isFinite(Number(acc.bank)) ? Number(acc.bank) : 0;
   acc.cardBalance = Number.isFinite(Number(acc.cardBalance)) ? Number(acc.cardBalance) : 0;
+  acc.lastDaily = Number.isFinite(Number(acc.lastDaily)) ? Number(acc.lastDaily) : 0;
   if (acc.card && typeof acc.card !== "object") acc.card = null;
+  if (acc.card && !acc.card.tier) {
+    acc.card.tier = "VIP";
+    acc.vip = true;
+  }
   acc.poles = acc.poles || {};
   acc.tokens = acc.tokens || {};
   acc.history = Array.isArray(acc.history) ? acc.history : [];
   return acc;
 }
 
+function resolveCardTier(acc) {
+  if (acc?.card?.locked) return "LOCKED";
+  return acc?.card?.tier || "VIP";
+}
+
 function logTx(acc, kind, label, amount) {
   acc.history.unshift({
     id: "VX-" + Math.random().toString(36).substring(2, 8).toUpperCase(),
-    kind, label, amount, at: new Date().toLocaleString("fr-FR")
+    kind,
+    label,
+    amount,
+    at: new Date().toLocaleString("fr-FR")
   });
   if (acc.history.length > 50) acc.history.pop();
 }
@@ -194,26 +253,43 @@ function fmt(val) {
   if (!Number.isFinite(n)) return "0";
   const sign = n < 0 ? "-" : "";
   const abs = Math.abs(n);
-  const units = [
-    { value: 1e33, symbol: "Dc" }, { value: 1e30, symbol: "No" }, { value: 1e27, symbol: "Oc" },
-    { value: 1e24, symbol: "Sp" }, { value: 1e21, symbol: "Sx" }, { value: 1e18, symbol: "Qi" },
-    { value: 1e15, symbol: "Qa" }, { value: 1e12, symbol: "T" },  { value: 1e9,  symbol: "B" },
-    { value: 1e6,  symbol: "M" },  { value: 1e3,  symbol: "K" }
+
+  const scale = [
+    [1e93, "Tg"],  [1e90, "Nov"], [1e87, "Ocv"], [1e84, "Spv"], [1e81, "Sxv"],
+    [1e78, "Qiv"], [1e75, "Qav"], [1e72, "Tv"],  [1e69, "Dv"],  [1e66, "Uv"],
+    [1e63, "Vg"],  [1e60, "Nod"], [1e57, "Ocd"], [1e54, "Spd"], [1e51, "Sxd"],
+    [1e48, "Qid"], [1e45, "Qad"], [1e42, "Td"],  [1e39, "Dd"],  [1e36, "Ud"],
+    [1e33, "Dc"],  [1e30, "No"],  [1e27, "Oc"],  [1e24, "Sp"],  [1e21, "Sx"],
+    [1e18, "Qc"],  [1e15, "Qa"],  [1e12, "T"],   [1e9,  "B"],   [1e6,  "M"],
+    [1e3,  "K"]
   ];
-  for (const u of units) {
-    if (abs >= u.value) return `${sign}${(abs / u.value).toFixed(2).replace(/\.?0+$/, "")}${u.symbol}`;
+
+  for (const [value, symbol] of scale) {
+    if (abs >= value) {
+      return `${sign}${(abs / value).toFixed(2).replace(/\.?0+$/, "")}${symbol}`;
+    }
   }
   return `${sign}${Math.round(abs).toLocaleString("fr-FR")}`;
 }
 
-function genCardNumber() { const g = () => Math.floor(1000 + Math.random() * 9000); return `4532 ${g()} ${g()} ${g()}`; }
-function genExpiry() { const d = new Date(); return `${String(d.getMonth() + 1).padStart(2, "0")}/${String((d.getFullYear() + 5) % 100).padStart(2, "0")}`; }
+function genCardNumber() {
+  const g = () => Math.floor(1000 + Math.random() * 9000);
+  return `4532 ${g()} ${g()} ${g()}`;
+}
+
+function genExpiry() {
+  const d = new Date();
+  return `${String(d.getMonth() + 1).padStart(2, "0")}/${String((d.getFullYear() + 5) % 100).padStart(2, "0")}`;
+}
 
 async function getWalletUser(usersData, senderID) {
   if (!usersData?.get) return { name: String(senderID), money: 0 };
   const raw = (await usersData.get(senderID).catch(() => null)) || {};
   const money = Number(raw?.money ?? raw?.data?.money ?? 0);
-  return { name: raw?.name || raw?.userName || raw?.data?.name || String(senderID), money: Number.isFinite(money) ? Math.max(0, money) : 0 };
+  return {
+    name: raw?.name || raw?.userName || raw?.data?.name || String(senderID),
+    money: Number.isFinite(money) ? Math.max(0, money) : 0
+  };
 }
 
 async function setWalletMoney(usersData, senderID, amount) {
@@ -226,21 +302,89 @@ async function setWalletMoney(usersData, senderID, amount) {
   }
   await usersData.set(senderID, { ...cur, money: clamped });
 }
+const CARD_THEMES = {
+  VIP:    { bg: ["#0a0612", "#241236", "#12081c"], border: "#e8b4bc", glow: "rgba(232, 180, 188, 0.25)", badge: "VIP • PREMIUM" },
+  LOCKED: { bg: ["#14060b", "#330b16", "#0d0609"], border: "#ef4444", glow: "rgba(239, 68, 68, 0.24)",   badge: "VERROUILLÉE" }
+};
+
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
 
-function drawGalaxyBg(ctx, w, h, seed = 1) {
-  const base = ctx.createLinearGradient(0, 0, w, h);
-  base.addColorStop(0, "#050712");
-  base.addColorStop(0.5, "#110d29");
-  base.addColorStop(1, "#060b18");
-  ctx.fillStyle = base;
+function drawEnhancedGalaxyBg(ctx, w, h, locked = false) {
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  if (locked) {
+    grad.addColorStop(0, "#14060b");
+    grad.addColorStop(0.55, "#330b16");
+    grad.addColorStop(1, "#0d0609");
+  } else {
+    grad.addColorStop(0, "#050816");
+    grad.addColorStop(0.5, "#1b1038");
+    grad.addColorStop(1, "#071226");
+  }
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
+
+  const glow = ctx.createRadialGradient(w * 0.72, h * 0.28, 20, w * 0.72, h * 0.28, w * 0.48);
+  glow.addColorStop(0, locked ? "rgba(239, 68, 68, 0.22)" : "rgba(168, 85, 247, 0.24)");
+  glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, w, h);
+
+  // Étoiles subtiles
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  for (let i = 0; i < 65; i++) {
+    const sx = (i * 197 + 31) % w;
+    const sy = (i * 131 + 17) % h;
+    const sr = (i % 3 === 0) ? 1.8 : 1.0;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawChip(ctx, x, y, w, h, accent = "#f9e79f") {
+  ctx.save();
+  roundRect(ctx, x, y, w, h, 10);
+  const g = ctx.createLinearGradient(x, y, x + w, y + h);
+  g.addColorStop(0, accent);
+  g.addColorStop(0.5, "#fff7d6");
+  g.addColorStop(1, "#b48a2a");
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.33, y);
+  ctx.lineTo(x + w * 0.33, y + h);
+  ctx.moveTo(x + w * 0.66, y);
+  ctx.lineTo(x + w * 0.66, y + h);
+  ctx.moveTo(x, y + h * 0.5);
+  ctx.lineTo(x + w, y + h * 0.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawContactless(ctx, x, y, color = "#f9e79f") {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  for (let i = 0; i < 3; i++) {
+    const r = 10 + i * 9;
+    ctx.beginPath();
+    ctx.arc(x, y, r, -0.7, 0.7);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 async function fetchProfiles(ids, api, usersData) {
@@ -290,50 +434,120 @@ function drawAvatarCircle(ctx, avatar, name, x, y, r, color) {
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.stroke();
 }
-
 async function renderDepositCardImage({ title, holder, amount, fee, walletAfter, bankAfter, refId, positive = true }) {
-  const W = 980, H = 600;
+  const W = 1024, H = 620;
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext("2d");
-  drawGalaxyBg(ctx, W, H, 1337);
-  ctx.fillStyle = positive ? "#4ade80" : "#fbbf24";
-  ctx.font = "bold 46px sans-serif";
-  ctx.fillText(`${title} : ${positive ? "+" : "-"}$${fmt(amount)}`, 70, 140);
-  ctx.fillStyle = "#f8fafc";
-  ctx.font = "bold 28px sans-serif";
-  ctx.fillText(`Titulaire : ${holder}`, 70, 230);
-  ctx.fillText(`Frais : $${fmt(fee)}`, 70, 290);
-  ctx.fillText(`Portefeuille : $${fmt(walletAfter)}`, 70, 350);
-  ctx.fillText(`Banque : $${fmt(bankAfter)}`, 70, 410);
+
+  drawEnhancedGalaxyBg(ctx, W, H, !positive);
+
+  roundRect(ctx, 56, 52, W - 112, H - 104, 30);
+  ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+  ctx.fill();
+  const accent = positive ? "#4ade80" : "#fbbf24";
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.font = "bold 40px sans-serif";
+  ctx.fillText(`${title}  ${positive ? "+" : "-"}$${fmt(amount)}`, 96, 132);
+
+  const rows = [
+    ["Titulaire", String(holder || "MEMBRE").slice(0, 26)],
+    ["Frais", `$${fmt(fee)}`],
+    ["Portefeuille", `$${fmt(walletAfter)}`],
+    ["Banque", `$${fmt(bankAfter)}`]
+  ];
+
+  rows.forEach(([label, val], i) => {
+    const y = 215 + i * 66;
+    roundRect(ctx, 96, y - 36, W - 192, 54, 12);
+    ctx.fillStyle = "rgba(30, 41, 59, 0.65)";
+    ctx.fill();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = "bold 24px sans-serif";
+    ctx.fillText(label, 120, y);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 24px monospace";
+    ctx.fillText(val, W - 120, y);
+  });
+
+  ctx.textAlign = "left";
   ctx.fillStyle = "#94a3b8";
-  ctx.font = "22px monospace";
-  ctx.fillText(`REF • ${refId}`, 70, 500);
-  const out = path.join(DATA_DIR, `dep_${Date.now()}.png`);
+  ctx.font = "21px monospace";
+  ctx.fillText(`REF • ${refId}`, 96, H - 78);
+
+  const out = path.join(DATA_DIR, `dep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.png`);
   fs.writeFileSync(out, canvas.toBuffer("image/png"));
   return out;
 }
 
-async function renderCardImage({ holder, number, expiry, cvv, balance, locked, tag }) {
-  const canvas = createCanvas(960, 580);
+async function renderCardImage({ holder, number, expiry, cvv, balance, locked, tier = "VIP", tag }) {
+  const W = 1024, H = 620;
+  const canvas = createCanvas(W, H);
   const ctx = canvas.getContext("2d");
-  drawGalaxyBg(ctx, 960, 580, locked ? 77 : 42);
-  roundRect(ctx, 80, 76, 800, 432, 32);
-  ctx.fillStyle = locked ? "#2a0d16" : "#111833";
+
+  const theme = locked ? CARD_THEMES.LOCKED : (CARD_THEMES[tier] || CARD_THEMES.VIP);
+  drawEnhancedGalaxyBg(ctx, W, H, locked);
+
+  const cardX = 62, cardY = 54, cardW = W - 124, cardH = H - 108;
+  roundRect(ctx, cardX, cardY, cardW, cardH, 34);
+  const cardGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
+  cardGrad.addColorStop(0, theme.bg[0]);
+  cardGrad.addColorStop(0.55, theme.bg[1]);
+  cardGrad.addColorStop(1, theme.bg[2]);
+  ctx.fillStyle = cardGrad;
   ctx.fill();
-  ctx.strokeStyle = locked ? "#ef4444" : "#f9e79f";
-  ctx.lineWidth = 4;
+
+  ctx.strokeStyle = theme.border;
+  ctx.lineWidth = 3.5;
   ctx.stroke();
-  ctx.fillStyle = "#f9e79f";
-  ctx.font = "bold 34px sans-serif";
-  ctx.fillText(`VAULTX ${tag || (locked ? "VERROUILLÉE" : "ACTIVE")}`, 130, 150);
+
+  roundRect(ctx, cardX + 36, cardY + 34, 320, 44, 12);
+  ctx.fillStyle = locked ? "rgba(239, 68, 68, 0.18)" : "rgba(232, 180, 188, 0.14)";
+  ctx.fill();
+  ctx.fillStyle = theme.border;
+  ctx.font = "bold 22px sans-serif";
+  ctx.fillText(`VAULTX • ${tag || theme.badge}`, cardX + 52, cardY + 63);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 28px sans-serif";
+  ctx.fillText("VAULTX BANK", cardX + cardW - 38, cardY + 64);
+  ctx.textAlign = "left";
+
+  drawChip(ctx, cardX + 42, cardY + 116, 86, 64, locked ? "#fca5a5" : "#f9e79f");
+  drawContactless(ctx, cardX + 158, cardY + 148, theme.border);
+
   ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 38px monospace";
-  ctx.fillText(number, 130, 290);
-  ctx.font = "bold 24px sans-serif";
-  ctx.fillText(`Titulaire : ${holder}`, 130, 370);
-  ctx.fillText(`Exp : ${expiry}   CVV : ${cvv}`, 130, 420);
-  ctx.fillText(`Solde : $${fmt(balance)}`, 130, 470);
-  const out = path.join(DATA_DIR, `card_${Date.now()}.png`);
+  ctx.font = "bold 46px monospace";
+  ctx.fillText(number || "4532 •••• •••• ••••", cardX + 42, cardY + 278);
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "bold 17px sans-serif";
+  ctx.fillText("TITULAIRE", cardX + 42, cardY + 352);
+  ctx.fillText("EXPIRATION", cardX + 440, cardY + 352);
+  ctx.fillText("CVV", cardX + 610, cardY + 352);
+  ctx.fillText("SOLDE DISPONIBLE", cardX + 42, cardY + 432);
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 26px sans-serif";
+  ctx.fillText(String(holder || "MEMBRE").slice(0, 22).toUpperCase(), cardX + 42, cardY + 384);
+
+  ctx.font = "bold 26px monospace";
+  ctx.fillText(expiry || "--/--", cardX + 440, cardY + 384);
+  ctx.fillText(locked ? "***" : String(cvv ?? "---"), cardX + 610, cardY + 384);
+
+  ctx.fillStyle = locked ? "#f87171" : "#4ade80";
+  ctx.font = "bold 36px sans-serif";
+  ctx.fillText(`$${fmt(balance)}`, cardX + 42, cardY + 474);
+
+  const out = path.join(DATA_DIR, `card_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.png`);
   fs.writeFileSync(out, canvas.toBuffer("image/png"));
   return out;
 }
@@ -342,7 +556,7 @@ async function renderTopImage(list) {
   const W = 900, H = 1080;
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext("2d");
-  drawGalaxyBg(ctx, W, H, 108);
+  drawEnhancedGalaxyBg(ctx, W, H, false);
 
   ctx.textAlign = "center";
   ctx.fillStyle = "#f9e79f";
@@ -391,7 +605,7 @@ async function renderTopImage(list) {
     y += 80;
   }
 
-  const out = path.join(DATA_DIR, `top_${Date.now()}.png`);
+  const out = path.join(DATA_DIR, `top_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.png`);
   fs.writeFileSync(out, canvas.toBuffer("image/png"));
   return out;
 }
@@ -405,6 +619,101 @@ async function replySafeImg(message, body, filePath) {
     if (filePath && fs.existsSync(filePath)) fs.unlink(filePath, () => {});
   }
 }
+function parseTradeAmount(raw, maxAvailable) {
+  const str = String(raw || "").trim().toLowerCase();
+  if (!str) return NaN;
+  if (["all", "max", "tout"].includes(str)) return Math.floor(maxAvailable * 100) / 100;
+  if (str.endsWith("%")) {
+    const pct = parseFloat(str.slice(0, -1));
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return NaN;
+    return Math.floor((maxAvailable * (pct / 100)) * 100) / 100;
+  }
+  const n = parseFloat(str);
+  return Number.isFinite(n) && n > 0 ? n : NaN;
+}
+
+async function handleMarketTrade({ message, args, senderID, marketKey, title, priceField, logPrefix }) {
+  const db = await loadDB();
+  refreshCycles(db);
+  const market = db.markets[marketKey];
+  const acc = getAccount(db, senderID);
+
+  const raw1 = (args[1] || "list").toLowerCase();
+  if (raw1 === "list" || raw1 === "l") {
+    let msg = `${HEADER}\n\n${title}\n━━━━━━━━━━`;
+    for (const [code, item] of Object.entries(market)) {
+      const sign = item.change24h >= 0 ? "📈 +" : "📉 ";
+      const owned = (marketKey === "poles" ? acc.poles[code] : acc.tokens[code]) || 0;
+      const ownedTxt = owned > 0 ? ` | ${s("Toi")} : ${owned}` : "";
+      msg += `\n• ${code} — ${item.label} : $${fmt(item[priceField])} (${sign}${item.change24h}%)${ownedTxt}`;
+    }
+    const cmdName = marketKey === "poles" ? "invest" : "crypto";
+    msg += `\n\n💡 ${s("Achat rapide")} : bank ${cmdName} <CODE> <montant|50%|all>`;
+    msg += `\n💡 ${s("Vendre")} : bank ${cmdName} sell <CODE> <montant|all>`;
+    return message.reply(msg);
+  }
+
+  let action, code, rawAmount;
+  if (["buy", "achat", "a", "sell", "vente", "v"].includes(raw1)) {
+    action = ["sell", "vente", "v"].includes(raw1) ? "sell" : "buy";
+    code = (args[2] || "").toUpperCase();
+    rawAmount = args[3];
+  } else if (market[raw1.toUpperCase()]) {
+    action = "buy";
+    code = raw1.toUpperCase();
+    rawAmount = args[2];
+  } else {
+    return message.reply(`${HEADER}\n\n❌ ${s("Code inconnu. Fais list pour voir les codes.")}`);
+  }
+
+  const asset = market[code];
+  if (!asset) return message.reply(`${HEADER}\n\n❌ ${s(`Actif ${code} introuvable.`)}`);
+
+  try {
+    const result = await runWithDB((dbNow) => {
+      const a = getAccount(dbNow, senderID);
+      const unitPrice = dbNow.markets[marketKey][code][priceField];
+      const bag = marketKey === "poles" ? a.poles : a.tokens;
+
+      if (action === "buy") {
+        const amount = parseTradeAmount(rawAmount, a.bank);
+        if (!Number.isFinite(amount) || amount <= 0) throw new Error("BAD_AMOUNT");
+        if (a.bank < amount) throw new Error("LOW");
+        const qty = Number((amount / unitPrice).toFixed(4));
+        a.bank = Number((a.bank - amount).toFixed(2));
+        bag[code] = Number(((bag[code] || 0) + qty).toFixed(4));
+        logTx(a, `${logPrefix}_buy`, s(`${code} +${qty}`), amount);
+        return { qty, amount, bank: a.bank };
+      } else {
+        const haveQty = bag[code] || 0;
+        const maxVal = haveQty * unitPrice;
+        const amount = parseTradeAmount(rawAmount, maxVal);
+        if (!Number.isFinite(amount) || amount <= 0) throw new Error("BAD_AMOUNT");
+        const qty = Number((amount / unitPrice).toFixed(4));
+        if (haveQty + 0.0001 < qty) throw new Error("NO_QTY");
+        const finalQty = Math.min(haveQty, qty);
+        const finalVal = Number((finalQty * unitPrice).toFixed(2));
+        bag[code] = Number((haveQty - finalQty).toFixed(4));
+        if (bag[code] <= 0) delete bag[code];
+        a.bank = Number((a.bank + finalVal).toFixed(2));
+        logTx(a, `${logPrefix}_sell`, s(`${code} -${finalQty}`), finalVal);
+        return { qty: finalQty, amount: finalVal, bank: a.bank };
+      }
+    });
+
+    const verb = action === "buy" ? "Acheté" : "Vendu";
+    return message.reply(
+      `${HEADER}\n\n✅ ${s(`${verb} : ${result.qty} ${code} ($${fmt(result.amount)})`)}\n🏦 ${s(`Banque : $${fmt(result.bank)}`)}`
+    );
+  } catch (e) {
+    const errs = {
+      BAD_AMOUNT: "Montant invalide (ex: 500, 50% ou all).",
+      LOW: "Solde banque insuffisant.",
+      NO_QTY: "Quantité détenue insuffisante."
+    };
+    return message.reply(`${HEADER}\n\n❌ ${s(errs[e.message] || "Erreur transaction.")}`);
+  }
+}
 const handlers = {
   help: async (message, usersData, senderID) => {
     const u = await getWalletUser(usersData, senderID);
@@ -414,17 +723,17 @@ const handlers = {
       `Bonjour ${u.name}`,
       "",
       `💰 ${s("BANQUE")}`,
-      "• bank balance | deposit <n> | withdraw <n> | transfer <uid> <n>",
+      "• bank balance | daily | deposit <n> | withdraw <n> | transfer <uid> <n>",
       "• bank interest | history | top",
       "",
-      `💳 ${s("CARTE")}`,
+      `💳 ${s("CARTE VIP")}`,
       "• bank card create | info | lock | deposit <n> | withdraw <n>",
       "",
       `🏭 ${s("INVESTISSEMENT")}`,
-      "• bank invest list | buy <code> <n> | sell <code> <n>",
+      "• bank invest list | <CODE> <n|50%|all> | sell <CODE> <n|all>",
       "",
       `⚡ ${s("CRYPTO")}`,
-      "• bank crypto list | buy <code> <n> | sell <code> <n>",
+      "• bank crypto list | <CODE> <n|50%|all> | sell <CODE> <n|all>",
       "",
       `🛡️ ${s("ADMIN")}`,
       "• bank status",
@@ -443,11 +752,31 @@ const handlers = {
     for (const [c, q] of Object.entries(acc.tokens)) if (db.markets.tokens[c]) tokensVal += db.markets.tokens[c].price * Number(q || 0);
     return message.reply([
       HEADER, "━━━━━━━━━━━━━", `${s("Titulaire")} : ${u.name}`,
-      `💵 ${s("Portefeuille")} : $${fmt(u.money)}`, `🏦 ${s("Banque")} : $${fmt(acc.bank)}`, `💳 ${s("Carte")} : $${fmt(acc.cardBalance)}`,
+      `💵 ${s("Portefeuille")} : $${fmt(u.money)}`, `🏦 ${s("Banque")} : $${fmt(acc.bank)}`, `💳 ${s("Carte VIP")} : $${fmt(acc.cardBalance)}`,
       `🏭 ${s("Investissement")} : $${fmt(Math.round(polesVal))}`, `⚡ ${s("Crypto")} : $${fmt(Math.round(tokensVal))}`,
       `💎 ${s("Total")} : $${fmt(Math.round(u.money + acc.bank + acc.cardBalance + polesVal + tokensVal))}`
     ].join("\n"));
   },
+
+  daily: async (message, senderID) => withUserLock(senderID, async () => {
+    const res = await runWithDB((db) => {
+      const a = getAccount(db, senderID);
+      const now = Date.now();
+      const diff = now - (a.lastDaily || 0);
+      if (diff < DAILY_COOLDOWN_MS) {
+        const remainingMs = DAILY_COOLDOWN_MS - diff;
+        const hours = Math.floor(remainingMs / 3600000);
+        const mins = Math.ceil((remainingMs % 3600000) / 60000);
+        return { ok: false, hours, mins };
+      }
+      a.bank += DAILY_REWARD;
+      a.lastDaily = now;
+      logTx(a, "daily", s("Bonus Daily"), DAILY_REWARD);
+      return { ok: true, bank: a.bank };
+    });
+    if (!res.ok) return message.reply(`${HEADER}\n\n⏳ ${s(`Daily déjà récupéré. Reviens dans ${res.hours}h ${res.mins}min.`)}`);
+    return message.reply(`${HEADER}\n\n🎁 ${s(`Daily récupéré : +$${fmt(DAILY_REWARD)}`)}\n🏦 ${s(`Solde Banque : $${fmt(res.bank)}`)}`);
+  }),
 
   deposit: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
     const amount = parseInt(args[1], 10);
@@ -512,94 +841,75 @@ const handlers = {
     if (!res.ok) return message.reply(`${HEADER}\n\n⏳ ${s(`Encore ${res.wait}h.`)}`);
     return message.reply(`${HEADER}\n\n💰 ${s(`+$${fmt(res.gain)} (Solde : $${fmt(res.bank)})`)}`);
   },
-    card: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
+
+  card: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
     const action = (args[1] || "info").toLowerCase(), amount = parseInt(args[2], 10);
     const u = await getWalletUser(usersData, senderID);
     if (action === "create") {
       const a = await runWithDB((db) => {
         const acc = getAccount(db, senderID);
-        if (!acc.card) { acc.card = { number: genCardNumber(), expiry: genExpiry(), cvv: Math.floor(100 + Math.random() * 900), locked: false }; logTx(acc, "card", s("Création carte"), 0); }
-        return acc;
+        if (!acc.card) {
+          acc.card = { number: genCardNumber(), expiry: genExpiry(), cvv: Math.floor(100 + Math.random() * 900), locked: false, tier: "VIP" };
+          acc.vip = true;
+          logTx(acc, "card", s("Création carte VIP"), 0);
+        } else if (!acc.card.tier) {
+          acc.card.tier = "VIP";
+          acc.vip = true;
+        }
+        return { ...acc, card: { ...acc.card } };
       });
-      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: "ACTIVE" });
-      return replySafeImg(message, `${HEADER}\n\n💳 ${s("Carte prête.")}`, img);
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tier: resolveCardTier(a), tag: a.card.locked ? "VERROUILLÉE" : "VIP • PREMIUM" });
+      return replySafeImg(message, `${HEADER}\n\n👑 ${s("Carte VIP prête.")}`, img);
     }
     if (action === "lock") {
-      const a = await runWithDB((db) => { const acc = getAccount(db, senderID); if (!acc.card) return null; acc.card.locked = !acc.card.locked; return acc; });
+      const a = await runWithDB((db) => { const acc = getAccount(db, senderID); if (!acc.card) return null; acc.card.locked = !acc.card.locked; return { ...acc, card: { ...acc.card } }; });
       if (!a) return message.reply(`${HEADER}\n\n❌ ${s("Faites : bank card create")}`);
-      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: a.card.locked ? "VERROUILLÉE" : "DÉVERROUILLÉE" });
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tier: resolveCardTier(a), tag: a.card.locked ? "VERROUILLÉE" : "DÉVERROUILLÉE" });
       return replySafeImg(message, `${HEADER}\n\n🔐 ${s(a.card.locked ? "Carte verrouillée." : "Carte déverrouillée.")}`, img);
     }
     const snap = getAccount(await loadDB(), senderID);
     if (!snap.card) return message.reply(`${HEADER}\n\n❌ ${s("Faites : bank card create")}`);
     if (snap.card.locked && (action === "deposit" || action === "withdraw")) return message.reply(`${HEADER}\n\n🔒 ${s("Carte verrouillée.")}`);
     if (action === "info") {
-      const img = await renderCardImage({ holder: u.name, number: snap.card.number, expiry: snap.card.expiry, cvv: snap.card.cvv, balance: snap.cardBalance, locked: Boolean(snap.card.locked) });
+      const img = await renderCardImage({ holder: u.name, number: snap.card.number, expiry: snap.card.expiry, cvv: snap.card.cvv, balance: snap.cardBalance, locked: Boolean(snap.card.locked), tier: resolveCardTier(snap) });
       return replySafeImg(message, `${HEADER}\n\n💳 ${s(`Solde : $${fmt(snap.cardBalance)}`)}`, img);
     }
     if (action === "deposit") {
       if (!Number.isFinite(amount) || amount <= 0 || u.money < amount) return message.reply(`${HEADER}\n\n❌ ${s("Montant invalide ou fonds insuffisants.")}`);
-      const a = await runWithDB((db) => { const acc = getAccount(db, senderID); acc.cardBalance += amount; logTx(acc, "card_in", s("Recharge carte"), amount); return acc; });
+      const a = await runWithDB((db) => { const acc = getAccount(db, senderID); acc.cardBalance += amount; logTx(acc, "card_in", s("Recharge carte"), amount); return { ...acc, card: { ...acc.card } }; });
       await setWalletMoney(usersData, senderID, u.money - amount);
-      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: `+ $${fmt(amount)}` });
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tier: resolveCardTier(a), tag: `+ $${fmt(amount)}` });
       return replySafeImg(message, `${HEADER}\n\n✅ ${s(`Carte rechargée de $${fmt(amount)}.`)}`, img);
     }
     if (action === "withdraw") {
       if (!Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Montant invalide.")}`);
       const fee = Math.floor(amount * 0.01), need = amount + fee;
       let a;
-      try { a = await runWithDB((db) => { const acc = getAccount(db, senderID); if (acc.cardBalance < need) throw new Error("LOW"); acc.cardBalance -= need; logTx(acc, "card_out", s("Retrait carte"), amount); return acc; }); }
+      try { a = await runWithDB((db) => { const acc = getAccount(db, senderID); if (acc.cardBalance < need) throw new Error("LOW"); acc.cardBalance -= need; logTx(acc, "card_out", s("Retrait carte"), amount); return { ...acc, card: { ...acc.card } }; }); }
       catch (e) { if (e.message === "LOW") return message.reply(`${HEADER}\n\n❌ ${s(`Requis : $${fmt(need)}.`)}`); throw e; }
       await setWalletMoney(usersData, senderID, u.money + amount);
-      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: `- $${fmt(amount)}` });
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tier: resolveCardTier(a), tag: `- $${fmt(amount)}` });
       return replySafeImg(message, `${HEADER}\n\n✅ ${s(`Retrait carte de $${fmt(amount)}.`)}`, img);
     }
     return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank card <create/info/lock/deposit/withdraw>")}`);
   }),
-    invest: async (message, args, senderID) => {
-    const action = (args[1] || "list").toLowerCase(), db = await loadDB(); refreshCycles(db);
-    const acc = getAccount(db, senderID);
-    if (action === "list") {
-      let msg = `${HEADER}\n\n🏭 ${s("INVESTISSEMENT")}\n━━━━━━━━━━`;
-      for (const [code, p] of Object.entries(db.markets.poles)) msg += `\n• ${code} (${s(p.label)}) : $${fmt(p.unitPrice)} (${p.change24h >= 0 ? "+" : ""}${p.change24h}%) | ${s("Détenu")} : ${acc.poles[code] || 0}`;
-      return message.reply(msg);
-    }
-    const code = (args[2] || "").toUpperCase(), amount = parseFloat(args[3]), pole = db.markets.poles[code];
-    if (!pole || !Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank invest <list/buy/sell> <code> <montant>")}`);
-    const qty = Number((amount / pole.unitPrice).toFixed(4));
-    try {
-      await runWithDB((dbNow) => {
-        const a = getAccount(dbNow, senderID);
-        if (action === "buy") { if (a.bank < amount) throw new Error("LOW"); a.bank = Number((a.bank - amount).toFixed(2)); a.poles[code] = Number(((a.poles[code] || 0) + qty).toFixed(4)); logTx(a, "inv_buy", s(`Invest +${code}`), amount); }
-        else if (action === "sell") { const have = a.poles[code] || 0; if (have < qty) throw new Error("NO_QTY"); a.poles[code] = Number((have - qty).toFixed(4)); a.bank = Number((a.bank + amount).toFixed(2)); logTx(a, "inv_sell", s(`Invest -${code}`), amount); }
-        else throw new Error("BAD");
-      });
-      return message.reply(`${HEADER}\n\n✅ ${s(`${action === "buy" ? "Achat" : "Vente"} ${qty} ${code} ($${fmt(amount)}).`)}`);
-    } catch (e) { return message.reply(`${HEADER}\n\n❌ ${s(e.message === "LOW" ? "Solde insuffisant." : e.message === "NO_QTY" ? "Parts insuffisantes." : "Action invalide.")}`); }
-  },
+    invest: (message, args, senderID) => handleMarketTrade({
+    message, args, senderID,
+    marketKey: "poles",
+    title: `🏭 ${s("MARCHÉ INVESTISSEMENT")}`,
+    priceField: "unitPrice",
+    logPrefix: "inv"
+  }),
 
-  crypto: async (message, args, senderID) => {
-    const action = (args[1] || "list").toLowerCase(), db = await loadDB(); refreshCycles(db);
-    const acc = getAccount(db, senderID);
-    if (action === "list") {
-      let msg = `${HEADER}\n\n⚡ ${s("CRYPTO")}\n━━━━━━━━━━`;
-      for (const [code, t] of Object.entries(db.markets.tokens)) msg += `\n• ${code} (${s(t.label)}) : $${t.price} (${t.change24h >= 0 ? "+" : ""}${t.change24h}%) | ${s("Détenu")} : ${acc.tokens[code] || 0}`;
-      return message.reply(msg);
-    }
-    const code = (args[2] || "").toUpperCase(), amount = parseFloat(args[3]), tok = db.markets.tokens[code];
-    if (!tok || !Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank crypto <list/buy/sell> <code> <montant>")}`);
-    const qty = Number((amount / tok.price).toFixed(4));
-    try {
-      await runWithDB((dbNow) => {
-        const a = getAccount(dbNow, senderID);
-        if (action === "buy") { if (a.bank < amount) throw new Error("LOW"); a.bank = Number((a.bank - amount).toFixed(2)); a.tokens[code] = Number(((a.tokens[code] || 0) + qty).toFixed(4)); logTx(a, "tok_buy", s(`Crypto +${code}`), amount); }
-        else if (action === "sell") { const have = a.tokens[code] || 0; if (have < qty) throw new Error("NO_QTY"); a.tokens[code] = Number((have - qty).toFixed(4)); a.bank = Number((a.bank + amount).toFixed(2)); logTx(a, "tok_sell", s(`Crypto -${code}`), amount); }
-        else throw new Error("BAD");
-      });
-      return message.reply(`${HEADER}\n\n✅ ${s(`${action === "buy" ? "Achat" : "Vente"} ${qty} ${code} ($${fmt(amount)}).`)}`);
-    } catch (e) { return message.reply(`${HEADER}\n\n❌ ${s(e.message === "LOW" ? "Solde insuffisant." : e.message === "NO_QTY" ? "Jetons insuffisants." : "Action invalide.")}`); }
-  },
-    history: async (message, senderID) => {
+  crypto: (message, args, senderID) => handleMarketTrade({
+    message, args, senderID,
+    marketKey: "tokens",
+    title: `⚡ ${s("MARCHÉ CRYPTO")}`,
+    priceField: "price",
+    logPrefix: "tok"
+  }),
+
+  history: async (message, senderID) => {
     const acc = getAccount(await loadDB(), senderID);
     if (!acc.history.length) return message.reply(`${HEADER}\n\n📭 ${s("Aucune transaction.")}`);
     let msg = `${HEADER}\n\n📋 ${s("HISTORIQUE")}\n━━━━━━━━━━`;
@@ -649,6 +959,7 @@ module.exports = {
     switch (cmd) {
       case "help": return handlers.help(message, usersData, senderID);
       case "balance": case "bal": return handlers.balance(message, senderID, usersData);
+      case "daily": case "dailly": return handlers.daily(message, senderID);
       case "deposit": case "dep": return handlers.deposit(message, args, usersData, senderID);
       case "withdraw": case "wd": return handlers.withdraw(message, args, usersData, senderID);
       case "transfer": return handlers.transfer(message, args, senderID);
