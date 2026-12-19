@@ -17,6 +17,11 @@ try {
   canvasReady = false;
 }
 
+const BANK_ROOT = path.join(__dirname, "cache", "vaultx_bank");
+const BANK_DB_FILE = path.join(BANK_ROOT, "vaultx_bank_db.json");
+const BANK_BAK_FILE = path.join(BANK_ROOT, "vaultx_bank_db.bak.json");
+const BANK_SNAP_DIR = path.join(BANK_ROOT, "snapshots");
+
 const THEMES = {
   gold: {
     label: "Royal Gold",
@@ -73,8 +78,7 @@ const THEMES = {
 };
 
 function getTheme(name) {
-  const key = String(name || "gold").toLowerCase().trim();
-  return THEMES[key] || THEMES.gold;
+  return THEMES[String(name || "gold").toLowerCase().trim()] || THEMES.gold;
 }
 
 function formatScore(value) {
@@ -83,11 +87,71 @@ function formatScore(value) {
   const sign = num < 0 ? "-" : "";
   const abs = Math.abs(num);
 
-  if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(2).replace(/\.00$/, "")}T`;
-  if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2).replace(/\.00$/, "")}B`;
-  if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(2).replace(/\.00$/, "")}M`;
-  if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(1).replace(/\.0$/, "")}K`;
+  const units = [
+    { value: 1e18, symbol: "Qi" },
+    { value: 1e15, symbol: "Qa" },
+    { value: 1e12, symbol: "T" },
+    { value: 1e9, symbol: "B" },
+    { value: 1e6, symbol: "M" },
+    { value: 1e3, symbol: "K" },
+  ];
+
+  for (const unit of units) {
+    if (abs >= unit.value) {
+      const short = (abs / unit.value).toFixed(2).replace(/\.?0+$/, "");
+      return `${sign}${short}${unit.symbol}`;
+    }
+  }
+
   return `${sign}${Math.round(abs).toLocaleString("fr-FR")}`;
+}
+
+function tryReadBankDB(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && parsed.users ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadVaultXBankDB() {
+  const main = tryReadBankDB(BANK_DB_FILE);
+  if (main) return main;
+
+  const bak = tryReadBankDB(BANK_BAK_FILE);
+  if (bak) return bak;
+
+  try {
+    if (fs.existsSync(BANK_SNAP_DIR)) {
+      const files = fs
+        .readdirSync(BANK_SNAP_DIR)
+        .filter((f) => f.startsWith("db_") && f.endsWith(".json"))
+        .sort()
+        .reverse();
+      for (const f of files) {
+        const snap = tryReadBankDB(path.join(BANK_SNAP_DIR, f));
+        if (snap) return snap;
+      }
+    }
+  } catch {}
+
+  return { users: {} };
+}
+
+function readVaultXBankBalance(uid, userDoc = null) {
+  const db = loadVaultXBankDB();
+  const acc = db.users?.[String(uid)];
+  if (acc && typeof acc === "object") {
+    const bank = Number(acc.bank || 0);
+    const card = Number(acc.cardBalance || 0);
+    return (Number.isFinite(bank) ? bank : 0) + (Number.isFinite(card) ? card : 0);
+  }
+  const fallback = Number(userDoc?.vaultxBank?.bank ?? userDoc?.pedroBank?.bank ?? 0);
+  return Number.isFinite(fallback) ? fallback : 0;
 }
 
 function truncateText(ctx, text, maxWidth) {
@@ -138,23 +202,17 @@ function drawFallbackAvatar(ctx, cx, cy, radius, name, accent) {
   ctx.restore();
 }
 
-async function resolveAvatar(entry, theme) {
+async function resolveAvatar(entry) {
   if (!canvasReady) return null;
-  if (entry.avatarUrl) {
-    try {
-      const res = await axios.get(entry.avatarUrl, {
-        responseType: "arraybuffer",
-        timeout: 4000,
-      });
-      if (res?.data) {
-        return await loadImage(Buffer.from(res.data));
-      }
-    } catch (_) {}
-  }
+  const urls = [
+    entry.avatarUrl,
+    entry.userID
+      ? `https://graph.facebook.com/${encodeURIComponent(entry.userID)}/picture?width=240&height=240&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`
+      : null,
+  ].filter(Boolean);
 
-  if (entry.userID) {
+  for (const url of urls) {
     try {
-      const url = `https://graph.facebook.com/${encodeURIComponent(entry.userID)}/picture?width=240&height=240&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`;
       const res = await axios.get(url, {
         responseType: "arraybuffer",
         timeout: 4000,
@@ -164,7 +222,6 @@ async function resolveAvatar(entry, theme) {
       }
     } catch (_) {}
   }
-
   return null;
 }
 
@@ -243,21 +300,18 @@ async function generateLeaderboardImage({ title, subtitle, entries, themeKey }) 
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d");
 
-  // Fond dégradé
   const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
   bgGrad.addColorStop(0, theme.bgTop);
   bgGrad.addColorStop(1, theme.bgBottom);
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // Lueur supérieure douce
   const glowGrad = ctx.createRadialGradient(width / 2, 40, 20, width / 2, 40, 520);
   glowGrad.addColorStop(0, theme.accentSoft);
   glowGrad.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = glowGrad;
   ctx.fillRect(0, 0, width, 420);
 
-  // En-tête
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = theme.accent;
@@ -272,16 +326,14 @@ async function generateLeaderboardImage({ title, subtitle, entries, themeKey }) 
     114
   );
 
-  // Charger les avatars en parallèle
   const avatarMap = new Map();
   await Promise.all(
     sorted.map(async (entry) => {
-      const img = await resolveAvatar(entry, theme);
+      const img = await resolveAvatar(entry);
       avatarMap.set(entry.userID, img);
     })
   );
 
-  // Podium Top 3 (#2 gauche, #1 centre, #3 droite)
   if (top3.length > 0) {
     const slots = [
       top3[1] ? { entry: top3[1], rank: 2, badge: "🥈 #2", cx: width * 0.23, cy: 285, r: 48, ring: "#CBD5E1" } : null,
@@ -306,15 +358,7 @@ async function generateLeaderboardImage({ title, subtitle, entries, themeKey }) 
       ctx.font = "bold 20px sans-serif";
       ctx.fillText(slot.badge, slot.cx, cardY + 26);
 
-      drawAvatar(
-        ctx,
-        avatarMap.get(slot.entry.userID),
-        slot.cx,
-        cardY + 86,
-        slot.r,
-        slot.entry.name,
-        slot.ring
-      );
+      drawAvatar(ctx, avatarMap.get(slot.entry.userID), slot.cx, cardY + 86, slot.r, slot.entry.name, slot.ring);
 
       const nameY = cardY + slot.r * 2 + 56;
       ctx.fillStyle = theme.textMain;
@@ -329,7 +373,6 @@ async function generateLeaderboardImage({ title, subtitle, entries, themeKey }) 
     }
   }
 
-  // Lignes #4 à #10
   let yCursor = headerHeight + podiumHeight + 8;
   for (let i = 0; i < runnersUp.length; i++) {
     const entry = runnersUp[i];
@@ -367,7 +410,6 @@ async function generateLeaderboardImage({ title, subtitle, entries, themeKey }) 
     yCursor += rowHeight + rowGap;
   }
 
-  // Pied de page
   ctx.textAlign = "center";
   ctx.fillStyle = theme.textMuted;
   ctx.font = "normal 16px sans-serif";
@@ -383,44 +425,54 @@ async function generateLeaderboardImage({ title, subtitle, entries, themeKey }) 
 async function collectEntries({ event, usersData, threadsData }) {
   const entries = [];
   const threadID = event?.threadID;
+  const bankDB = loadVaultXBankDB();
 
   let memberIDs = Array.isArray(event?.participantIDs) ? [...event.participantIDs] : [];
   if (memberIDs.length === 0 && threadsData && threadID) {
     try {
       const threadInfo = await threadsData.get(threadID);
-      if (Array.isArray(threadInfo?.participantIDs)) {
-        memberIDs = threadInfo.participantIDs;
-      } else if (Array.isArray(threadInfo?.members)) {
+      if (Array.isArray(threadInfo?.participantIDs)) memberIDs = threadInfo.participantIDs;
+      else if (Array.isArray(threadInfo?.members)) {
         memberIDs = threadInfo.members.map((m) => m.userID || m.id).filter(Boolean);
       }
     } catch (_) {}
   }
 
   const uniqueIDs = [...new Set(memberIDs.map(String))].filter(Boolean).slice(0, 30);
+  const seen = new Set();
 
   if (usersData && uniqueIDs.length > 0) {
     await Promise.all(
       uniqueIDs.map(async (uid) => {
         try {
           const user = await usersData.get(uid);
-          const rawScore =
-            user?.money ??
-            user?.balance ??
-            user?.coins ??
-            user?.exp ??
-            user?.data?.money ??
-            0;
+          const wallet =
+            Number(
+              user?.money ?? user?.balance ?? user?.coins ?? user?.exp ?? user?.data?.money ?? 0
+            ) || 0;
+          const bank = readVaultXBankBalance(uid, user);
+          seen.add(uid);
           entries.push({
             userID: uid,
             name: user?.name || `Membre ${uid.slice(-4)}`,
-            score: Number(rawScore) || 0,
+            score: wallet + bank,
           });
         } catch (_) {}
       })
     );
   }
 
-  // Repli si aucun score trouvé (ex. test hors base)
+  if (entries.length === 0) {
+    for (const uid of Object.keys(bankDB.users || {})) {
+      if (seen.has(String(uid))) continue;
+      entries.push({
+        userID: String(uid),
+        name: `Membre ${String(uid).slice(-4)}`,
+        score: readVaultXBankBalance(uid),
+      });
+    }
+  }
+
   if (entries.length === 0 || entries.every((e) => e.score <= 0)) {
     return [
       { userID: "1", name: "Souverain", score: 1250000 },
@@ -484,9 +536,9 @@ async function runCommand({ event, message, args = [], usersData, threadsData })
 module.exports = {
   config: {
     name: "top",
-    aliases: ["classement", "lb", "leaderboard"],
-    version: "2.0.0",
-    author: "Custom",
+    aliases: ["classement","leaderboard"],
+    version: "2.1.0",
+    author: "pedro",
     countDown: 5,
     role: 0,
     category: "economy",
@@ -498,4 +550,3 @@ module.exports = {
   onRun: runCommand,
   run: runCommand,
 };
-      
