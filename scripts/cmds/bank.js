@@ -34,7 +34,6 @@ const ASSET_FILES = {
 
 fs.mkdirSync(ASSETS_DIR, { recursive: true });
 fs.mkdirSync(SNAP_DIR, { recursive: true });
-
 const userLocks = new Map();
 async function withUserLock(senderID, fn) {
   const key = String(senderID);
@@ -45,6 +44,7 @@ async function withUserLock(senderID, fn) {
     if (userLocks.get(key) === next) userLocks.delete(key);
   }
 }
+
 function getInitialMarkets() {
   return {
     poles: {
@@ -209,6 +209,7 @@ async function setWalletMoney(usersData, senderID, amount) {
   }
   await usersData.set(senderID, { ...cur, money: clamped });
 }
+
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -221,67 +222,444 @@ async function safeLoadAsset(assetPath) {
   try { if (assetPath && fs.existsSync(assetPath)) return await loadImage(assetPath); } catch {}
   return null;
 }
+function drawGalaxyBg(ctx, w, h, seed = 1) {
+  const base = ctx.createLinearGradient(0, 0, w, h);
+  base.addColorStop(0, "#050712");
+  base.addColorStop(0.5, "#110d29");
+  base.addColorStop(1, "#060b18");
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, w, h);
+
+  const clouds = [
+    { x: w * 0.22, y: h * 0.35, r: Math.max(w, h) * 0.45, c: "rgba(139, 92, 246, 0.26)" },
+    { x: w * 0.78, y: h * 0.65, r: Math.max(w, h) * 0.42, c: "rgba(14, 165, 233, 0.20)" },
+    { x: w * 0.55, y: h * 0.20, r: Math.max(w, h) * 0.30, c: "rgba(230, 198, 101, 0.14)" }
+  ];
+  for (const cl of clouds) {
+    const g = ctx.createRadialGradient(cl.x, cl.y, 10, cl.x, cl.y, cl.r);
+    g.addColorStop(0, cl.c);
+    g.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  let s = seed * 9301 + 49297;
+  const rand = () => {
+    s = (s * 9301 + 49297) % 233280;
+    return s / 233280;
+  };
+  const count = Math.floor((w * h) / 2400);
+  for (let i = 0; i < count; i++) {
+    const x = rand() * w;
+    const y = rand() * h;
+    const r = rand() < 0.12 ? 2.1 : rand() * 1.3 + 0.4;
+    ctx.fillStyle = rand() < 0.22 ? "rgba(249, 231, 159, 0.88)" : `rgba(255,255,255,${(0.35 + rand() * 0.65).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
 
 async function renderBannerImage() {
-  if (await safeLoadAsset(ASSET_FILES.banner)) return ASSET_FILES.banner;
   const canvas = createCanvas(1024, 340);
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#0b101b"; ctx.fillRect(0, 0, 1024, 340);
-  ctx.fillStyle = "#e6c665"; ctx.font = "bold 54px sans-serif"; ctx.fillText("VAULTX BANK", 64, 165);
-  ctx.fillStyle = "#cbd5e1"; ctx.font = "600 22px sans-serif"; ctx.fillText("PRIVATE BANKING • ANTI-RESET", 64, 215);
+
+  drawGalaxyBg(ctx, 1024, 340, 21);
+
+  ctx.fillStyle = "#0b1020";
+  ctx.fillRect(40, 80, 140, 260);
+  ctx.fillRect(840, 60, 160, 280);
+  ctx.fillStyle = "#1e293b";
+  for (let y = 100; y < 320; y += 26) {
+    for (let x = 55; x < 165; x += 24) ctx.fillRect(x, y, 14, 16);
+    for (let x = 858; x < 980; x += 24) ctx.fillRect(x, y, 14, 16);
+  }
+
+  const bldgX = 160, bldgW = 704, bldgY = 20, bldgH = 320;
+  const glass = ctx.createLinearGradient(bldgX, bldgY, bldgX + bldgW, bldgH);
+  glass.addColorStop(0, "rgba(15, 23, 42, 0.92)");
+  glass.addColorStop(0.5, "rgba(30, 41, 59, 0.85)");
+  glass.addColorStop(1, "rgba(9, 13, 22, 0.95)");
+  ctx.fillStyle = glass;
+  ctx.fillRect(bldgX, bldgY, bldgW, bldgH);
+
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+  ctx.lineWidth = 2;
+  for (let x = bldgX; x <= bldgX + bldgW; x += 44) {
+    ctx.beginPath(); ctx.moveTo(x, bldgY); ctx.lineTo(x, bldgY + bldgH); ctx.stroke();
+  }
+  for (let y = bldgY; y <= bldgY + bldgH; y += 44) {
+    ctx.beginPath(); ctx.moveTo(bldgX, y); ctx.lineTo(bldgX + bldgW, y); ctx.stroke();
+  }
+
+  ctx.fillStyle = "#090d16";
+  ctx.fillRect(210, 95, 604, 110);
+  ctx.strokeStyle = "#d4af37";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(210, 95, 604, 110);
+
+  ctx.save();
+  ctx.translate(295, 150);
+  ctx.strokeStyle = "#e6c665";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(-26, -24); ctx.lineTo(0, 26); ctx.lineTo(26, -24);
+  ctx.stroke();
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(-14, -24); ctx.lineTo(0, 4); ctx.lineTo(14, -24);
+  ctx.stroke();
+  ctx.restore();
+
+  const goldTxt = ctx.createLinearGradient(0, 120, 0, 180);
+  goldTxt.addColorStop(0, "#f9e79f");
+  goldTxt.addColorStop(0.5, "#d4af37");
+  goldTxt.addColorStop(1, "#aa8020");
+  ctx.fillStyle = goldTxt;
+  ctx.font = "bold 54px sans-serif";
+  ctx.fillText("VAULTX BANK", 345, 158);
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "600 16px sans-serif";
+  ctx.fillText("PRIVATE BANKING  •  HEADQUARTERS", 348, 186);
+
+  const lobby = ctx.createLinearGradient(0, 205, 0, 325);
+  lobby.addColorStop(0, "rgba(254, 240, 138, 0.25)");
+  lobby.addColorStop(1, "rgba(15, 23, 42, 0.95)");
+  ctx.fillStyle = lobby;
+  ctx.fillRect(260, 205, 504, 120);
+
+  ctx.strokeStyle = "rgba(255,255,255,0.2)";
+  ctx.lineWidth = 2;
+  for (let x = 260; x <= 764; x += 63) {
+    ctx.beginPath(); ctx.moveTo(x, 205); ctx.lineTo(x, 325); ctx.stroke();
+  }
+
+  roundRect(ctx, 352, 230, 320, 32, 4);
+  ctx.fillStyle = "#090d16";
+  ctx.fill();
+  ctx.strokeStyle = "#d4af37";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 14px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("VAULTX BANK  •  BIENVENUE  •  WELCOME", 512, 251);
+  ctx.textAlign = "left";
+
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(0, 315, 1024, 25);
+  for (let x = 220; x <= 804; x += 116) {
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillRect(x, 290, 10, 32);
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(x + 2, 290, 3, 32);
+  }
+
   const out = path.join(DATA_DIR, `banner_${Date.now()}.png`);
   fs.writeFileSync(out, canvas.toBuffer("image/png"));
   return out;
 }
-
-async function renderCardImage({ holder, number, expiry, cvv, balance, locked, tag, tagColor = "#16a34a", topup = false }) {
+async function renderCardImage({ holder, number, expiry, cvv, balance, locked, tag, tagColor = "#16a34a" }) {
   const canvas = createCanvas(960, 580);
   const ctx = canvas.getContext("2d");
-  const bgAsset = await safeLoadAsset(topup ? ASSET_FILES.cardTopup : ASSET_FILES.card);
-  if (bgAsset) {
-    ctx.drawImage(bgAsset, 0, 0, 960, 580);
-    ctx.fillStyle = "rgba(9, 12, 18, 0.72)"; roundRect(ctx, 42, 42, 876, 496, 26); ctx.fill();
+
+  drawGalaxyBg(ctx, 960, 580, locked ? 77 : 42);
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
+  ctx.shadowBlur = 45;
+  ctx.shadowOffsetY = 24;
+  roundRect(ctx, 80, 76, 800, 432, 32);
+  ctx.fillStyle = "#090d16";
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  roundRect(ctx, 80, 76, 800, 432, 32);
+  ctx.clip();
+
+  const cardGrad = ctx.createLinearGradient(80, 76, 880, 508);
+  if (locked) {
+    cardGrad.addColorStop(0, "rgba(69, 14, 24, 0.95)");
+    cardGrad.addColorStop(0.5, "rgba(24, 8, 14, 0.96)");
+    cardGrad.addColorStop(1, "rgba(52, 12, 24, 0.95)");
   } else {
-    ctx.fillStyle = "#0b101b"; ctx.fillRect(0, 0, 960, 580);
+    cardGrad.addColorStop(0, "rgba(20, 24, 48, 0.94)");
+    cardGrad.addColorStop(0.5, "rgba(10, 14, 28, 0.96)");
+    cardGrad.addColorStop(1, "rgba(34, 21, 58, 0.94)");
   }
-  roundRect(ctx, 80, 72, 800, 436, 32);
-  ctx.fillStyle = locked ? "rgba(45, 23, 28, 0.92)" : "rgba(18, 24, 38, 0.92)"; ctx.fill();
-  ctx.strokeStyle = locked ? "#f87171" : "#e6c665"; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.fillStyle = locked ? "#f87171" : "#e6c665"; ctx.font = "bold 34px sans-serif"; ctx.fillText("VAULTX BANK", 128, 140);
-  ctx.textAlign = "right"; ctx.fillStyle = "#94a3b8"; ctx.font = "600 14px sans-serif"; ctx.fillText("SOLDE CARTE", 832, 128);
-  ctx.fillStyle = "#ffffff"; ctx.font = "bold 34px sans-serif"; ctx.fillText(`$${fmt(balance)}`, 832, 166);
-  ctx.textAlign = "left"; ctx.fillStyle = "#f8fafc"; ctx.font = "bold 40px monospace"; ctx.fillText(number, 128, 358);
-  ctx.fillStyle = "#ffffff"; ctx.font = "bold 22px sans-serif";
-  ctx.fillText(String(holder).toUpperCase().slice(0, 22), 128, 458); ctx.fillText(expiry, 500, 458); ctx.fillText(String(cvv), 640, 458);
+  ctx.fillStyle = cardGrad;
+  ctx.fillRect(80, 76, 800, 432);
+
+  const pts = [
+    [520, 140], [595, 185], [665, 150], [730, 215], [610, 255], [540, 315]
+  ];
+  ctx.strokeStyle = locked ? "rgba(248, 113, 113, 0.25)" : "rgba(230, 198, 101, 0.22)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.stroke();
+  for (const [x, y] of pts) {
+    ctx.fillStyle = locked ? "#fca5a5" : "#f9e79f";
+    ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  const sheen = ctx.createLinearGradient(140, 76, 820, 508);
+  sheen.addColorStop(0, "rgba(255,255,255,0)");
+  sheen.addColorStop(0.48, "rgba(255,255,255,0.08)");
+  sheen.addColorStop(0.55, "rgba(255,255,255,0.01)");
+  sheen.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = sheen;
+  ctx.fillRect(80, 76, 800, 432);
+  ctx.restore();
+
+  const borderGrad = ctx.createLinearGradient(80, 76, 880, 508);
+  if (locked) {
+    borderGrad.addColorStop(0, "#fca5a5");
+    borderGrad.addColorStop(0.5, "#dc2626");
+    borderGrad.addColorStop(1, "#7f1d1d");
+  } else {
+    borderGrad.addColorStop(0, "#f9e79f");
+    borderGrad.addColorStop(0.4, "#d4af37");
+    borderGrad.addColorStop(0.75, "#8a6d1c");
+    borderGrad.addColorStop(1, "#f3e5ab");
+  }
+  roundRect(ctx, 80, 76, 800, 432, 32);
+  ctx.strokeStyle = borderGrad;
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+
+  ctx.fillStyle = borderGrad;
+  ctx.font = "bold 30px sans-serif";
+  ctx.fillText("VAULTX", 132, 142);
+  ctx.font = "600 16px sans-serif";
+  ctx.fillStyle = locked ? "#fca5a5" : "#e6c665";
+  ctx.fillText("BANK • GALACTIC EDITION", 132, 166);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "600 13px sans-serif";
+  ctx.fillText("SOLDE DISPONIBLE", 832, 132);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 32px sans-serif";
+  ctx.fillText(`$${fmt(balance)}`, 832, 168);
+  ctx.textAlign = "left";
+
+  const chipGrad = ctx.createLinearGradient(132, 214, 218, 280);
+  chipGrad.addColorStop(0, "#f9e79f");
+  chipGrad.addColorStop(0.5, "#d4af37");
+  chipGrad.addColorStop(1, "#9a741c");
+  roundRect(ctx, 132, 214, 86, 66, 10);
+  ctx.fillStyle = chipGrad;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(0,0,0,0.45)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(132, 236); ctx.lineTo(218, 236);
+  ctx.moveTo(132, 258); ctx.lineTo(218, 258);
+  ctx.moveTo(160, 214); ctx.lineTo(160, 280);
+  ctx.moveTo(190, 214); ctx.lineTo(190, 280);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(230, 198, 101, 0.9)";
+  ctx.lineWidth = 3;
+  for (let r = 10; r <= 26; r += 8) {
+    ctx.beginPath();
+    ctx.arc(242, 247, r, -Math.PI / 4, Math.PI / 4);
+    ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.9)";
+  ctx.shadowBlur = 5;
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 40px monospace";
+  ctx.fillText(number, 132, 356);
+  ctx.restore();
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "600 11px sans-serif";
+  ctx.fillText("TITULAIRE", 132, 422);
+  ctx.fillText("VALID THRU", 470, 422);
+  ctx.fillText("CVV", 590, 422);
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 22px sans-serif";
+  ctx.fillText(String(holder).toUpperCase().slice(0, 22), 132, 452);
+  ctx.font = "bold 21px monospace";
+  ctx.fillText(expiry, 470, 452);
+  ctx.fillText(String(cvv), 590, 452);
+
+  ctx.strokeStyle = "#f0d27a";
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(766, 430, 26, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(798, 430, 26, 0, Math.PI * 2); ctx.stroke();
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "600 11px sans-serif";
+  ctx.fillText("PRIVATE BANKING • WORLD ELITE", 832, 482);
+  ctx.textAlign = "left";
+
   if (tag) {
-    roundRect(ctx, 280, 36, 400, 46, 23); ctx.fillStyle = tagColor; ctx.fill();
-    ctx.textAlign = "center"; ctx.fillStyle = "#ffffff"; ctx.font = "bold 20px sans-serif"; ctx.fillText(tag, 480, 66); ctx.textAlign = "left";
+    roundRect(ctx, 290, 34, 380, 44, 22);
+    ctx.fillStyle = tagColor;
+    ctx.fill();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 18px sans-serif";
+    ctx.fillText(tag, 480, 62);
+    ctx.textAlign = "left";
   }
+
   const out = path.join(DATA_DIR, `card_${Date.now()}_${Math.floor(Math.random() * 1000)}.png`);
   fs.writeFileSync(out, canvas.toBuffer("image/png"));
   return out;
 }
-
 async function renderReceiptImage({ title, holder, amount, fee, walletAfter, bankAfter, refId, positive }) {
   const canvas = createCanvas(760, 560);
   const ctx = canvas.getContext("2d");
-  const asset = await safeLoadAsset(ASSET_FILES.receipt);
-  if (asset) { ctx.drawImage(asset, 0, 0, 760, 560); ctx.fillStyle = "rgba(10, 14, 22, 0.84)"; ctx.fillRect(0, 0, 760, 560); }
-  else { ctx.fillStyle = "#080b11"; ctx.fillRect(0, 0, 760, 560); }
-  roundRect(ctx, 50, 40, 660, 480, 22); ctx.fillStyle = "#121824"; ctx.fill();
-  ctx.strokeStyle = positive ? "#22c55e" : "#f59e0b"; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.fillStyle = positive ? "#22c55e" : "#f59e0b"; ctx.font = "bold 28px sans-serif"; ctx.fillText("VAULTX BANK", 90, 102);
-  ctx.textAlign = "right"; ctx.fillStyle = "#94a3b8"; ctx.font = "600 15px monospace"; ctx.fillText(`REF: ${refId}`, 670, 96);
-  ctx.textAlign = "left"; ctx.fillStyle = "#ffffff"; ctx.font = "bold 24px sans-serif"; ctx.fillText(title, 90, 148);
-  ctx.fillStyle = positive ? "#4ade80" : "#fbbf24"; ctx.font = "bold 46px sans-serif"; ctx.fillText(`${positive ? "+" : "-"} $${fmt(amount)}`, 90, 250);
-  const lines = [["Titulaire", holder], ["Frais", fee > 0 ? `$${fmt(fee)}` : "$0"], ["Portefeuille", `$${fmt(walletAfter)}`], ["Banque", `$${fmt(bankAfter)}`]];
+
+  drawGalaxyBg(ctx, 760, 560, positive ? 12 : 99);
+
+  roundRect(ctx, 50, 40, 660, 480, 22);
+  ctx.fillStyle = "rgba(18, 24, 42, 0.92)";
+  ctx.fill();
+  ctx.strokeStyle = positive ? "#22c55e" : "#f59e0b";
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.fillStyle = positive ? "#22c55e" : "#f59e0b";
+  ctx.font = "bold 28px sans-serif";
+  ctx.fillText("VAULTX BANK", 90, 102);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "600 15px monospace";
+  ctx.fillText(`REF: ${refId}`, 670, 96);
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 24px sans-serif";
+  ctx.fillText(title, 90, 148);
+
+  ctx.fillStyle = positive ? "#4ade80" : "#fbbf24";
+  ctx.font = "bold 46px sans-serif";
+  ctx.fillText(`${positive ? "+" : "-"} $${fmt(amount)}`, 90, 250);
+
+  const lines = [
+    ["Titulaire", holder],
+    ["Frais", fee > 0 ? `$${fmt(fee)}` : "$0"],
+    ["Portefeuille", `$${fmt(walletAfter)}`],
+    ["Banque", `$${fmt(bankAfter)}`]
+  ];
   let y = 325;
   for (const [k, v] of lines) {
-    ctx.fillStyle = "#94a3b8"; ctx.font = "500 19px sans-serif"; ctx.fillText(k, 90, y);
-    ctx.textAlign = "right"; ctx.fillStyle = "#f8fafc"; ctx.font = "bold 19px sans-serif"; ctx.fillText(String(v), 670, y);
-    ctx.textAlign = "left"; y += 42;
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "500 19px sans-serif";
+    ctx.fillText(k, 90, y);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 19px sans-serif";
+    ctx.fillText(String(v), 670, y);
+    ctx.textAlign = "left";
+    y += 42;
   }
+
   const out = path.join(DATA_DIR, `rcpt_${Date.now()}_${Math.floor(Math.random() * 1000)}.png`);
+  fs.writeFileSync(out, canvas.toBuffer("image/png"));
+  return out;
+}
+
+async function renderTopImage(list) {
+  const W = 900, H = 1080;
+  const canvas = createCanvas(W, H);
+  const ctx = canvas.getContext("2d");
+
+  drawGalaxyBg(ctx, W, H, 108);
+
+  roundRect(ctx, 90, 44, 720, 118, 18);
+  ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+  ctx.fill();
+  ctx.strokeStyle = "#d4af37";
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#f9e79f";
+  ctx.font = "bold 40px sans-serif";
+  ctx.fillText("CLASSEMENT GÉNÉRAL", W / 2, 102);
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "600 18px sans-serif";
+  ctx.fillText("VAULTX BANK  •  GALACTIC TOP 10", W / 2, 136);
+
+  const podium = [
+    { idx: 1, x: 70,  y: 210, w: 230, h: 200, color: "#cbd5e1", badge: "2" },
+    { idx: 0, x: 325, y: 185, w: 250, h: 225, color: "#f9e79f", badge: "1" },
+    { idx: 2, x: 600, y: 210, w: 230, h: 200, color: "#f59e0b", badge: "3" }
+  ];
+  for (const p of podium) {
+    const item = list[p.idx];
+    if (!item) continue;
+    roundRect(ctx, p.x, p.y, p.w, p.h, 20);
+    ctx.fillStyle = "rgba(18, 24, 48, 0.88)";
+    ctx.fill();
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(p.x + p.w / 2, p.y + 62, 34, 0, Math.PI * 2);
+    ctx.fillStyle = p.color;
+    ctx.fill();
+    ctx.fillStyle = "#090d16";
+    ctx.font = "bold 32px sans-serif";
+    ctx.fillText(p.badge, p.x + p.w / 2, p.y + 73);
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText(`${p.idx + 1}. ${String(item.name).slice(0, 14).toUpperCase()}`, p.x + p.w / 2, p.y + 132);
+    ctx.fillStyle = p.color;
+    ctx.font = "bold 26px sans-serif";
+    ctx.fillText(`$${fmt(item.total)}`, p.x + p.w / 2, p.y + 174);
+  }
+
+  let y = 445;
+  for (let i = 3; i < Math.min(10, list.length); i++) {
+    const item = list[i];
+    roundRect(ctx, 70, y, 760, 68, 16);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.84)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#e6c665";
+    ctx.font = "bold 22px sans-serif";
+    ctx.fillText(`#${i + 1}`, 102, y + 42);
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 22px sans-serif";
+    ctx.fillText(String(item.name).slice(0, 26).toUpperCase(), 170, y + 42);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#f9e79f";
+    ctx.font = "bold 24px sans-serif";
+    ctx.fillText(`$${fmt(item.total)}`, 800, y + 42);
+    y += 80;
+  }
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "600 14px sans-serif";
+  ctx.fillText("MISE À JOUR EN TEMPS RÉEL  •  ANTI-RESET SYSTEM", W / 2, 1044);
+  ctx.textAlign = "left";
+
+  const out = path.join(DATA_DIR, `top_${Date.now()}.png`);
   fs.writeFileSync(out, canvas.toBuffer("image/png"));
   return out;
 }
@@ -294,7 +672,6 @@ async function replySafeImg(message, body, filePath, deleteAfter = true) {
 const handlers = {
   help: async (message, usersData, senderID) => {
     const u = await getWalletUser(usersData, senderID);
-    const db = readFreshDB();
     const bannerPath = await renderBannerImage();
     await replySafeImg(message, `🏦 | ${BANK_NAME}`, bannerPath, !bannerPath.startsWith(ASSETS_DIR));
     const txt = [
@@ -379,7 +756,8 @@ const handlers = {
     if (!res.ok) return message.reply(`${HEADER}\n\n⏳ ${s(`Encore ${res.wait}h.`)}`);
     return message.reply(`${HEADER}\n\n💰 ${s(`+$${fmt(res.gain)} (Solde : $${fmt(res.bank)})`)}`);
   },
-    card: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
+
+  card: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
     const action = (args[1] || "info").toLowerCase(), amount = parseInt(args[2], 10);
     const u = await getWalletUser(usersData, senderID);
     if (action === "create") {
@@ -408,7 +786,7 @@ const handlers = {
       if (!Number.isFinite(amount) || amount <= 0 || u.money < amount) return message.reply(`${HEADER}\n\n❌ ${s("Montant invalide ou fonds insuffisants.")}`);
       const a = await runWithDB((db) => { const acc = getAccount(db, senderID); acc.cardBalance += amount; logTx(acc, "card_in", s("Recharge carte"), amount); return acc; });
       await setWalletMoney(usersData, senderID, u.money - amount);
-      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: `+ $${fmt(amount)} RECHARGÉ`, topup: true });
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: `+ $${fmt(amount)} RECHARGÉ`, tagColor: "#0ea5e9" });
       return replySafeImg(message, `${HEADER}\n\n✅ ${s(`Carte rechargée de $${fmt(amount)}.`)}`, img, true);
     }
     if (action === "withdraw") {
@@ -418,7 +796,7 @@ const handlers = {
       try { a = await runWithDB((db) => { const acc = getAccount(db, senderID); if (acc.cardBalance < need) throw new Error("LOW"); acc.cardBalance -= need; logTx(acc, "card_out", s("Retrait carte"), amount); return acc; }); }
       catch (e) { if (e.message === "LOW") return message.reply(`${HEADER}\n\n❌ ${s(`Requis : $${fmt(need)}.`)}`); throw e; }
       await setWalletMoney(usersData, senderID, u.money + amount);
-      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: `- $${fmt(amount)} RETIRÉ`, tagColor: "#d97706", topup: true });
+      const img = await renderCardImage({ holder: u.name, number: a.card.number, expiry: a.card.expiry, cvv: a.card.cvv, balance: a.cardBalance, locked: Boolean(a.card.locked), tag: `- $${fmt(amount)} RETIRÉ`, tagColor: "#d97706" });
       return replySafeImg(message, `${HEADER}\n\n✅ ${s(`Retrait carte de $${fmt(amount)}.`)}`, img, true);
     }
     return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank card <create/info/lock/deposit/withdraw>")}`);
@@ -466,7 +844,8 @@ const handlers = {
       return message.reply(`${HEADER}\n\n✅ ${s(`${action === "buy" ? "Achat" : "Vente"} ${qty} ${code} ($${fmt(amount)}).`)}`);
     } catch (e) { return message.reply(`${HEADER}\n\n❌ ${s(e.message === "LOW" ? "Solde insuffisant." : e.message === "NO_QTY" ? "Jetons insuffisants." : "Action invalide.")}`); }
   },
-    history: async (message, senderID) => {
+
+  history: async (message, senderID) => {
     const acc = getAccount(readFreshDB(), senderID);
     if (!acc.history.length) return message.reply(`${HEADER}\n\n📭 ${s("Aucune transaction.")}`);
     let msg = `${HEADER}\n\n📋 ${s("HISTORIQUE")}\n━━━━━━━━━━`;
@@ -476,13 +855,16 @@ const handlers = {
 
   top: async (message, api) => {
     const db = readFreshDB();
-    const list = Object.entries(db.users).map(([id, a]) => ({ id, total: (a.bank || 0) + (a.cardBalance || 0) })).sort((a, b) => b.total - a.total).slice(0, 10);
-    if (!list.length) return message.reply(`${HEADER}\n\n📭 ${s("Aucun compte.")}`);
+    const rawList = Object.entries(db.users)
+      .map(([id, a]) => ({ id, total: (a.bank || 0) + (a.cardBalance || 0) }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 10);
+    if (!rawList.length) return message.reply(`${HEADER}\n\n📭 ${s("Aucun compte.")}`);
     let infos = {};
-    try { if (api?.getUserInfo) infos = (await api.getUserInfo(list.map((x) => x.id))) || {}; } catch {}
-    let msg = `${HEADER}\n\n🏆 ${s("CLASSEMENT")}\n━━━━━━━━━━`;
-    list.forEach((x, i) => { msg += `\n${i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `${i + 1}.`} ${s(infos[x.id]?.name || x.id)} — $${fmt(x.total)}`; });
-    return message.reply(msg);
+    try { if (api?.getUserInfo) infos = (await api.getUserInfo(rawList.map((x) => x.id))) || {}; } catch {}
+    const list = rawList.map((x) => ({ ...x, name: infos[x.id]?.name || x.id }));
+    const topImg = await renderTopImage(list);
+    return replySafeImg(message, `${HEADER}\n\n🏆 ${s("CLASSEMENT GÉNÉRAL")}`, topImg, true);
   },
 
   backup: async (message) => { saveDB(readFreshDB(), { snapshot: true }); return message.reply(`${HEADER}\n\n💾 ${s("Snapshot créé.")}`); },
