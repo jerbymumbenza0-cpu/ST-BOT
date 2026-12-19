@@ -8,6 +8,62 @@ const log = require('./logger/log.js');
 const path = require("path");
 global.File = class File {};
 
+// ──────────────── ECONOMY BOOT GLOBALS (K -> Dc) ──────────────── //
+const ECONOMY_SUFFIX_MAP = {
+  k: 1e3, m: 1e6, b: 1e9, t: 1e12,
+  qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
+  oc: 1e27, no: 1e30, dc: 1e33
+};
+
+const ECONOMY_UNITS = [
+  { value: 1e33, symbol: "Dc" },
+  { value: 1e30, symbol: "No" },
+  { value: 1e27, symbol: "Oc" },
+  { value: 1e24, symbol: "Sp" },
+  { value: 1e21, symbol: "Sx" },
+  { value: 1e18, symbol: "Qi" },
+  { value: 1e15, symbol: "Qa" },
+  { value: 1e12, symbol: "T" },
+  { value: 1e9,  symbol: "B" },
+  { value: 1e6,  symbol: "M" },
+  { value: 1e3,  symbol: "K" }
+];
+
+function bootParseAmount(raw) {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+  const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
+  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,2})$/);
+  if (!match) return NaN;
+  const value = Number(match[1]);
+  const suffix = match[2].toLowerCase();
+  if (!Number.isFinite(value)) return NaN;
+  if (!suffix) return value;
+  const mult = ECONOMY_SUFFIX_MAP[suffix];
+  return mult ? value * mult : NaN;
+}
+
+function bootFormatMoney(value, { includeSmall = true } = {}) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "0";
+  const sign = num < 0 ? "-" : "";
+  const abs = Math.abs(num);
+  const regionCode = global.GoatBot?.config?.language || "fr-FR";
+
+  for (const unit of ECONOMY_UNITS) {
+    if (!includeSmall && (unit.symbol === "K" || unit.symbol === "M")) continue;
+    if (abs >= unit.value) {
+      const short = (abs / unit.value).toFixed(2).replace(/\.?0+$/, "");
+      return `${sign}${short}${unit.symbol}`;
+    }
+  }
+  return `${sign}${Math.round(abs).toLocaleString(regionCode)}`;
+}
+
+global.ECONOMY_SUFFIX_MAP = Object.freeze({ ...ECONOMY_SUFFIX_MAP });
+global.ECONOMY_UNITS = Object.freeze([...ECONOMY_UNITS]);
+global.parseAmount = global.parseAmount || bootParseAmount;
+global.formatMoney = global.formatMoney || bootFormatMoney;
+
 function validJSON(pathDir) {
   if (!fs.existsSync(pathDir))
     throw new Error(`File "${pathDir}" not found`);
@@ -104,7 +160,12 @@ global.client = {
 };
 
 const utils = require("./utils.js");
-global.utils = utils;
+global.utils = Object.assign(utils, {
+  ECONOMY_SUFFIX_MAP: global.ECONOMY_SUFFIX_MAP,
+  ECONOMY_UNITS: global.ECONOMY_UNITS,
+  parseAmount: global.parseAmount,
+  formatMoney: global.formatMoney
+});
 const { colors } = utils;
 global.GoatBot.stagent = require("./bot/stagent.js");
 global.stagent = global.GoatBot.stagent;
@@ -251,5 +312,4 @@ function compareVersion(version1, version2) {
       return -1;
   }
   return 0;
-  }
-                              
+}
