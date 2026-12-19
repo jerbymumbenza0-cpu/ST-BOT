@@ -16,16 +16,21 @@ const { configCommands } = GoatBot;
 
 const ECONOMY_CATEGORIES = new Set(["economy", "bank", "vaultx", "game", "games"]);
 const ECONOMY_SUFFIX_MAP = {
-        k: 1e3, m: 1e6, b: 1e9, t: 1e12,
+        k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
         qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
-        oc: 1e27, no: 1e30, dc: 1e33
+        oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
+        dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
+        sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
+        vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
+        qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
+        ocv: 1e87, nov: 1e90, tg: 1e93
 };
 
 function fallbackParseAmount(raw) {
         if (typeof global.parseAmount === "function") return global.parseAmount(raw);
         if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
         const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
-        const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,2})$/);
+        const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,3})$/);
         if (!match) return NaN;
         const val = Number(match[1]);
         const suf = match[2].toLowerCase();
@@ -228,7 +233,7 @@ module.exports = async function (api, threadModel, userModel, dashBoardModel, gl
 
                                 // ──────────── CACHE CONTENT SCRIPT ──────────── //
                                 global.temp.contentScripts[folderModules][file] = contentFile;
-                                                                const command = require(pathCommand);
+                                const command = require(pathCommand);
                                 command.location = pathCommand;
                                 const configCommand = command.config;
                                 const commandName = configCommand?.name;
