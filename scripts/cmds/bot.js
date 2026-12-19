@@ -1,32 +1,96 @@
 const MIN_AMOUNT = 1;
-const MAX_AMOUNT = 1_000_000_000;
+const MAX_AMOUNT = 1e93; // 1Tg (10^93)
+
+const ECONOMY_SUFFIX_MAP = {
+  k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
+  q: 1e15,  qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
+  oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
+  dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
+  sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
+  vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
+  qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
+  ocv: 1e87, nov: 1e90, tg: 1e93
+};
+
+const ECONOMY_UNITS = [
+  { value: 1e93, suffix: "Tg" },
+  { value: 1e90, suffix: "Nov" },
+  { value: 1e87, suffix: "Ocv" },
+  { value: 1e84, suffix: "Spv" },
+  { value: 1e81, suffix: "Sxv" },
+  { value: 1e78, suffix: "Qiv" },
+  { value: 1e75, suffix: "Qav" },
+  { value: 1e72, suffix: "Tv" },
+  { value: 1e69, suffix: "Dv" },
+  { value: 1e66, suffix: "Uv" },
+  { value: 1e63, suffix: "Vg" },
+  { value: 1e60, suffix: "Nod" },
+  { value: 1e57, suffix: "Ocd" },
+  { value: 1e54, suffix: "Spd" },
+  { value: 1e51, suffix: "Sxd" },
+  { value: 1e48, suffix: "Qid" },
+  { value: 1e45, suffix: "Qad" },
+  { value: 1e42, suffix: "Td" },
+  { value: 1e39, suffix: "Dd" },
+  { value: 1e36, suffix: "Ud" },
+  { value: 1e33, suffix: "Dc" },
+  { value: 1e30, suffix: "No" },
+  { value: 1e27, suffix: "Oc" },
+  { value: 1e24, suffix: "Sp" },
+  { value: 1e21, suffix: "Sx" },
+  { value: 1e18, suffix: "Qi" },
+  { value: 1e15, suffix: "Qa" },
+  { value: 1e12, suffix: "T" },
+  { value: 1e9,  suffix: "B" },
+  { value: 1e6,  suffix: "M" },
+  { value: 1e3,  suffix: "K" }
+];
 
 function formatMoney(amount) {
   if (isNaN(amount) || amount === null || amount === undefined) return "0$";
   amount = Number(amount);
   if (!isFinite(amount)) return amount > 0 ? "∞$" : "-∞$";
-  const scales = [
-    { value: 1e18, suffix: "Qi" }, { value: 1e15, suffix: "Qa" },
-    { value: 1e12, suffix: "T" },  { value: 1e9, suffix: "B" },
-    { value: 1e6, suffix: "M" },  { value: 1e3, suffix: "K" }
-  ];
-  const scale = scales.find((s) => Math.abs(amount) >= s.value);
-  if (scale) {
-    const scaled = (amount / scale.value).toFixed(2);
-    const clean = scaled.endsWith(".00") ? scaled.slice(0, -3) : scaled;
-    return `${amount < 0 ? "-" : ""}${clean}${scale.suffix}$`;
+
+  if (typeof global.formatMoney === "function") {
+    const formatted = String(global.formatMoney(amount));
+    return formatted.endsWith("$") ? formatted : `${formatted}$`;
   }
-  return `${Math.floor(amount).toLocaleString("en-US")}$`;
+
+  const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
+    ? global.ECONOMY_UNITS.map((u) => ({ value: u.value, suffix: u.suffix || u.symbol }))
+    : ECONOMY_UNITS;
+
+  const sign = amount < 0 ? "-" : "";
+  const abs = Math.abs(amount);
+  const scale = units.find((s) => abs >= s.value);
+  if (scale) {
+    const scaled = (abs / scale.value).toFixed(2);
+    const clean = scaled.endsWith(".00") ? scaled.slice(0, -3) : scaled;
+    return `${sign}${clean}${scale.suffix}$`;
+  }
+  return `${sign}${Math.floor(abs).toLocaleString("en-US")}$`;
 }
 
 function parseAmount(input) {
   if (input === undefined || input === null) return NaN;
   const cleaned = String(input).trim().toLowerCase().replace(/[$€£,\s]/g, "");
-  const match = cleaned.match(/^(\d+(?:\.\d+)?)([kmbtq]?)$/);
+  if (!cleaned) return NaN;
+
+  if (typeof global.parseAmount === "function") {
+    const parsedGlobal = global.parseAmount(cleaned);
+    if (Number.isFinite(parsedGlobal)) return Math.floor(parsedGlobal);
+  }
+
+  const match = cleaned.match(/^(\d+(?:\.\d+)?)(tg|nov|ocv|spv|sxv|qiv|qav|qad|qid|sxd|spd|ocd|nod|qa|qi|sx|sp|oc|no|dc|ud|dd|td|vg|uv|dv|tv|k|m|b|t|q)?$/i);
   if (!match) return NaN;
+
   let value = parseFloat(match[1]);
-  const multipliers = { k: 1e3, m: 1e6, b: 1e9, t: 1e12, q: 1e15 };
-  if (match[2] && multipliers[match[2]]) value *= multipliers[match[2]];
+  const suffix = (match[2] || "").toLowerCase();
+  const suffixMap = global.ECONOMY_SUFFIX_MAP && typeof global.ECONOMY_SUFFIX_MAP === "object"
+    ? { ...ECONOMY_SUFFIX_MAP, ...global.ECONOMY_SUFFIX_MAP }
+    : ECONOMY_SUFFIX_MAP;
+
+  if (suffix && suffixMap[suffix]) value *= suffixMap[suffix];
   return Number.isFinite(value) ? Math.floor(value) : NaN;
 }
 
@@ -83,7 +147,6 @@ async function getAllRecords(store) {
   }
   return [];
 }
-
 function buildMainMenu(p, cmd) {
   return (
     `╔══════════════════════════════╗\n` +
@@ -129,8 +192,8 @@ function buildSubcommandMenu(p, cmd, topic) {
     ungroup: { title: "✅ UNGROUP", desc: "Débannit un groupe (TID ou groupe actuel).", syntax: `${p}${cmd} ungroup [TID]`, examples: [`${p}${cmd} ungroup`, `${p}${cmd} ungroup 987654321012345`] },
     grouplist: { title: "📋 GROUP LIST", desc: "Affiche tous les groupes bannis.", syntax: `${p}${cmd} grouplist`, examples: [`${p}${cmd} grouplist`] },
     checkgroup: { title: "🔎 CHECK GROUP", desc: "Vérifie si un groupe est banni (TID ou groupe actuel).", syntax: `${p}${cmd} checkgroup [TID]`, examples: [`${p}${cmd} checkgroup`, `${p}${cmd} checkgroup 987654321012345`] },
-    addmoney: { title: "💵 ADD MONEY", desc: "Ajoute de l'argent sans limite maximale.", syntax: `${p}${cmd} addmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} addmoney 10t 100084729104`, `${p}${cmd} addmoney 500m`] },
-    setmoney: { title: "💳 SET MONEY", desc: "Définit un solde exact (1$ à 1B).", syntax: `${p}${cmd} setmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} setmoney 5m 100084729104`] },
+    addmoney: { title: "💵 ADD MONEY", desc: "Ajoute de l'argent sans limite maximale.", syntax: `${p}${cmd} addmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} addmoney 10t 100084729104`, `${p}${cmd} addmoney 1tg`] },
+    setmoney: { title: "💳 SET MONEY", desc: "Définit un solde exact (1$ à 1Tg).", syntax: `${p}${cmd} setmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} setmoney 5m 100084729104`, `${p}${cmd} setmoney 1tg`] },
     removemoney: { title: "✂️ REMOVE MONEY", desc: "Retire un montant à un UID (min 0$).", syntax: `${p}${cmd} removemoney <montant> <UID|@mention|reply>`, examples: [`${p}${cmd} removemoney 2m 100084729104`] },
     resetmoney: { title: "🧹 RESET MONEY (0$)", desc: "Remet le solde d'une personne à 0$.", syntax: `${p}${cmd} resetmoney <UID|@mention|reply>`, examples: [`${p}${cmd} resetmoney 100084729104`] }
   };
@@ -149,12 +212,11 @@ function buildSubcommandMenu(p, cmd, topic) {
     `\n└──────────────────────────────`
   );
 }
-
 module.exports = {
   config: {
     name: "bot",
     aliases: ["botmenu", "bctrl"],
-    version: "3.2.0",
+    version: "3.3.0",
     author: "Assistant",
     countDown: 2,
     role: 2,
@@ -270,8 +332,7 @@ module.exports = {
         `▸ Statut : Autorisé`
       );
     }
-
-    if (sub === "add" || sub === "remove") {
+        if (sub === "add" || sub === "remove") {
       const targetID = extractTargetID(event, args.slice(1));
       if (!targetID) return message.reply(`❌ Précisez une cible : \`${activePrefix}${cmdName} ${sub} <@mention|reply|UID>\``);
       const adminList = getAdminArray();
@@ -371,4 +432,3 @@ module.exports = {
     return message.reply(`❌ Option inconnue : \`${sub}\`. Tapez \`${activePrefix}${cmdName} menu\`.`);
   }
 };
-  
