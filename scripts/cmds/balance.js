@@ -2,25 +2,89 @@ const { createCanvas, loadImage } = require("canvas");
 const fs = require("fs");
 const path = require("path");
 
-const PEDROBANK_API = "https://secure-bank-api.vercel.app";
 const TOP_PAGE_SIZE = 10;
 
-async function fetchPedroBankBalance(uid, userDoc) {
-  const localBank = Number(userDoc?.pedroBank?.bank || 0);
+const BANK_ROOT = path.join(__dirname, "cache", "vaultx_bank");
+const BANK_DB_FILE = path.join(BANK_ROOT, "vaultx_bank_db.json");
+const BANK_BAK_FILE = path.join(BANK_ROOT, "vaultx_bank_db.bak.json");
+const BANK_SNAP_DIR = path.join(BANK_ROOT, "snapshots");
+
+function tryReadBankDB(filePath) {
   try {
-    const res = await fetch(`${PEDROBANK_API}/balance/${uid}`, {
-      signal: AbortSignal.timeout(3000)
-    });
-    if (!res.ok) return localBank;
-    const data = await res.json();
-    if (data && data.success && data.data) {
-      const bankVal = Number(data.data.bank ?? 0);
-      return Number.isFinite(bankVal) ? bankVal : localBank;
-    }
-    return localBank;
-  } catch (_) {
-    return localBank;
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && parsed.users ? parsed : null;
+  } catch {
+    return null;
   }
+}
+
+function loadVaultXBankDB() {
+  const main = tryReadBankDB(BANK_DB_FILE);
+  if (main) return main;
+
+  const bak = tryReadBankDB(BANK_BAK_FILE);
+  if (bak) return bak;
+
+  try {
+    if (fs.existsSync(BANK_SNAP_DIR)) {
+      const files = fs
+        .readdirSync(BANK_SNAP_DIR)
+        .filter((f) => f.startsWith("db_") && f.endsWith(".json"))
+        .sort()
+        .reverse();
+      for (const f of files) {
+        const snap = tryReadBankDB(path.join(BANK_SNAP_DIR, f));
+        if (snap) return snap;
+      }
+    }
+  } catch {}
+
+  return { users: {} };
+}
+
+function readVaultXBankBalance(uid, userDoc = null) {
+  const db = loadVaultXBankDB();
+  const acc = db.users?.[String(uid)];
+  if (acc && typeof acc === "object") {
+    const bank = Number(acc.bank || 0);
+    const card = Number(acc.cardBalance || 0);
+    return (Number.isFinite(bank) ? bank : 0) + (Number.isFinite(card) ? card : 0);
+  }
+  const fallback = Number(userDoc?.vaultxBank?.bank ?? userDoc?.pedroBank?.bank ?? 0);
+  return Number.isFinite(fallback) ? fallback : 0;
+}
+
+function formatMoney(amount) {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return "0";
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(n);
+
+  const units = [
+    { value: 1e33, symbol: "Dc" },
+    { value: 1e30, symbol: "No" },
+    { value: 1e27, symbol: "Oc" },
+    { value: 1e24, symbol: "Sp" },
+    { value: 1e21, symbol: "Sx" },
+    { value: 1e18, symbol: "Qi" },
+    { value: 1e15, symbol: "Qa" },
+    { value: 1e12, symbol: "T" },
+    { value: 1e9, symbol: "B" },
+    { value: 1e6, symbol: "M" },
+    { value: 1e3, symbol: "K" }
+  ];
+
+  for (const u of units) {
+    if (abs >= u.value) {
+      const short = (abs / u.value).toFixed(2).replace(/\.?0+$/, "");
+      return `${sign}${short}${u.symbol}`;
+    }
+  }
+
+  return `${sign}${Math.round(abs).toLocaleString("fr-FR")}`;
 }
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
@@ -37,17 +101,16 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
 }
-
 module.exports = {
   config: {
     name: "bal",
     aliases: ["balance", "solde"],
-    version: "3.5.0",
+    version: "4.0.0",
     author: "PEDRI",
     countDown: 5,
     role: 0,
     shortDescription: "Profil bancaire graphique",
-    longDescription: "Solde, banque PedroBank, rang, transferts, classement paginé et récompenses",
+    longDescription: "Solde, banque VaultX Bank, rang, transferts, classement paginé et récompenses",
     category: "economy",
     guide: "{pn} | {pn} @mention | {pn} give @mention montant | {pn} daily | {pn} top [page] | {pn} stats"
   },
@@ -57,36 +120,19 @@ module.exports = {
     const prefix = event.prefix || "!";
     const subCommand = (args[0] || "").toLowerCase();
 
-    const getUser = async (uid) => {
-      return (await usersData.get(String(uid)).catch(() => null)) || {};
-    };
-
-    const getMoney = async (uid) => {
-      const user = await getUser(uid);
-      return Number(user?.money || 0);
-    };
-
-    const setMoney = async (uid, amount) => {
-      await usersData.set(String(uid), Math.max(0, Number(amount) || 0), "money");
-    };
+    const getUser = async (uid) => (await usersData.get(String(uid)).catch(() => null)) || {};
+    const getMoney = async (uid) => Number((await getUser(uid))?.money || 0);
+    const setMoney = async (uid, amount) => usersData.set(String(uid), Math.max(0, Number(amount) || 0), "money");
 
     const getStats = async (uid) => {
-      const user = await getUser(uid);
-      const stats = user?.balStats || {};
-
+      const stats = (await getUser(uid))?.balStats || {};
       return {
         daily: Number(stats.daily || 0),
         sent: Number(stats.sent || 0),
         received: Number(stats.received || 0)
       };
     };
-
-    const setStats = async (uid, stats) => {
-      await usersData.set(String(uid), stats, "balStats");
-    };
-
-    const formatMoney = (amount) =>
-      Math.floor(Number(amount) || 0).toLocaleString("fr-FR");
+    const setStats = async (uid, stats) => usersData.set(String(uid), stats, "balStats");
 
     const getFacebookInfo = async (uid) => {
       try {
@@ -100,30 +146,30 @@ module.exports = {
     };
 
     const getRanking = async (extraBankMap = new Map()) => {
+      const bankDB = loadVaultXBankDB();
       const allUsers = await usersData.getAll().catch(() => []);
       const list = Array.isArray(allUsers) ? allUsers : Object.values(allUsers || {});
+      const seen = new Set();
 
-      return list
-        .map((user) => {
-          const uid = String(user.userID || user.id || "");
-          const money = Number(user.money || 0);
-          const bank = extraBankMap.has(uid)
-            ? Number(extraBankMap.get(uid) || 0)
-            : Number(user?.pedroBank?.bank || 0);
+      const merged = list.map((user) => {
+        const uid = String(user.userID || user.id || "");
+        seen.add(uid);
+        const money = Number(user.money || 0);
+        const bank = extraBankMap.has(uid)
+          ? Number(extraBankMap.get(uid) || 0)
+          : readVaultXBankBalance(uid, user);
+        return { id: uid, money, bank, total: money + bank };
+      });
 
-          return {
-            id: uid,
-            money,
-            bank,
-            total: money + bank
-          };
-        })
-        .sort((a, b) => b.total - a.total);
+      for (const uid of Object.keys(bankDB.users || {})) {
+        if (seen.has(String(uid))) continue;
+        const bank = readVaultXBankBalance(uid);
+        merged.push({ id: String(uid), money: 0, bank, total: bank });
+      }
+
+      return merged.sort((a, b) => b.total - a.total);
     };
 
-    // ==========================================
-    // TRANSFERT
-    // ==========================================
     if (subCommand === "give") {
       let targetID = null;
       let amount = 0;
@@ -163,10 +209,8 @@ module.exports = {
 
       const senderStats = await getStats(senderID);
       const targetStats = await getStats(targetID);
-
       senderStats.sent += amount;
       targetStats.received += received;
-
       await setStats(senderID, senderStats);
       await setStats(targetID, targetStats);
 
@@ -179,9 +223,6 @@ module.exports = {
       );
     }
 
-    // ==========================================
-    // RÉCOMPENSE DAILY
-    // ==========================================
     if (subCommand === "daily") {
       const stats = await getStats(senderID);
       const now = Date.now();
@@ -191,7 +232,6 @@ module.exports = {
         const remaining = oneDay - (now - stats.daily);
         const hours = Math.floor(remaining / 3600000);
         const minutes = Math.floor((remaining % 3600000) / 60000);
-
         return message.reply(
           `🎁 Tu as déjà reçu ta récompense !\nReviens dans ${hours}h ${minutes}min.`
         );
@@ -199,9 +239,7 @@ module.exports = {
 
       const reward = 500;
       const money = await getMoney(senderID);
-
       await setMoney(senderID, money + reward);
-
       stats.daily = now;
       await setStats(senderID, stats);
 
@@ -212,10 +250,15 @@ module.exports = {
       );
     }
 
-    // ==========================================
-    // CLASSEMENT TOP PAGINÉ (1..10, 11..20, 21..30...)
-    // ==========================================
-    if (subCommand === "top") {
+    if (subCommand === "stats") {
+      const stats = await getStats(senderID);
+      return message.reply(
+        `📊 TES STATISTIQUES\n\n` +
+          `💸 Total envoyé : ${formatMoney(stats.sent)} pièces\n` +
+          `💰 Total reçu : ${formatMoney(stats.received)} pièces`
+      );
+    }
+        if (subCommand === "top") {
       const ranking = await getRanking();
       if (!ranking.length) {
         return message.reply("🏆 Aucun joueur enregistré dans le classement pour le moment.");
@@ -251,16 +294,12 @@ module.exports = {
           const actualRank = startRank + idx;
           const info = await getFacebookInfo(item.id);
           const name = info.name || item.id;
-          const avatarUrl =
-            info.thumbSrc ||
-            info.profilePicUrl ||
-            info.profileUrl ||
-            null;
+          const avatarUrl = info.thumbSrc || info.profilePicUrl || info.profileUrl || null;
 
           text +=
             `${actualRank}. ${name}\n` +
             `💰 Argent : ${formatMoney(item.money)}\n` +
-            `🏦 Banque (PedroBank) : ${formatMoney(item.bank)}\n` +
+            `🏦 Banque (VaultX Bank) : ${formatMoney(item.bank)}\n` +
             `💎 Fortune : ${formatMoney(item.total)} pièces\n\n`;
 
           return { ...item, actualRank, name, avatarUrl };
@@ -299,7 +338,7 @@ module.exports = {
       ctx.fillStyle = "#c4ab6a";
       ctx.font = "18px Arial";
       ctx.fillText(
-        `PAGE ${pageNum}/${totalPages} • CLASSEMENT #${startRank} A #${endRank} • PORTEFEUILLE + PEDROBANK`,
+        `PAGE ${pageNum}/${totalPages} • CLASSEMENT #${startRank} A #${endRank} • PORTEFEUILLE + VAULTX BANK`,
         w / 2,
         96
       );
@@ -376,7 +415,7 @@ module.exports = {
         ctx.fillStyle = "#94a3b8";
         ctx.font = "15px Arial";
         ctx.fillText(
-          `Argent : ${formatMoney(entry.money)}  •  PedroBank : ${formatMoney(entry.bank)}`,
+          `Argent : ${formatMoney(entry.money)}  •  VaultX Bank : ${formatMoney(entry.bank)}`,
           rowX + 148,
           ry + 56,
           470
@@ -385,12 +424,7 @@ module.exports = {
         ctx.textAlign = "right";
         ctx.fillStyle = isTop3 ? "#f7dc84" : "#ffffff";
         ctx.font = "bold 22px Arial";
-        ctx.fillText(
-          `${formatMoney(entry.total)} pièces`,
-          rowX + rowW - 22,
-          ry + rowH / 2 + 8,
-          290
-        );
+        ctx.fillText(`${formatMoney(entry.total)} pièces`, rowX + rowW - 22, ry + rowH / 2 + 8, 290);
       }
 
       const buffer = canvas.toBuffer("image/png");
@@ -412,24 +446,8 @@ module.exports = {
           }
         }, 30000);
       }
-        }
-            // ==========================================
-    // STATISTIQUES
-    // ==========================================
-    if (subCommand === "stats") {
-      const stats = await getStats(senderID);
-
-      return message.reply(
-        `📊 TES STATISTIQUES\n\n` +
-          `💸 Total envoyé : ${formatMoney(stats.sent)} pièces\n` +
-          `💰 Total reçu : ${formatMoney(stats.received)} pièces`
-      );
     }
-
-    // ==========================================
-    // IDENTIFICATION DU JOUEUR
-    // ==========================================
-    let targetID = senderID;
+        let targetID = senderID;
 
     if (event.messageReply) {
       targetID = String(event.messageReply.senderID);
@@ -441,7 +459,7 @@ module.exports = {
 
     const user = await getUser(targetID);
     const money = Number(user?.money || 0);
-    const bank = await fetchPedroBankBalance(targetID, user);
+    const bank = readVaultXBankBalance(targetID, user);
     const total = money + bank;
 
     const bankMap = new Map();
@@ -449,20 +467,13 @@ module.exports = {
 
     const fbUser = await getFacebookInfo(targetID);
     const name = fbUser.name || user?.name || "Utilisateur";
-    const avatarUrl =
-      fbUser.thumbSrc ||
-      fbUser.profilePicUrl ||
-      fbUser.profileUrl ||
-      null;
+    const avatarUrl = fbUser.thumbSrc || fbUser.profilePicUrl || fbUser.profileUrl || null;
 
     const ranking = await getRanking(bankMap);
     const rankIndex = ranking.findIndex((item) => String(item.id) === String(targetID));
     const rank = rankIndex === -1 ? "N/A" : rankIndex + 1;
     const totalPlayers = ranking.length;
 
-    // ==========================================
-    // CRÉATION DE LA CARTE
-    // ==========================================
     const w = 1120;
     const h = 800;
     const canvas = createCanvas(w, h);
@@ -487,7 +498,7 @@ module.exports = {
 
     ctx.fillStyle = "#c4ab6a";
     ctx.font = "19px Arial";
-    ctx.fillText("PORTEFEUILLE & COMPTE PEDROBANK", w / 2, 106);
+    ctx.fillText("PORTEFEUILLE & COMPTE VAULTX BANK", w / 2, 106);
 
     ctx.fillStyle = "rgba(214, 170, 56, 0.45)";
     ctx.fillRect(70, 128, w - 140, 2);
@@ -563,26 +574,8 @@ module.exports = {
     const cardY = 456;
     const cardW = 472;
     const cardH = 144;
-    drawBalanceBox(
-      70,
-      cardY,
-      cardW,
-      cardH,
-      "PORTEFEUILLE BOT",
-      "💰 SOLDE NORMAL",
-      money,
-      "#e8c25a"
-    );
-    drawBalanceBox(
-      w - 70 - cardW,
-      cardY,
-      cardW,
-      cardH,
-      "COMPTE BANCAIRE",
-      "🏦 SOLDE PEDROBANK",
-      bank,
-      "#38bdf8"
-    );
+    drawBalanceBox(70, cardY, cardW, cardH, "PORTEFEUILLE BOT", "💰 SOLDE NORMAL", money, "#e8c25a");
+    drawBalanceBox(w - 70 - cardW, cardY, cardW, cardH, "COMPTE BANCAIRE", "🏦 SOLDE VAULTX BANK", bank, "#38bdf8");
 
     const totalBoxX = 70;
     const totalBoxY = 624;
@@ -605,7 +598,7 @@ module.exports = {
     ctx.textAlign = "center";
     ctx.fillStyle = "#f7dc84";
     ctx.font = "bold 20px Arial";
-    ctx.fillText("💎 FORTUNE TOTALE (SOLDE NORMAL + PEDROBANK)", w / 2, totalBoxY + 38);
+    ctx.fillText("💎 FORTUNE TOTALE (SOLDE NORMAL + VAULTX BANK)", w / 2, totalBoxY + 38);
 
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 38px Arial";
@@ -614,7 +607,7 @@ module.exports = {
     ctx.fillStyle = "#cbd5e1";
     ctx.font = "16px Arial";
     ctx.fillText(
-      `Détail : ${formatMoney(money)} (Portefeuille) + ${formatMoney(bank)} (PedroBank)`,
+      `Détail : ${formatMoney(money)} (Portefeuille) + ${formatMoney(bank)} (VaultX Bank)`,
       w / 2,
       totalBoxY + 112,
       totalBoxW - 40
@@ -630,7 +623,7 @@ module.exports = {
         body:
           `💎 ROYAL GOLD BANK - ${name}\n` +
           `💰 Solde normal : ${formatMoney(money)} pièces\n` +
-          `🏦 Solde PedroBank : ${formatMoney(bank)} pièces\n` +
+          `🏦 Solde VaultX Bank : ${formatMoney(bank)} pièces\n` +
           `💎 Fortune totale : ${formatMoney(total)} pièces`,
         attachment: fs.createReadStream(imagePath)
       });
@@ -646,4 +639,3 @@ module.exports = {
     }
   }
 };
-                                                                       
