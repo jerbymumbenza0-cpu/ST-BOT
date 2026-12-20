@@ -18,6 +18,35 @@ const rows = [
 	}
 ];
 
+const FR_LANGS = {
+	charts: "🏆 | Classement :\n%1",
+	pageInfo: "Page %1/%2",
+	noScore: "⭕ | Personne n'a encore marqué de points.",
+	noPermissionReset: "⚠️ | Tu n'as pas la permission de réinitialiser le classement.",
+	notFoundUser: "⚠️ | Utilisateur avec l'ID %1 introuvable dans le classement.",
+	userRankInfo: "🏆 | Infos classement :\nNom : %1\nPoints : %2\nParties jouées : %3\nVictoires : %4\n%5\nDéfaites : %6\nTaux de victoire : %7%\nTemps de jeu total : %8",
+	digits: "%1 chiffres : %2",
+	resetRankSuccess: "✅ | Classement réinitialisé avec succès.",
+	invalidCol: "⚠️ | Choisis un nombre de chiffres à deviner : 4, 5 ou 6.",
+	invalidMode: "⚠️ | Choisis un mode de jeu : single ou multi.",
+	created: "✅ | Partie créée avec succès.",
+	gameName: "JEU DE DEVINETTE",
+	gameGuide: "⏳ | Comment jouer :\nTu as %1 essais.\nAprès chaque essai, des indices s'affichent : chiffres corrects (à gauche) et chiffres bien placés (à droite).",
+	gameNote: "📄 | Note :\nLe nombre utilise les chiffres de 0 à 9, chacun une seule fois, et il peut commencer par 0.",
+	replyToPlayGame: "🎮 | Réponds à l'image ci-dessous avec %1 chiffres pour jouer.",
+	invalidNumbers: "⚠️ | Entre exactement %1 chiffres à deviner.",
+	win: "🎉 | Bravo, tu as trouvé le nombre %1 en %2 essais et gagné %3 points bonus.",
+	loss: "🤦‍♂️ | Perdu ! Le bon nombre était %1."
+};
+
+function fr(key, ...args) {
+	let text = FR_LANGS[key] || "";
+	args.forEach((val, idx) => {
+		text = text.replace(`%${idx + 1}`, val);
+	});
+	return text;
+}
+
 module.exports = {
 	config: {
 		name: "guessnumber",
@@ -27,90 +56,36 @@ module.exports = {
 		countDown: 5,
 		role: 0,
 		description: {
-			vi: "Game đoán số",
-			en: "Guess number game"
+			fr: "Jeu de devinette de nombres"
 		},
 		category: "game",
 		guide: {
-			vi: "  {pn} [4 | 5 | 6] [single | multi]: tạo một bàn chơi mới, với:"
-				+ "\n    4 5 6 là số chữ số của số cần đoán, mặc định là 4."
-				+ "\n    single | multi là chế độ chơi, single là 1 người chơi, multi là nhiều người chơi, mặc định là single."
-				+ "\n   Ví dụ:"
+			fr: "  {pn} [4 | 5 | 6] [single | multi] : créer une nouvelle partie, avec :"
+				+ "\n    4, 5 ou 6 : nombre de chiffres à deviner (4 par défaut)."
+				+ "\n    single | multi : mode de jeu (single = 1 joueur, multi = multijoueur, single par défaut)."
+				+ "\n   Exemples :"
 				+ "\n    {pn}"
 				+ "\n    {pn} 4 single"
 				+ "\n"
-				+ "\n   Cách chơi: người chơi trả lời tin nhắn của bot theo quy tắc sau:"
-				+ "\n   Bạn có " + rows.map(item => `${item.row} lần (${item.col} số)`).join(", ") + "."
-				+ "\n   Sau mỗi lần đoán, bạn sẽ nhận được thêm gợi ý là số lượng chữ số đúng (hiển thị bên trái) và số lượng chữ số đúng vị trí (hiển thị bên phải)."
-				+ "\n   Lưu ý: Số được hình thành với các chữ số từ 0 đến 9, mỗi chữ số xuất hiện duy nhất một lần và số có thể đứng đầu là 0."
-				+ "\n\n   {pn} rank <trang>: xem bảng xếp hạng."
-				+ "\n   {pn} info [<uid> | <@tag> | <reply> | <để trống>]: xem thông tin xếp hạng của bạn hoặc người khác."
-				+ "\n   {pn} reset: reset bảng xếp hạng (chỉ admin bot).",
-			en: "  {pn} [4 | 5 | 6] [single | multi]: create a new game, with:"
-				+ "\n    4 5 6 is the number of digits of the number to guess, default is 4."
-				+ "\n    single | multi is the game mode, single is 1 player, multi is multi player, default is single."
-				+ "\n   Example:"
-				+ "\n    {pn}"
-				+ "\n    {pn} 4 single"
-				+ "\n"
-				+ "\n   How to play: the player replies to the message of the bot with the following rules:"
-				+ "\n   You have " + rows.map(item => `${item.row} times (${item.col} numbers)`).join(", ") + "."
-				+ "\n   After each guess, you will get additional hints of the number of correct digits (shown on the left) and the number of correct digits (shown on the right)."
-				+ "\n   Note: The number is formed with digits from 0 to 9, each digit appears only once and the number can start with 0."
-				+ "\n\n   {pn} rank <page>: view the ranking."
-				+ "\n   {pn} info [<uid> | <@tag> | <reply> | <empty>]: view your or other's ranking information."
-				+ "\n   {pn} reset: reset the ranking (only admin bot)."
+				+ "\n   Comment jouer : répondez au message du bot selon ces règles :"
+				+ "\n   Vous avez " + rows.map(item => `${item.row} essais (${item.col} chiffres)`).join(", ") + "."
+				+ "\n   Après chaque essai, vous recevrez des indices : le nombre de chiffres corrects (à gauche) et le nombre de chiffres bien placés (à droite)."
+				+ "\n   Note : le nombre est composé de chiffres de 0 à 9, chacun n'apparaît qu'une seule fois et il peut commencer par 0."
+				+ "\n\n   {pn} rank <page> : voir le classement."
+				+ "\n   {pn} info [<uid> | <@tag> | <réponse> | <vide>] : voir vos stats ou celles d'un autre joueur."
+				+ "\n   {pn} reset : réinitialiser le classement (admin bot uniquement)."
 		}
 	},
 
 	langs: {
-		vi: {
-			charts: "🏆 | Bảng xếp hạng:\n%1",
-			pageInfo: "Trang %1/%2",
-			noScore: "⭕ | Hiện tại chưa có ai ghi điểm.",
-			noPermissionReset: "⚠️ | Bạn không có quyền reset bảng xếp hạng.",
-			notFoundUser: "⚠️ | Không tìm thấy người dùng có id %1 trong bảng xếp hạng.",
-			userRankInfo: "🏆 | Thông tin xếp hạng:\nTên: %1\nĐiểm: %2\nSố lần chơi: %3\nSố lần thắng: %4\n%5\nSố lần thua: %6\nTỉ lệ thắng: %7%\nTổng thời gian chơi: %8",
-			digits: "%1 chữ số: %2",
-			resetRankSuccess: "✅ | Reset bảng xếp hạng thành công.",
-			invalidCol: "⚠️ | Vui lòng nhập số chữ số của số cần đoán là 4, 5 hoặc 6",
-			invalidMode: "⚠️ | Vui lòng nhập chế độ chơi là single hoặc multi",
-			created: "✅ | Tạo bàn chơi thành công.",
-			gameName: "GAME ĐOÁN SỐ",
-			gameGuide: "⏳ | Cách chơi:\nBạn có %1 lần đoán.\nSau mỗi lần đoán, bạn sẽ nhận được thêm gợi ý là số lượng chữ số đúng (hiển thị bên trái) và số lượng chữ số đúng vị trí (hiển thị bên phải).",
-			gameNote: "📄 | Lưu ý:\nSố được hình thành với các chữ số từ 0 đến 9, mỗi chữ số xuất hiện duy nhất một lần và số có thể đứng đầu là 0.",
-			replyToPlayGame: "🎮 | Phản hồi tin nhắn hình ảnh bên dưới kèm theo %1 số bạn đoán để chơi game.",
-			invalidNumbers: "⚠️ | Vui lòng nhập %1 số bạn muốn đoán",
-			win: "🎉 | Chúc mừng bạn đã đoán đúng số %1 sau %2 lần đoán và nhận được %3 điểm thưởng.",
-			loss: "🤦‍♂️ | Bạn đã thua, số đúng là %1."
-		},
-		en: {
-			charts: "🏆 | Ranking:\n%1",
-			pageInfo: "Page %1/%2",
-			noScore: "⭕ | There is no one who has scored.",
-			noPermissionReset: "⚠️ | You do not have permission to reset the ranking.",
-			notFoundUser: "⚠️ | Could not find user with id %1 in the ranking.",
-			userRankInfo: "🏆 | Ranking information:\nName: %1\nScore: %2\nNumber of games: %3\nNumber of wins: %4\n%5\nNumber of losses: %6\nWin rate: %7%\nTotal play time: %8",
-			digits: "%1 digits: %2",
-			resetRankSuccess: "✅ | Reset the ranking successfully.",
-			invalidCol: "⚠️ | Please enter the number of digits of the number to guess is 4, 5 or 6",
-			invalidMode: "⚠️ | Please enter the game mode is single or multi",
-			created: "✅ | Create game successfully.",
-			gameName: "GUESS NUMBER GAME",
-			gameGuide: "⏳ | How to play:\nYou have %1 guesses.\nAfter each guess, you will get additional hints of the number of correct digits (shown on the left) and the number of correct digits (shown on the right).",
-			gameNote: "📄 | Note:\nThe number is formed with digits from 0 to 9, each digit appears only once and the number can start with 0.",
-			replyToPlayGame: "🎮 | Reply to the message below with the image of %1 numbers you guess to play the game.",
-			invalidNumbers: "⚠️ | Please enter %1 numbers you want to guess",
-			win: "🎉 | Congratulations you guessed the number %1 after %2 guesses and received %3 bonus points.",
-			loss: "🤦‍♂️ | You lost, the correct number is %1."
-		}
+		fr: FR_LANGS
 	},
 
-	onStart: async function ({ message, event, getLang, commandName, args, globalData, usersData, role }) {
+	onStart: async function ({ message, event, commandName, args, globalData, usersData, role }) {
 		if (args[0] == "rank") {
 			const rankGuessNumber = await globalData.get("rankGuessNumber", "data", []);
 			if (!rankGuessNumber.length)
-				return message.reply(getLang("noScore"));
+				return message.reply(fr("noScore"));
 
 			const page = parseInt(args[1]) || 1;
 			const maxUserOnePage = 30;
@@ -129,10 +104,10 @@ module.exports = {
 			const medals = ["🥇", "🥈", "🥉"];
 			const rankGuessNumberText = rankGuessNumberHandle.map((item, index) => {
 				const medal = medals[index] || index + 1;
-				return `${medal} ${item.userName} - ${item.winNumber} wins - ${item.lossNumber} losses`;
+				return `${medal} ${item.userName} - ${item.winNumber} victoires - ${item.lossNumber} défaites`;
 			}).join("\n");
 
-			return message.reply(getLang("charts", rankGuessNumberText || getLang("noScore")) + "\n" + getLang("pageInfo", page, Math.ceil(rankGuessNumber.length / maxUserOnePage)));
+			return message.reply(fr("charts", rankGuessNumberText || fr("noScore")) + "\n" + fr("pageInfo", page, Math.ceil(rankGuessNumber.length / maxUserOnePage)));
 		}
 		else if (args[0] == "info") {
 			const rankGuessNumber = await globalData.get("rankGuessNumber", "data", []);
@@ -148,7 +123,7 @@ module.exports = {
 
 			const userDataGuessNumber = rankGuessNumber.find(item => item.id == targetID);
 			if (!userDataGuessNumber)
-				return message.reply(getLang("notFoundUser", targetID));
+				return message.reply(fr("notFoundUser", targetID));
 
 			const userName = await usersData.getName(targetID);
 			const pointsReceived = userDataGuessNumber.points;
@@ -160,19 +135,19 @@ module.exports = {
 			for (const item of userDataGuessNumber.wins || [])
 				winInfo[item.col] = winInfo[item.col] ? winInfo[item.col] + 1 : 1;
 			const playTime = convertTime(userDataGuessNumber.wins.reduce((a, b) => a + b.timeSuccess, 0) + userDataGuessNumber.losses.reduce((a, b) => a + b.timeSuccess, 0));
-			return message.reply(getLang("userRankInfo", userName, pointsReceived, playNumber, winNumber, Object.keys(winInfo).map(item => `  + ${getLang("digits", item, winInfo[item])}`).join("\n"), lossNumber, winRate, playTime));
+			return message.reply(fr("userRankInfo", userName, pointsReceived, playNumber, winNumber, Object.keys(winInfo).map(item => `  + ${fr("digits", item, winInfo[item])}`).join("\n"), lossNumber, winRate, playTime));
 		}
 		else if (args[0] == "reset") {
 			if (role < 2)
-				return message.reply(getLang("noPermissionReset"));
+				return message.reply(fr("noPermissionReset"));
 			await globalData.set("rankGuessNumber", [], "data");
-			return message.reply(getLang("resetRankSuccess"));
+			return message.reply(fr("resetRankSuccess"));
 		}
 
 		const col = parseInt(args.join(" ").match(/(\d+)/)?.[1] || 4);
 		const levelOfDifficult = rows.find(item => item.col == col);
 		if (!levelOfDifficult)
-			return message.reply(getLang("invalidCol"));
+			return message.reply(fr("invalidCol"));
 		const mode = args.join(" ").match(/(single|multi|-s|-m)/)?.[1] || "single";
 		const row = levelOfDifficult.row || 10;
 
@@ -185,15 +160,15 @@ module.exports = {
 			ctx: null,
 			canvas: null,
 			answer: randomString(col, true, "0123456789"),
-			gameName: getLang("gameName"),
-			gameGuide: getLang("gameGuide", row),
-			gameNote: getLang("gameNote")
+			gameName: fr("gameName"),
+			gameGuide: fr("gameGuide", row),
+			gameNote: fr("gameNote")
 		};
 
 		const gameData = guessNumberGame(options);
 		gameData.mode = mode;
 
-		const messageData = message.reply(`${getLang("created")}\n\n${getLang("gameGuide", row)}\n\n${getLang("gameNote")}\n\n${getLang("replyToPlayGame", col)}`);
+		const messageData = message.reply(`${fr("created")}\n\n${fr("gameGuide", row)}\n\n${fr("gameNote")}\n\n${fr("replyToPlayGame", col)}`);
 		gameData.messageData = messageData;
 
 		message.reply({
@@ -207,15 +182,14 @@ module.exports = {
 			});
 		});
 	},
-
-	onReply: async ({ message, Reply, event, getLang, commandName, globalData }) => {
+	onReply: async ({ message, Reply, event, commandName, globalData }) => {
 		const { gameData: oldGameData } = Reply;
 		if (event.senderID != Reply.author && oldGameData.mode == "single")
 			return;
 
 		const numbers = (event.body || "").split("").map(item => item.trim()).filter(item => item != "" && !isNaN(item));
 		if (numbers.length != oldGameData.col)
-			return message.reply(getLang("invalidNumbers", oldGameData.col));
+			return message.reply(fr("invalidNumbers", oldGameData.col));
 		global.GoatBot.onReply.delete(Reply.messageID);
 
 		oldGameData.numbers = numbers;
@@ -238,8 +212,8 @@ module.exports = {
 			const rankGuessNumber = await globalData.get("rankGuessNumber", "data", []);
 			const rewardPoint = rows.find(item => item.col == gameData.col)?.rewardPoint || 0;
 			const messageText = gameData.isWin ?
-				getLang("win", gameData.answer, gameData.tryNumber - 1, rewardPoint) :
-				getLang("loss", gameData.answer);
+				fr("win", gameData.answer, gameData.tryNumber - 1, rewardPoint) :
+				fr("loss", gameData.answer);
 			message.unsend((await oldGameData.messageData).messageID);
 			message.unsend(Reply.messageID);
 			message.reply({
@@ -286,7 +260,6 @@ module.exports = {
 		}
 	}
 };
-
 
 function wrapTextGetHeight(ctx, text, maxWidth, lineHeight, margin = 0) {
 	const lines = text.split('\n');
@@ -377,46 +350,6 @@ function drawWrappedText(ctx, text, startY, wrapWidth, lineHeight, boldFirstLine
 	return y;
 }
 
-
-function drawBorderSquareRadius(ctx, x, y, width, height, radius = 5, lineWidth = 1, strokeStyle = '#000', fill) {
-	ctx.save();
-	ctx.beginPath();
-	ctx.moveTo(x + radius, y);
-	ctx.lineTo(x + width - radius, y);
-	ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
-	ctx.lineTo(x + width, y + height - radius);
-	ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-	ctx.lineTo(x + radius, y + height);
-	ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
-	ctx.lineTo(x, y + radius);
-	ctx.quadraticCurveTo(x, y, x + radius, y);
-	ctx.closePath();
-	if (fill) {
-		ctx.fillStyle = strokeStyle;
-		ctx.fill();
-	}
-	else {
-		ctx.strokeStyle = strokeStyle;
-		ctx.lineWidth = lineWidth;
-		ctx.stroke();
-	}
-	ctx.restore();
-}
-
-function drawWrappedText(ctx, text, startY, wrapWidth, lineHeight, boldFirstLine, margin, marginText) {
-	const splitText = text.split('\n');
-	let y = startY;
-	for (let i = 0; i < splitText.length; i++) {
-		if (i === 0 && boldFirstLine)
-			ctx.font = `bold ${ctx.font}`;
-		else
-			ctx.font = ctx.font.replace('bold ', '');
-		const height = wrapText(ctx, splitText[i], margin / 2, y, wrapWidth, lineHeight);
-		y += height + marginText;
-	}
-	return y;
-}
-
 function getPositionOfSquare(x, y, sizeOfOneSquare, distance, marginX, marginY, lineWidth, heightGameName) {
 	const xOutSide = marginX + x * (sizeOfOneSquare + distance) + lineWidth / 2;
 	const yOutSide = marginY + y * (sizeOfOneSquare + distance) + lineWidth / 2 + heightGameName;
@@ -430,7 +363,6 @@ function getPositionOfSquare(x, y, sizeOfOneSquare, distance, marginX, marginY, 
 		yInSide
 	};
 }
-
 function guessNumberGame(options) {
 	let { numbers, ctx, canvas, tryNumber, row, ctxNumbers, canvasNumbers, ctxHightLight, canvasHightLight } = options;
 	const { col, answer, gameName, gameGuide, gameNote } = options;
@@ -482,64 +414,36 @@ function guessNumberGame(options) {
 		ctx.fillStyle = backgroundColor;
 		ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-		// draw game name
 		ctx.font = fontGameName;
 		ctx.fillStyle = '#404040';
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
 		ctx.fillText(gameName, canvas.width / 2, yGameName / 2);
 
-		// draw guide
 		ctx.font = fontGameGuide;
 		ctx.fillStyle = '#404040';
 		ctx.textAlign = 'left';
 		const yGuide = heightGameName + marginY / 2 + row * (sizeOfOneSquare + distance) + marginY / 2 + lineHeightGuideText * 2;
 
-		// draw note
 		const yNote = drawWrappedText(ctx, gameGuide, yGuide, canvas.width - marginX, lineHeightGuideText, true, marginX, marginText);
-
 		drawWrappedText(ctx, gameNote, yNote + 10, canvas.width - marginX, lineHeightGuideText, true, marginX, marginText);
 
-		// draw all squares
 		for (let i = 0; i < col; i++) {
 			for (let j = 0; j < row; j++) {
 				const { xOutSide, yOutSide, xInSide, yInSide } = getPositionOfSquare(i, j, sizeOfOneSquare, distance, marginX, marginY, lineWidth, heightGameName);
-				drawBorderSquareRadius(
-					ctx,
-					xOutSide,
-					yOutSide,
-					sizeOfOneSquare,
-					sizeOfOneSquare,
-					radius,
-					lineWidth,
-					'#919191',
-					true
-				);
-
-				drawBorderSquareRadius(
-					ctx,
-					xInSide,
-					yInSide,
-					sizeOfOneSquare - lineWidth * 2,
-					sizeOfOneSquare - lineWidth * 2,
-					radius / 2,
-					lineWidth,
-					backgroundColor,
-					true
-				);
+				drawBorderSquareRadius(ctx, xOutSide, yOutSide, sizeOfOneSquare, sizeOfOneSquare, radius, lineWidth, '#919191', true);
+				drawBorderSquareRadius(ctx, xInSide, yInSide, sizeOfOneSquare - lineWidth * 2, sizeOfOneSquare - lineWidth * 2, radius / 2, lineWidth, backgroundColor, true);
 			}
 		}
 	}
 
 	if (!canvasHightLight) {
-		// if there's no canvasHightLight, then of course ctxHightLight, canvasNumbers and ctxNumbers doesn't either
 		canvasHightLight = createCanvas(canvas.width, canvas.height);
 		ctxHightLight = canvasHightLight.getContext('2d');
 		canvasNumbers = createCanvas(canvas.width, canvas.height);
 		ctxNumbers = canvasNumbers.getContext('2d');
 	}
 
-	// draw numbers
 	let isWin = null;
 	if (numbers.length) {
 		ctxNumbers.font = fontNumbers;
@@ -548,54 +452,17 @@ function guessNumberGame(options) {
 		ctxNumbers.textBaseline = 'middle';
 		for (let i = 0; i < col; i++) {
 			const { xOutSide, yOutSide, xInSide, yInSide } = getPositionOfSquare(i, tryNumber, sizeOfOneSquare, distance, marginX, marginY, lineWidth, heightGameName);
-			// draw background of square
-			drawBorderSquareRadius(
-				ctx,
-				xInSide,
-				yInSide,
-				sizeOfOneSquare - lineWidth * 2,
-				sizeOfOneSquare - lineWidth * 2,
-				radius / 2,
-				lineWidth,
-				'#a3a3a3',
-				true
-			);
-			// draw number
+			drawBorderSquareRadius(ctx, xInSide, yInSide, sizeOfOneSquare - lineWidth * 2, sizeOfOneSquare - lineWidth * 2, radius / 2, lineWidth, '#a3a3a3', true);
 			const x = xOutSide + sizeOfOneSquare / 2;
 			const y = yOutSide + sizeOfOneSquare / 2;
 			ctxNumbers.fillText(numbers[i], x, y);
 
-			// yellow || green 
-			if (
-				answer.includes(numbers[i]) // yellow (correct number)
-				|| numbers[i] === answer[i] // green (correct number and position)
-			) {
-				drawBorderSquareRadius(
-					ctxHightLight,
-					xOutSide,
-					yOutSide,
-					sizeOfOneSquare,
-					sizeOfOneSquare,
-					radius,
-					lineWidth,
-					numbers[i] == answer[i] ? '#417642' : '#A48502',
-					true
-				);
-				drawBorderSquareRadius(
-					ctxHightLight,
-					xInSide,
-					yInSide,
-					sizeOfOneSquare - lineWidth * 2,
-					sizeOfOneSquare - lineWidth * 2,
-					radius / 2,
-					lineWidth,
-					numbers[i] == answer[i] ? '#57AC58' : '#E9BE00',
-					true
-				);
+			if (answer.includes(numbers[i]) || numbers[i] === answer[i]) {
+				drawBorderSquareRadius(ctxHightLight, xOutSide, yOutSide, sizeOfOneSquare, sizeOfOneSquare, radius, lineWidth, numbers[i] == answer[i] ? '#417642' : '#A48502', true);
+				drawBorderSquareRadius(ctxHightLight, xInSide, yInSide, sizeOfOneSquare - lineWidth * 2, sizeOfOneSquare - lineWidth * 2, radius / 2, lineWidth, numbers[i] == answer[i] ? '#57AC58' : '#E9BE00', true);
 			}
 		}
 
-		// After each guess, you will get additional hints of the number of correct digits (shown on the left) and the number of correct digits (shown on the right).
 		let numberRight = 0;
 		let numberRightPosition = 0;
 		answer.split('').forEach((item, index) => {
@@ -620,7 +487,6 @@ function guessNumberGame(options) {
 
 			ctx.font = isWin ? fontResultWin : fontResultLose;
 			ctx.fillStyle = isWin ? '#005900' : '#590000';
-			// rotate -45 degree
 			ctx.globalAlpha = 0.4;
 			ctx.translate(canvas.width / 2, marginY + heightGameName + (row * (sizeOfOneSquare + distance)) / 2);
 			ctx.textAlign = 'center';
