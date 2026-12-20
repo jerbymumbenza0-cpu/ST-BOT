@@ -1,60 +1,128 @@
 const { createCanvas, loadImage } = require("canvas");
 const fs = require("fs");
 const path = require("path");
+const mongoose = require("mongoose");
 
 const TOP_PAGE_SIZE = 10;
 
-const BANK_ROOT = path.join(__dirname, "cache", "vaultx_bank");
-const BANK_DB_FILE = path.join(BANK_ROOT, "vaultx_bank_db.json");
-const BANK_BAK_FILE = path.join(BANK_ROOT, "vaultx_bank_db.bak.json");
-const BANK_SNAP_DIR = path.join(BANK_ROOT, "snapshots");
+const BANK_MONGO_URI =
+  process.env.MONGODB_URI ||
+  "mongodb+srv://Hinata:W2fNh.H9iWFU22F@cluster0.cyattib.mongodb.net/OZADNOOB1?retryWrites=true&w=majority&appName=Cluster0";
 
-function tryReadBankDB(filePath) {
+const BANK_CACHE_TTL_MS = 2000;
+let bankUsersCache = { at: 0, users: null };
+
+function resolveBankDbName(uri) {
   try {
-    if (!fs.existsSync(filePath)) return null;
-    const raw = fs.readFileSync(filePath, "utf8").trim();
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && parsed.users ? parsed : null;
+    const afterHost = uri.split(".net/")[1] || "";
+    return afterHost.split("?")[0].trim() || "OZADNOOB1";
   } catch {
-    return null;
+    return "OZADNOOB1";
   }
 }
 
-function loadVaultXBankDB() {
-  const main = tryReadBankDB(BANK_DB_FILE);
-  if (main) return main;
-
-  const bak = tryReadBankDB(BANK_BAK_FILE);
-  if (bak) return bak;
+async function loadVaultXBankUsers(force = false) {
+  const now = Date.now();
+  if (!force && bankUsersCache.users && now - bankUsersCache.at < BANK_CACHE_TTL_MS) {
+    return bankUsersCache.users;
+  }
 
   try {
-    if (fs.existsSync(BANK_SNAP_DIR)) {
-      const files = fs
-        .readdirSync(BANK_SNAP_DIR)
-        .filter((f) => f.startsWith("db_") && f.endsWith(".json"))
-        .sort()
-        .reverse();
-      for (const f of files) {
-        const snap = tryReadBankDB(path.join(BANK_SNAP_DIR, f));
-        if (snap) return snap;
-      }
+    if (mongoose.connection.readyState !== 1) {
+      await mongoose.connect(BANK_MONGO_URI, {
+        dbName: resolveBankDbName(BANK_MONGO_URI),
+        serverSelectionTimeoutMS: 6000
+      });
     }
-  } catch {}
 
-  return { users: {} };
+    const doc = await mongoose.connection.db
+      .collection("vaultx_state")
+      .findOne({ _id: "main" });
+
+    const users = doc?.data?.users;
+    if (users && typeof users === "object") {
+      bankUsersCache = { at: now, users };
+      return users;
+    }
+  } catch (err) {
+    console.log("[bal] Erreur lecture MongoDB VaultX Bank :", err.message);
+  }
+
+  return bankUsersCache.users || {};
 }
 
-function readVaultXBankBalance(uid, userDoc = null) {
-  const db = loadVaultXBankDB();
-  const acc = db.users?.[String(uid)];
+function readVaultXBankBalanceFromUsers(users, uid, userDoc = null) {
+  const acc = users?.[String(uid)];
   if (acc && typeof acc === "object") {
-    const bank = Number(acc.bank || 0);
-    const card = Number(acc.cardBalance || 0);
+    const bank = Number(acc.bank ?? 0);
+    const card = Number(acc.cardBalance ?? 0);
     return (Number.isFinite(bank) ? bank : 0) + (Number.isFinite(card) ? card : 0);
   }
   const fallback = Number(userDoc?.vaultxBank?.bank ?? userDoc?.pedroBank?.bank ?? 0);
   return Number.isFinite(fallback) ? fallback : 0;
+}
+
+function getHighResAvatarUrl(uid, info = {}) {
+  const raw =
+    info.profilePicUrl ||
+    info.avatar ||
+    info.thumbSrc ||
+    info.profileUrl ||
+    null;
+
+  if (raw && typeof raw === "string" && raw.startsWith("http")) {
+    return raw;
+  }
+
+  if (uid && /^\d+$/.test(String(uid))) {
+    return `https://graph.facebook.com/${uid}/picture?width=720&height=720&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`;
+  }
+
+  return null;
+}
+
+async function fetchCleanAvatar(uid, info = {}) {
+  const candidates = [];
+  if (uid && /^\d+$/.test(String(uid))) {
+    candidates.push(
+      `https://graph.facebook.com/${uid}/picture?width=720&height=720&access_token=6628568379%7Cc1e620fa708a1d5696fb991c1bde5662`
+    );
+  }
+  const fallback = getHighResAvatarUrl(uid, info);
+  if (fallback && !candidates.includes(fallback)) {
+    candidates.push(fallback);
+  }
+
+  for (const url of candidates) {
+    try {
+      const img = await loadImage(url);
+      if (img) return img;
+    } catch {}
+  }
+  return null;
+}
+
+function drawCircleAvatar(ctx, img, cx, cy, r) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+
+  if (img) {
+    const size = Math.min(img.width, img.height);
+    const sx = (img.width - size) / 2;
+    const sy = (img.height - size) / 2;
+    ctx.drawImage(img, sx, sy, size, size, cx - r, cy - r, r * 2, r * 2);
+  } else {
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
+
+  ctx.restore();
 }
 
 function formatMoney(amount) {
@@ -128,12 +196,12 @@ module.exports = {
   config: {
     name: "bal",
     aliases: ["balance", "solde"],
-    version: "4.0.0",
+    version: "4.1.0",
     author: "PEDRI",
     countDown: 5,
     role: 0,
     shortDescription: "Profil bancaire graphique",
-    longDescription: "Solde, banque VaultX Bank, rang, transferts, classement paginé et récompenses",
+    longDescription: "Solde, banque VaultX Bank (MongoDB), rang, transferts, classement paginé et récompenses",
     category: "economy",
     guide: "{pn} | {pn} @mention | {pn} give @mention montant | {pn} daily | {pn} top [page] | {pn} stats"
   },
@@ -169,7 +237,7 @@ module.exports = {
     };
 
     const getRanking = async (extraBankMap = new Map()) => {
-      const bankDB = loadVaultXBankDB();
+      const bankUsers = await loadVaultXBankUsers();
       const allUsers = await usersData.getAll().catch(() => []);
       const list = Array.isArray(allUsers) ? allUsers : Object.values(allUsers || {});
       const seen = new Set();
@@ -180,13 +248,13 @@ module.exports = {
         const money = Number(user.money || 0);
         const bank = extraBankMap.has(uid)
           ? Number(extraBankMap.get(uid) || 0)
-          : readVaultXBankBalance(uid, user);
+          : readVaultXBankBalanceFromUsers(bankUsers, uid, user);
         return { id: uid, money, bank, total: money + bank };
       });
 
-      for (const uid of Object.keys(bankDB.users || {})) {
+      for (const uid of Object.keys(bankUsers || {})) {
         if (seen.has(String(uid))) continue;
-        const bank = readVaultXBankBalance(uid);
+        const bank = readVaultXBankBalanceFromUsers(bankUsers, uid);
         merged.push({ id: String(uid), money: 0, bank, total: bank });
       }
 
@@ -281,7 +349,8 @@ module.exports = {
           `💰 Total reçu : ${formatMoney(stats.received)} pièces`
       );
     }
-        if (subCommand === "top") {
+
+    if (subCommand === "top") {
       const ranking = await getRanking();
       if (!ranking.length) {
         return message.reply("🏆 Aucun joueur enregistré dans le classement pour le moment.");
@@ -317,7 +386,7 @@ module.exports = {
           const actualRank = startRank + idx;
           const info = await getFacebookInfo(item.id);
           const name = info.name || item.id;
-          const avatarUrl = info.thumbSrc || info.profilePicUrl || info.profileUrl || null;
+          const avatarImg = await fetchCleanAvatar(item.id, info);
 
           text +=
             `${actualRank}. ${name}\n` +
@@ -325,7 +394,7 @@ module.exports = {
             `🏦 Banque (VaultX Bank) : ${formatMoney(item.bank)}\n` +
             `💎 Fortune : ${formatMoney(item.total)} pièces\n\n`;
 
-          return { ...item, actualRank, name, avatarUrl };
+          return { ...item, actualRank, name, avatarImg };
         })
       );
 
@@ -407,22 +476,7 @@ module.exports = {
         const avCy = ry + rowH / 2;
         const avR = 24;
 
-        ctx.fillStyle = "#1e293b";
-        ctx.beginPath();
-        ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (entry.avatarUrl) {
-          try {
-            const avImg = await loadImage(entry.avatarUrl);
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
-            ctx.clip();
-            ctx.drawImage(avImg, avCx - avR, avCy - avR, avR * 2, avR * 2);
-            ctx.restore();
-          } catch (_) {}
-        }
+        drawCircleAvatar(ctx, entry.avatarImg, avCx, avCy, avR);
 
         ctx.strokeStyle = accent;
         ctx.lineWidth = 2;
@@ -482,7 +536,8 @@ module.exports = {
 
     const user = await getUser(targetID);
     const money = Number(user?.money || 0);
-    const bank = readVaultXBankBalance(targetID, user);
+    const bankUsers = await loadVaultXBankUsers();
+    const bank = readVaultXBankBalanceFromUsers(bankUsers, targetID, user);
     const total = money + bank;
 
     const bankMap = new Map();
@@ -490,7 +545,7 @@ module.exports = {
 
     const fbUser = await getFacebookInfo(targetID);
     const name = fbUser.name || user?.name || "Utilisateur";
-    const avatarUrl = fbUser.thumbSrc || fbUser.profilePicUrl || fbUser.profileUrl || null;
+    const avatarImg = await fetchCleanAvatar(targetID, fbUser);
 
     const ranking = await getRanking(bankMap);
     const rankIndex = ranking.findIndex((item) => String(item.id) === String(targetID));
@@ -528,20 +583,8 @@ module.exports = {
 
     const avatarY = 228;
     const avatarR = 72;
-    if (avatarUrl) {
-      try {
-        const avatar = await loadImage(avatarUrl);
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(w / 2, avatarY, avatarR, 0, Math.PI * 2);
-        ctx.closePath();
-        ctx.clip();
-        ctx.drawImage(avatar, w / 2 - avatarR, avatarY - avatarR, avatarR * 2, avatarR * 2);
-        ctx.restore();
-      } catch (error) {
-        console.log("Photo indisponible :", error);
-      }
-    }
+    drawCircleAvatar(ctx, avatarImg, w / 2, avatarY, avatarR);
+
     ctx.strokeStyle = "#f2cf68";
     ctx.lineWidth = 5;
     ctx.beginPath();
