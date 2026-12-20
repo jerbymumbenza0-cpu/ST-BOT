@@ -9,17 +9,33 @@ const { configCommands } = global.GoatBot;
 const { log, loading, removeHomeDir, getPrefix } = global.utils;
 
 const ECONOMY_CATEGORIES = new Set(["economy", "bank", "vaultx", "game", "games"]);
-const ECONOMY_SUFFIX_MAP = {
-	k: 1e3, m: 1e6, b: 1e9, t: 1e12,
-	qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
-	oc: 1e27, no: 1e30, dc: 1e33
+const ECONOMY_SUFFIX_LIST = [
+	"K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+	"Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+	"Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+	"Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
+];
+
+const ECONOMY_SUFFIX_ALIASES = {
+	sa: "sx"
 };
+
+const ECONOMY_SUFFIX_MAP = (() => {
+	const map = {};
+	ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+		map[symbol.toLowerCase()] = Math.pow(10, (idx + 1) * 3);
+	});
+	for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+		if (map[target]) map[alias] = map[target];
+	}
+	return map;
+})();
 
 function fallbackParseAmount(raw) {
 	if (typeof global.parseAmount === "function") return global.parseAmount(raw);
 	if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
 	const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
-	const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,2})$/);
+	const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,6})$/);
 	if (!match) return NaN;
 	const val = Number(match[1]);
 	const suf = match[2].toLowerCase();
@@ -179,7 +195,8 @@ module.exports = {
 			confirmDelete: "⚠️ | Are you sure you want to delete command file \"%1\"?\nReact to this message to confirm"
 		}
 	},
-		ST: async ({ args, message, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, event, commandName, getLang }) => {
+
+	ST: async ({ args, message, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, event, commandName, getLang }) => {
 		const { unloadScripts, loadScripts } = global.utils;
 		if (
 			args[0] == "load"
@@ -245,7 +262,7 @@ module.exports = {
 				message.reply(getLang("unloaded", infoUnload.name)) :
 				message.reply(getLang("unloadedError", infoUnload.name, infoUnload.error.name, infoUnload.error.message));
 		}
-					else if (args[0] == "del" || args[0] == "delete") {
+		else if (args[0] == "del" || args[0] == "delete") {
 			if (!args[1])
 				return message.reply(getLang("missingCommandNameUnload"));
 
@@ -426,7 +443,7 @@ module.exports = {
 		else
 			message.SyntaxError();
 	},
-		onReply: async function ({ Reply, message, event, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang }) {
+	onReply: async function ({ Reply, message, event, api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getLang }) {
 		const { author, type, data } = Reply;
 
 		if (String(event.senderID) !== String(author)) {
@@ -603,6 +620,7 @@ module.exports = {
 		}
 	}
 };
+
 // do not edit this code because it use for obfuscate code
 const packageAlready = [];
 const spinner = "\\|/-";
@@ -666,7 +684,7 @@ function loadScripts(folder, fileName, log, configCommands, api, threadModel, us
 				}
 			}
 		}
-				const oldCommand = require(pathCommand);
+		const oldCommand = require(pathCommand);
 		const oldCommandName = oldCommand?.config?.name;
 		if (!oldCommandName) {
 			if (GoatBot[setMap].get(oldCommandName)?.location != pathCommand)
