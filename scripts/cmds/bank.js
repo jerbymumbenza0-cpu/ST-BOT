@@ -25,6 +25,52 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const DAILY_REWARD = 1e6; // 1M
 const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
+const ECONOMY_SUFFIX_LIST = [
+  "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+  "Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+  "Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+  "Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
+];
+
+const ECONOMY_SUFFIX_ALIASES = {
+  sa: "sx"
+};
+
+const ECONOMY_SUFFIX_MAP = (() => {
+  const map = {};
+  ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+    map[symbol.toLowerCase()] = Math.pow(10, (idx + 1) * 3);
+  });
+  for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+    if (map[target]) map[alias] = map[target];
+  }
+  return map;
+})();
+
+const CANONICAL_ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
+  .map((symbol, idx) => ({
+    value: Math.pow(10, (idx + 1) * 3),
+    symbol
+  }))
+  .reverse();
+
+function parseBankAmount(raw) {
+  if (typeof global.parseAmount === "function") {
+    const parsedGlobal = global.parseAmount(raw);
+    if (Number.isFinite(parsedGlobal)) return parsedGlobal;
+  }
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+  const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
+  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,6})$/);
+  if (!match) return NaN;
+  const value = Number(match[1]);
+  const suffix = match[2].toLowerCase();
+  if (!Number.isFinite(value)) return NaN;
+  if (!suffix) return value;
+  const mult = ECONOMY_SUFFIX_MAP[suffix];
+  return mult ? value * mult : NaN;
+}
+
 const DB_CONFIG = {
   type: "mongodb",
   uriMongodb:
@@ -44,7 +90,6 @@ async function withUserLock(senderID, fn) {
     if (userLocks.get(key) === next) userLocks.delete(key);
   }
 }
-
 function getInitialMarkets() {
   return {
     poles: {
@@ -84,6 +129,7 @@ function syncMarkets(db) {
     if (!db.markets.tokens[k]) db.markets.tokens[k] = v;
   }
 }
+
 function validateDB(p) {
   return Boolean(
     p &&
@@ -249,24 +295,21 @@ function logTx(acc, kind, label, amount) {
 }
 
 function fmt(val) {
+  if (typeof global.formatMoney === "function") {
+    return global.formatMoney(val);
+  }
   const n = Number(val);
   if (!Number.isFinite(n)) return "0";
   const sign = n < 0 ? "-" : "";
   const abs = Math.abs(n);
 
-  const scale = [
-    [1e93, "Tg"],  [1e90, "Nov"], [1e87, "Ocv"], [1e84, "Spv"], [1e81, "Sxv"],
-    [1e78, "Qiv"], [1e75, "Qav"], [1e72, "Tv"],  [1e69, "Dv"],  [1e66, "Uv"],
-    [1e63, "Vg"],  [1e60, "Nod"], [1e57, "Ocd"], [1e54, "Spd"], [1e51, "Sxd"],
-    [1e48, "Qid"], [1e45, "Qad"], [1e42, "Td"],  [1e39, "Dd"],  [1e36, "Ud"],
-    [1e33, "Dc"],  [1e30, "No"],  [1e27, "Oc"],  [1e24, "Sp"],  [1e21, "Sx"],
-    [1e18, "Qc"],  [1e15, "Qa"],  [1e12, "T"],   [1e9,  "B"],   [1e6,  "M"],
-    [1e3,  "K"]
-  ];
+  const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
+    ? global.ECONOMY_UNITS.map((u) => ({ value: u.value, symbol: u.symbol || u.suffix }))
+    : CANONICAL_ECONOMY_UNITS;
 
-  for (const [value, symbol] of scale) {
-    if (abs >= value) {
-      return `${sign}${(abs / value).toFixed(2).replace(/\.?0+$/, "")}${symbol}`;
+  for (const unit of units) {
+    if (abs >= unit.value) {
+      return `${sign}${(abs / unit.value).toFixed(2).replace(/\.?0+$/, "")}${unit.symbol}`;
     }
   }
   return `${sign}${Math.round(abs).toLocaleString("fr-FR")}`;
@@ -337,7 +380,6 @@ function drawEnhancedGalaxyBg(ctx, w, h, locked = false) {
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, w, h);
 
-  // Étoiles subtiles
   ctx.fillStyle = "rgba(255,255,255,0.55)";
   for (let i = 0; i < 65; i++) {
     const sx = (i * 197 + 31) % w;
@@ -435,52 +477,148 @@ function drawAvatarCircle(ctx, avatar, name, x, y, r, color) {
   ctx.stroke();
 }
 async function renderDepositCardImage({ title, holder, amount, fee, walletAfter, bankAfter, refId, positive = true }) {
-  const W = 1024, H = 620;
+  const W = 1080, H = 660;
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext("2d");
 
-  drawEnhancedGalaxyBg(ctx, W, H, !positive);
+  const accent = positive ? "#34d399" : "#fbbf24";
+  const accentSoft = positive ? "rgba(52, 211, 153, 0.24)" : "rgba(251, 191, 36, 0.24)";
+  const nebulaA = positive ? "rgba(56, 189, 248, 0.34)" : "rgba(244, 63, 94, 0.30)";
+  const nebulaB = positive ? "rgba(139, 92, 246, 0.34)" : "rgba(168, 85, 247, 0.28)";
+  const nebulaC = positive ? "rgba(16, 185, 129, 0.26)" : "rgba(245, 158, 11, 0.25)";
 
-  roundRect(ctx, 56, 52, W - 112, H - 104, 30);
-  ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+  const sky = ctx.createLinearGradient(0, 0, W, H);
+  sky.addColorStop(0, "#030511");
+  sky.addColorStop(0.5, "#0d0b24");
+  sky.addColorStop(1, "#040814");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  const drawNebula = (cx, cy, r, color) => {
+    const g = ctx.createRadialGradient(cx, cy, 10, cx, cy, r);
+    g.addColorStop(0, color);
+    g.addColorStop(0.55, "rgba(15, 23, 42, 0.08)");
+    g.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  drawNebula(220, 140, 340, nebulaA);
+  drawNebula(860, 190, 370, nebulaB);
+  drawNebula(560, 560, 400, nebulaC);
+
+  ctx.save();
+  ctx.translate(W * 0.78, H * 0.24);
+  ctx.rotate(-0.32);
+  ctx.strokeStyle = "rgba(226, 232, 240, 0.11)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 270, 74, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = accentSoft;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 215, 52, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  for (let i = 0; i < 140; i++) {
+    const x = (i * 251 + 43) % W;
+    const y = (i * 173 + 29) % H;
+    const r = (i % 7 === 0) ? 2.2 : (i % 3 === 0 ? 1.4 : 0.8);
+    ctx.fillStyle = i % 5 === 0 ? "rgba(248, 250, 252, 0.85)" : "rgba(186, 230, 253, 0.45)";
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const drawSparkle = (x, y, size, color) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - size, y);
+    ctx.lineTo(x + size, y);
+    ctx.moveTo(x, y - size);
+    ctx.lineTo(x, y + size);
+    ctx.stroke();
+    ctx.restore();
+  };
+  drawSparkle(115, 92, 11, "#e2e8f0");
+  drawSparkle(965, 110, 13, accent);
+  drawSparkle(925, 565, 10, "#c4b5fd");
+
+  const cardX = 52, cardY = 44, cardW = W - 104, cardH = H - 88;
+  ctx.save();
+  ctx.shadowColor = accentSoft;
+  ctx.shadowBlur = 32;
+  roundRect(ctx, cardX, cardY, cardW, cardH, 32);
+  const cardGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
+  cardGrad.addColorStop(0, "rgba(12, 17, 38, 0.86)");
+  cardGrad.addColorStop(0.55, "rgba(24, 16, 48, 0.82)");
+  cardGrad.addColorStop(1, "rgba(8, 15, 29, 0.90)");
+  ctx.fillStyle = cardGrad;
   ctx.fill();
-  const accent = positive ? "#4ade80" : "#fbbf24";
+  ctx.restore();
+
+  roundRect(ctx, cardX, cardY, cardW, cardH, 32);
   ctx.strokeStyle = accent;
   ctx.lineWidth = 3;
   ctx.stroke();
 
+  roundRect(ctx, cardX + 34, cardY + 30, 260, 38, 12);
+  ctx.fillStyle = accentSoft;
+  ctx.fill();
   ctx.fillStyle = accent;
-  ctx.font = "bold 40px sans-serif";
-  ctx.fillText(`${title}  ${positive ? "+" : "-"}$${fmt(amount)}`, 96, 132);
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText(positive ? "✦ VAULTX • DÉPÔT" : "✦ VAULTX • RETRAIT", cardX + 52, cardY + 55);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "bold 20px monospace";
+  ctx.fillText("GALAXY LEDGER", cardX + cardW - 36, cardY + 55);
+  ctx.textAlign = "left";
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 46px sans-serif";
+  ctx.fillText(`${title}  ${positive ? "+" : "-"}$${fmt(amount)}`, cardX + 36, cardY + 126);
 
   const rows = [
-    ["Titulaire", String(holder || "MEMBRE").slice(0, 26)],
+    ["Titulaire", String(holder || "MEMBRE").slice(0, 28)],
     ["Frais", `$${fmt(fee)}`],
     ["Portefeuille", `$${fmt(walletAfter)}`],
     ["Banque", `$${fmt(bankAfter)}`]
   ];
 
   rows.forEach(([label, val], i) => {
-    const y = 215 + i * 66;
-    roundRect(ctx, 96, y - 36, W - 192, 54, 12);
-    ctx.fillStyle = "rgba(30, 41, 59, 0.65)";
+    const y = cardY + 172 + i * 74;
+    roundRect(ctx, cardX + 36, y, cardW - 72, 60, 14);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
     ctx.fill();
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
     ctx.textAlign = "left";
-    ctx.fillStyle = "#cbd5e1";
-    ctx.font = "bold 24px sans-serif";
-    ctx.fillText(label, 120, y);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 23px sans-serif";
+    ctx.fillText(label, cardX + 60, y + 38);
 
     ctx.textAlign = "right";
-    ctx.fillStyle = "#f8fafc";
+    ctx.fillStyle = i >= 2 ? accent : "#f8fafc";
     ctx.font = "bold 24px monospace";
-    ctx.fillText(val, W - 120, y);
+    ctx.fillText(val, cardX + cardW - 60, y + 38);
   });
 
   ctx.textAlign = "left";
   ctx.fillStyle = "#94a3b8";
-  ctx.font = "21px monospace";
-  ctx.fillText(`REF • ${refId}`, 96, H - 78);
+  ctx.font = "20px monospace";
+  ctx.fillText(`REF • ${refId}`, cardX + 38, cardY + cardH - 28);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = accent;
+  ctx.font = "bold 20px sans-serif";
+  ctx.fillText(positive ? "CRÉDITÉ" : "DÉBITÉ", cardX + cardW - 38, cardY + cardH - 28);
 
   const out = path.join(DATA_DIR, `dep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.png`);
   fs.writeFileSync(out, canvas.toBuffer("image/png"));
@@ -628,8 +766,8 @@ function parseTradeAmount(raw, maxAvailable) {
     if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return NaN;
     return Math.floor((maxAvailable * (pct / 100)) * 100) / 100;
   }
-  const n = parseFloat(str);
-  return Number.isFinite(n) && n > 0 ? n : NaN;
+  const parsed = parseBankAmount(str);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : NaN;
 }
 
 async function handleMarketTrade({ message, args, senderID, marketKey, title, priceField, logPrefix }) {
@@ -707,7 +845,7 @@ async function handleMarketTrade({ message, args, senderID, marketKey, title, pr
     );
   } catch (e) {
     const errs = {
-      BAD_AMOUNT: "Montant invalide (ex: 500, 50% ou all).",
+      BAD_AMOUNT: "Montant invalide (ex: 500, 5Qa, 50% ou all).",
       LOW: "Solde banque insuffisant.",
       NO_QTY: "Quantité détenue insuffisante."
     };
@@ -779,7 +917,7 @@ const handlers = {
   }),
 
   deposit: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
-    const amount = parseInt(args[1], 10);
+    const amount = Math.floor(parseBankAmount(args[1]));
     if (!Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Montant invalide.")}`);
     const u = await getWalletUser(usersData, senderID);
     if (u.money < amount) return message.reply(`${HEADER}\n\n❌ ${s("Portefeuille insuffisant.")}`);
@@ -797,7 +935,7 @@ const handlers = {
   }),
 
   withdraw: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
-    const amount = parseInt(args[1], 10);
+    const amount = Math.floor(parseBankAmount(args[1]));
     if (!Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Montant invalide.")}`);
     const fee = Math.floor(amount * 0.02), need = amount + fee;
     const u = await getWalletUser(usersData, senderID);
@@ -818,7 +956,7 @@ const handlers = {
   }),
 
   transfer: async (message, args, senderID) => withUserLock(senderID, async () => {
-    const target = String(args[1] || "").replace(/[^0-9]/g, ""), amount = parseInt(args[2], 10);
+    const target = String(args[1] || "").replace(/[^0-9]/g, ""), amount = Math.floor(parseBankAmount(args[2]));
     if (!target || target === String(senderID) || !Number.isFinite(amount) || amount <= 0) return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank transfer <uid> <montant>")}`);
     try {
       await runWithDB((db) => {
@@ -843,7 +981,7 @@ const handlers = {
   },
 
   card: async (message, args, usersData, senderID) => withUserLock(senderID, async () => {
-    const action = (args[1] || "info").toLowerCase(), amount = parseInt(args[2], 10);
+    const action = (args[1] || "info").toLowerCase(), amount = Math.floor(parseBankAmount(args[2]));
     const u = await getWalletUser(usersData, senderID);
     if (action === "create") {
       const a = await runWithDB((db) => {
@@ -893,7 +1031,7 @@ const handlers = {
     }
     return message.reply(`${HEADER}\n\n❌ ${s("Usage : bank card <create/info/lock/deposit/withdraw>")}`);
   }),
-    invest: (message, args, senderID) => handleMarketTrade({
+  invest: (message, args, senderID) => handleMarketTrade({
     message, args, senderID,
     marketKey: "poles",
     title: `🏭 ${s("MARCHÉ INVESTISSEMENT")}`,
