@@ -8,68 +8,65 @@ const log = require('./logger/log.js');
 const path = require("path");
 global.File = class File {};
 
-// ──────────────── ECONOMY BOOT GLOBALS (K -> Tg) ──────────────── //
-const ECONOMY_SUFFIX_MAP = {
-  k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
-  qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
-  oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
-  dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
-  sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
-  vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
-  qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
-  ocv: 1e87, nov: 1e90, tg: 1e93
-};
-
-const ECONOMY_UNITS = [
-  { value: 1e93, symbol: "Tg" },
-  { value: 1e90, symbol: "Nov" },
-  { value: 1e87, symbol: "Ocv" },
-  { value: 1e84, symbol: "Spv" },
-  { value: 1e81, symbol: "Sxv" },
-  { value: 1e78, symbol: "Qiv" },
-  { value: 1e75, symbol: "Qav" },
-  { value: 1e72, symbol: "Tv" },
-  { value: 1e69, symbol: "Dv" },
-  { value: 1e66, symbol: "Uv" },
-  { value: 1e63, symbol: "Vg" },
-  { value: 1e60, symbol: "Nod" },
-  { value: 1e57, symbol: "Ocd" },
-  { value: 1e54, symbol: "Spd" },
-  { value: 1e51, symbol: "Sxd" },
-  { value: 1e48, symbol: "Qid" },
-  { value: 1e45, symbol: "Qad" },
-  { value: 1e42, symbol: "Td" },
-  { value: 1e39, symbol: "Dd" },
-  { value: 1e36, symbol: "Ud" },
-  { value: 1e33, symbol: "Dc" },
-  { value: 1e30, symbol: "No" },
-  { value: 1e27, symbol: "Oc" },
-  { value: 1e24, symbol: "Sp" },
-  { value: 1e21, symbol: "Sx" },
-  { value: 1e18, symbol: "Qi" },
-  { value: 1e15, symbol: "Qa" },
-  { value: 1e12, symbol: "T" },
-  { value: 1e9,  symbol: "B" },
-  { value: 1e6,  symbol: "M" },
-  { value: 1e3,  symbol: "K" }
+// ──────────────── ECONOMY BOOT GLOBALS (K -> NoTg, 1..40) ──────────────── //
+const ECONOMY_SUFFIX_LIST = [
+  "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+  "Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+  "Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+  "Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
 ];
+
+const ECONOMY_SUFFIX_ALIASES = {
+  sa: "sx"
+};
+const ECONOMY_SUFFIX_MAP = (() => {
+  const map = {};
+  ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+    map[symbol.toLowerCase()] = Math.pow(10, (idx + 1) * 3);
+  });
+  for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+    if (map[target]) map[alias] = map[target];
+  }
+  return map;
+})();
+
+const ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
+  .map((symbol, idx) => ({
+    value: Math.pow(10, (idx + 1) * 3),
+    symbol,
+    suffix: symbol
+  }))
+  .reverse();
+
+const ECONOMY_SUFFIX_PATTERN = ECONOMY_SUFFIX_LIST
+  .slice()
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+
+const ECONOMY_AMOUNT_REGEX = new RegExp(
+  `^(-?\\d+(?:[.,]\\d+)?)\\s*(${ECONOMY_SUFFIX_PATTERN}|sa)?$`,
+  "i"
+);
 
 function bootParseAmount(raw) {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
-  const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
-  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,3})$/);
+  const cleaned = String(raw ?? "").trim().replace(/[$€£\s]/g, "");
+  if (!cleaned) return NaN;
+  const match = cleaned.match(ECONOMY_AMOUNT_REGEX);
   if (!match) return NaN;
-  const value = Number(match[1]);
-  const suffix = match[2].toLowerCase();
+  const value = Number(match[1].replace(",", "."));
   if (!Number.isFinite(value)) return NaN;
-  if (!suffix) return value;
+  const rawSuffix = (match[2] || "").toLowerCase();
+  if (!rawSuffix) return value;
+  const suffix = ECONOMY_SUFFIX_ALIASES[rawSuffix] || rawSuffix;
   const mult = ECONOMY_SUFFIX_MAP[suffix];
   return mult ? value * mult : NaN;
 }
 
-function bootFormatMoney(value, { includeSmall = true } = {}) {
+function bootFormatMoney(value, { includeSmall = true, withDollar = false, decimals = 2 } = {}) {
   const num = Number(value);
-  if (!Number.isFinite(num)) return "0";
+  const tail = withDollar ? "$" : "";
+  if (!Number.isFinite(num)) return num > 0 ? `∞${tail}` : `0${tail}`;
   const sign = num < 0 ? "-" : "";
   const abs = Math.abs(num);
   const regionCode = global.GoatBot?.config?.language || "fr-FR";
@@ -77,18 +74,19 @@ function bootFormatMoney(value, { includeSmall = true } = {}) {
   for (const unit of ECONOMY_UNITS) {
     if (!includeSmall && (unit.symbol === "K" || unit.symbol === "M")) continue;
     if (abs >= unit.value) {
-      const short = (abs / unit.value).toFixed(2).replace(/\.?0+$/, "");
-      return `${sign}${short}${unit.symbol}`;
+      const short = (abs / unit.value).toFixed(decimals).replace(/\.?0+$/, "");
+      return `${sign}${short}${unit.symbol}${tail}`;
     }
   }
-  return `${sign}${Math.round(abs).toLocaleString(regionCode)}`;
+  return `${sign}${Math.round(abs).toLocaleString(regionCode)}${tail}`;
 }
 
+global.ECONOMY_SUFFIX_LIST = Object.freeze([...ECONOMY_SUFFIX_LIST]);
+global.ECONOMY_SUFFIX_ALIASES = Object.freeze({ ...ECONOMY_SUFFIX_ALIASES });
 global.ECONOMY_SUFFIX_MAP = Object.freeze({ ...ECONOMY_SUFFIX_MAP });
 global.ECONOMY_UNITS = Object.freeze([...ECONOMY_UNITS]);
 global.parseAmount = global.parseAmount || bootParseAmount;
 global.formatMoney = global.formatMoney || bootFormatMoney;
-
 function validJSON(pathDir) {
   if (!fs.existsSync(pathDir))
     throw new Error(`File "${pathDir}" not found`);
@@ -119,7 +117,6 @@ const config = require(dirConfig);
 if (config.whiteListMode?.whiteListIds && Array.isArray(config.whiteListMode.whiteListIds))
   config.whiteListMode.whiteListIds = config.whiteListMode.whiteListIds.map(id => id.toString());
 const configCommands = require(dirConfigCommands);
-
 global.GoatBot = {
   startTime: Date.now() - process.uptime() * 1000,
   commands: new Map(),
@@ -183,9 +180,10 @@ global.client = {
   commandBanned: configCommands.commandBanned,
   premiumRequests: []
 };
-
 const utils = require("./utils.js");
 global.utils = Object.assign(utils, {
+  ECONOMY_SUFFIX_LIST: global.ECONOMY_SUFFIX_LIST,
+  ECONOMY_SUFFIX_ALIASES: global.ECONOMY_SUFFIX_ALIASES,
   ECONOMY_SUFFIX_MAP: global.ECONOMY_SUFFIX_MAP,
   ECONOMY_UNITS: global.ECONOMY_UNITS,
   parseAmount: global.parseAmount,
@@ -249,7 +247,6 @@ global.GoatBot.envCommands = global.GoatBot.configCommands.envCommands;
 global.GoatBot.envEvents = global.GoatBot.configCommands.envEvents;
 
 const getText = global.utils.getText;
-
 // ———————————————— AUTO RESTART DÉSACTIVÉ ———————————————— //
 // La section de redémarrage programmé a été supprimée selon ta demande.
 
@@ -269,7 +266,6 @@ setInterval(() => {
     }
   }
 }, 60000);
-
 (async () => {
   global.utils.sendMail = () => Promise.reject(new Error("Gmail not configured"));
   global.utils.transporter = null;
@@ -326,7 +322,6 @@ setInterval(() => {
   // ———————————————————— LOGIN ———————————————————— //
   require(`./bot/login/login.js`);
 })();
-
 function compareVersion(version1, version2) {
   const v1 = version1.split(".");
   const v2 = version2.split(".");
