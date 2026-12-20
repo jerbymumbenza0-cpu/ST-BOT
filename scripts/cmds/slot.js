@@ -1,5 +1,5 @@
-const MIN_BET = 10n;
-const MAX_BET = 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000n; // 1Tg (10^93)
+const MIN_BET = 1n;                  // 1$
+const MAX_BET = 10n ** 60n;         // 1NoDc (20e rang)
 const HIGH_BET_THRESHOLD = 10000n;
 const HIGH_BET_BONUS = 2500n;
 const JACKPOT_MULTIPLIER = 10n;
@@ -7,76 +7,45 @@ const PAIR_NUMERATOR = 25n;   // 2.5x = 25 / 10
 const PAIR_DENOMINATOR = 10n;
 const HOURLY_LIMIT = 10;
 
-const BET_SUFFIX_EXP = {
-  "": 0,
-  k: 3,
-  m: 6,
-  b: 9,
-  t: 12,
-  q: 15,
-  qa: 15,
-  qi: 18,
-  sx: 21,
-  sp: 24,
-  oc: 27,
-  no: 30,
-  dc: 33,
-  ud: 36,
-  dd: 39,
-  td: 42,
-  qad: 45,
-  qid: 48,
-  sxd: 51,
-  spd: 54,
-  ocd: 57,
-  nod: 60,
-  vg: 63,
-  uv: 66,
-  dv: 69,
-  tv: 72,
-  qav: 75,
-  qiv: 78,
-  sxv: 81,
-  spv: 84,
-  ocv: 87,
-  nov: 90,
-  tg: 93
-};
-
-const BIG_MONEY_SCALES = [
-  { minDigits: 94, divisor: 10n ** 93n, suffix: "Tg" },
-  { minDigits: 91, divisor: 10n ** 90n, suffix: "Nov" },
-  { minDigits: 88, divisor: 10n ** 87n, suffix: "Ocv" },
-  { minDigits: 85, divisor: 10n ** 84n, suffix: "Spv" },
-  { minDigits: 82, divisor: 10n ** 81n, suffix: "Sxv" },
-  { minDigits: 79, divisor: 10n ** 78n, suffix: "Qiv" },
-  { minDigits: 76, divisor: 10n ** 75n, suffix: "Qav" },
-  { minDigits: 73, divisor: 10n ** 72n, suffix: "Tv" },
-  { minDigits: 70, divisor: 10n ** 69n, suffix: "Dv" },
-  { minDigits: 67, divisor: 10n ** 66n, suffix: "Uv" },
-  { minDigits: 64, divisor: 10n ** 63n, suffix: "Vg" },
-  { minDigits: 61, divisor: 10n ** 60n, suffix: "Nod" },
-  { minDigits: 58, divisor: 10n ** 57n, suffix: "Ocd" },
-  { minDigits: 55, divisor: 10n ** 54n, suffix: "Spd" },
-  { minDigits: 52, divisor: 10n ** 51n, suffix: "Sxd" },
-  { minDigits: 49, divisor: 10n ** 48n, suffix: "Qid" },
-  { minDigits: 46, divisor: 10n ** 45n, suffix: "Qad" },
-  { minDigits: 43, divisor: 10n ** 42n, suffix: "Td" },
-  { minDigits: 40, divisor: 10n ** 39n, suffix: "Dd" },
-  { minDigits: 37, divisor: 10n ** 36n, suffix: "Ud" },
-  { minDigits: 34, divisor: 10n ** 33n, suffix: "Dc" },
-  { minDigits: 31, divisor: 10n ** 30n, suffix: "No" },
-  { minDigits: 28, divisor: 10n ** 27n, suffix: "Oc" },
-  { minDigits: 25, divisor: 10n ** 24n, suffix: "Sp" },
-  { minDigits: 22, divisor: 10n ** 21n, suffix: "Sx" },
-  { minDigits: 19, divisor: 10n ** 18n, suffix: "Qi" },
-  { minDigits: 16, divisor: 10n ** 15n, suffix: "Qa" },
-  { minDigits: 13, divisor: 10n ** 12n, suffix: "T" },
-  { minDigits: 10, divisor: 10n ** 9n,  suffix: "B" },
-  { minDigits: 7,  divisor: 10n ** 6n,  suffix: "M" },
-  { minDigits: 4,  divisor: 10n ** 3n,  suffix: "K" }
+const ECONOMY_SUFFIX_LIST = [
+  "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+  "Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+  "Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+  "Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
 ];
 
+const ECONOMY_SUFFIX_ALIASES = {
+  sa: "sx",
+  q: "qa"
+};
+
+const BET_SUFFIX_EXP = (() => {
+  const map = { "": 0 };
+  ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+    map[symbol.toLowerCase()] = (idx + 1) * 3;
+  });
+  for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+    if (target in map) map[alias] = map[target];
+  }
+  return map;
+})();
+
+const BIG_MONEY_SCALES = ECONOMY_SUFFIX_LIST
+  .map((suffix, idx) => {
+    const exp = (idx + 1) * 3;
+    return { minDigits: exp + 1, divisor: 10n ** BigInt(exp), suffix };
+  })
+  .reverse();
+
+const SUFFIX_PATTERN = ECONOMY_SUFFIX_LIST
+  .slice()
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+
+const BET_REGEX = new RegExp(
+  `^([\\d,.]+)(${SUFFIX_PATTERN}|sa|q)?$`,
+  "i"
+);
 function toBigInt(value, fallback = 0n) {
   if (typeof value === "bigint") return value;
   if (value === null || value === undefined || value === "") return fallback;
@@ -111,8 +80,8 @@ function toBigInt(value, fallback = 0n) {
 
 function parseBetInput(raw) {
   if (!raw || typeof raw !== "string") return null;
-  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, "");
-  const match = cleaned.match(/^([\d,.]+)(tg|nov|ocv|spv|sxv|qiv|qav|qad|qid|sxd|spd|ocd|nod|qa|qi|sx|sp|oc|no|dc|ud|dd|td|vg|uv|dv|tv|k|m|b|t|q)?$/i);
+  const cleaned = raw.trim().toLowerCase().replace(/[$€£\s]/g, "");
+  const match = cleaned.match(BET_REGEX);
   if (!match) return null;
 
   const rawNum = match[1].replace(/,/g, ".");
@@ -153,7 +122,7 @@ function formatBigMoney(amount) {
   const absStr = absBig.toString();
   const len = absStr.length;
 
-  if (len > 96) {
+  if (len > 126) {
     const lead = absStr[0];
     const decimals = absStr.slice(1, 3).padEnd(2, "0");
     return `${isNeg ? "-" : ""}$${lead}.${decimals}e+${len - 1}`;
@@ -183,11 +152,10 @@ async function sendResult(api, message, threadID, senderID, payload) {
   }
   return message.reply(payload);
 }
-
 module.exports = {
   config: {
     name: "slot",
-    version: "6.6",
+    version: "6.7",
     author: "Aryan Chauhan",
     countDown: 0,
     role: 0,
@@ -265,8 +233,6 @@ module.exports = {
     slotData.count += 1;
     if (!slotData.lastPlay) slotData.lastPlay = now;
     const nextData = { ...(user?.data || {}), slotData };
-    await usersData.set(senderID, { data: nextData });
-
     const symbols = ["🍎", "🍍", "🍇", "🍊", "🍌", "⭐", "🔥", "💎", "7️⃣"];
 
     const lose = Math.random() < 0.40;
@@ -339,7 +305,7 @@ module.exports = {
 
     const rawNewBalance = currentMoney + balanceDelta;
     const newBalance = rawNewBalance > 0n ? rawNewBalance : 0n;
-    await usersData.set(senderID, { money: newBalance.toString() });
+    await usersData.set(senderID, { money: newBalance.toString(), data: nextData });
 
     const playerName = user?.name || String(senderID);
     const msg =
