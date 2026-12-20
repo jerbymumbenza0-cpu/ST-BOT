@@ -1,20 +1,28 @@
+"use strict";
+
 const { spawn } = require("child_process");
 const log = require("./logger/log.js");
+require("./economyBase.js"); // Base globale (K -> NoTg) validée au boot
 
 let lastStartTime = 0;
 let rapidCrashCount = 0;
+let currentChild = null;
+let isShuttingDown = false;
 
 function startProject() {
+	if (isShuttingDown) return;
 	lastStartTime = Date.now();
 
 	const child = spawn("node", ["Goat.js"], {
 		cwd: __dirname,
 		stdio: "inherit"
 	});
+	currentChild = child;
 
 	child.on("close", (code) => {
-		// Ignore uniquement un arrêt manuel volontaire (Ctrl+C ou code 0)
-		// Pour TOUT autre code (bug, crash, code 1, code 2, mémoire saturée...), on relance immédiatement !
+		currentChild = null;
+		if (isShuttingDown) return;
+
 		if (code !== 0 && code !== null) {
 			const uptime = Date.now() - lastStartTime;
 			rapidCrashCount = uptime < 5000 ? rapidCrashCount + 1 : 0;
@@ -28,11 +36,26 @@ function startProject() {
 	});
 
 	child.on("error", (err) => {
+		currentChild = null;
+		if (isShuttingDown) return;
+
 		log.error("PROCESS", `Erreur de lancement : ${err.message}. Nouvelle tentative dans 3 secondes...`);
 		setTimeout(() => {
 			startProject();
 		}, 3000);
 	});
 }
+
+function shutdown(signal) {
+	isShuttingDown = true;
+	log.info("PROCESS", `Arrêt demandé (${signal})...`);
+	if (currentChild && !currentChild.killed) {
+		currentChild.kill(signal);
+	}
+	process.exit(0);
+}
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 startProject();
