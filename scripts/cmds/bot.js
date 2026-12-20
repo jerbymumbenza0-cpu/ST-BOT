@@ -1,50 +1,41 @@
 const MIN_AMOUNT = 1;
-const MAX_AMOUNT = 1e93; // 1Tg (10^93)
+const MAX_AMOUNT = 1e123; // 1NoTg (10^123)
 
-const ECONOMY_SUFFIX_MAP = {
-  k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
-  q: 1e15,  qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
-  oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
-  dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
-  sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
-  vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
-  qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
-  ocv: 1e87, nov: 1e90, tg: 1e93
+const ECONOMY_SUFFIX_LIST = [
+  "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+  "Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+  "Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+  "Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
+];
+
+const ECONOMY_SUFFIX_ALIASES = {
+  sa: "sx"
 };
 
-const ECONOMY_UNITS = [
-  { value: 1e93, suffix: "Tg" },
-  { value: 1e90, suffix: "Nov" },
-  { value: 1e87, suffix: "Ocv" },
-  { value: 1e84, suffix: "Spv" },
-  { value: 1e81, suffix: "Sxv" },
-  { value: 1e78, suffix: "Qiv" },
-  { value: 1e75, suffix: "Qav" },
-  { value: 1e72, suffix: "Tv" },
-  { value: 1e69, suffix: "Dv" },
-  { value: 1e66, suffix: "Uv" },
-  { value: 1e63, suffix: "Vg" },
-  { value: 1e60, suffix: "Nod" },
-  { value: 1e57, suffix: "Ocd" },
-  { value: 1e54, suffix: "Spd" },
-  { value: 1e51, suffix: "Sxd" },
-  { value: 1e48, suffix: "Qid" },
-  { value: 1e45, suffix: "Qad" },
-  { value: 1e42, suffix: "Td" },
-  { value: 1e39, suffix: "Dd" },
-  { value: 1e36, suffix: "Ud" },
-  { value: 1e33, suffix: "Dc" },
-  { value: 1e30, suffix: "No" },
-  { value: 1e27, suffix: "Oc" },
-  { value: 1e24, suffix: "Sp" },
-  { value: 1e21, suffix: "Sx" },
-  { value: 1e18, suffix: "Qi" },
-  { value: 1e15, suffix: "Qa" },
-  { value: 1e12, suffix: "T" },
-  { value: 1e9,  suffix: "B" },
-  { value: 1e6,  suffix: "M" },
-  { value: 1e3,  suffix: "K" }
-];
+const ECONOMY_SUFFIX_MAP = (() => {
+  const map = {};
+  ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+    map[symbol.toLowerCase()] = Math.pow(10, (idx + 1) * 3);
+  });
+  for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+    if (map[target]) map[alias] = map[target];
+  }
+  return map;
+})();
+
+const ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
+  .map((symbol, idx) => ({
+    value: Math.pow(10, (idx + 1) * 3),
+    suffix: symbol
+  }))
+  .reverse();
+
+const SUFFIX_PATTERN = ECONOMY_SUFFIX_LIST
+  .slice()
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+
+const AMOUNT_REGEX = new RegExp(`^(\\d+(?:\\.\\d+)?)(${SUFFIX_PATTERN}|sa)?$`, "i");
 
 function formatMoney(amount) {
   if (isNaN(amount) || amount === null || amount === undefined) return "0$";
@@ -81,11 +72,13 @@ function parseAmount(input) {
     if (Number.isFinite(parsedGlobal)) return Math.floor(parsedGlobal);
   }
 
-  const match = cleaned.match(/^(\d+(?:\.\d+)?)(tg|nov|ocv|spv|sxv|qiv|qav|qad|qid|sxd|spd|ocd|nod|qa|qi|sx|sp|oc|no|dc|ud|dd|td|vg|uv|dv|tv|k|m|b|t|q)?$/i);
+  const match = cleaned.match(AMOUNT_REGEX);
   if (!match) return NaN;
 
   let value = parseFloat(match[1]);
-  const suffix = (match[2] || "").toLowerCase();
+  const rawSuffix = (match[2] || "").toLowerCase();
+  const suffix = ECONOMY_SUFFIX_ALIASES[rawSuffix] || rawSuffix;
+
   const suffixMap = global.ECONOMY_SUFFIX_MAP && typeof global.ECONOMY_SUFFIX_MAP === "object"
     ? { ...ECONOMY_SUFFIX_MAP, ...global.ECONOMY_SUFFIX_MAP }
     : ECONOMY_SUFFIX_MAP;
@@ -192,8 +185,8 @@ function buildSubcommandMenu(p, cmd, topic) {
     ungroup: { title: "✅ UNGROUP", desc: "Débannit un groupe (TID ou groupe actuel).", syntax: `${p}${cmd} ungroup [TID]`, examples: [`${p}${cmd} ungroup`, `${p}${cmd} ungroup 987654321012345`] },
     grouplist: { title: "📋 GROUP LIST", desc: "Affiche tous les groupes bannis.", syntax: `${p}${cmd} grouplist`, examples: [`${p}${cmd} grouplist`] },
     checkgroup: { title: "🔎 CHECK GROUP", desc: "Vérifie si un groupe est banni (TID ou groupe actuel).", syntax: `${p}${cmd} checkgroup [TID]`, examples: [`${p}${cmd} checkgroup`, `${p}${cmd} checkgroup 987654321012345`] },
-    addmoney: { title: "💵 ADD MONEY", desc: "Ajoute de l'argent sans limite maximale.", syntax: `${p}${cmd} addmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} addmoney 10t 100084729104`, `${p}${cmd} addmoney 1tg`] },
-    setmoney: { title: "💳 SET MONEY", desc: "Définit un solde exact (1$ à 1Tg).", syntax: `${p}${cmd} setmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} setmoney 5m 100084729104`, `${p}${cmd} setmoney 1tg`] },
+    addmoney: { title: "💵 ADD MONEY", desc: "Ajoute de l'argent sans limite maximale.", syntax: `${p}${cmd} addmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} addmoney 10t 100084729104`, `${p}${cmd} addmoney 1notg`] },
+    setmoney: { title: "💳 SET MONEY", desc: "Définit un solde exact (1$ à 1NoTg).", syntax: `${p}${cmd} setmoney <montant> [@mention|reply|UID]`, examples: [`${p}${cmd} setmoney 5m 100084729104`, `${p}${cmd} setmoney 1notg`] },
     removemoney: { title: "✂️ REMOVE MONEY", desc: "Retire un montant à un UID (min 0$).", syntax: `${p}${cmd} removemoney <montant> <UID|@mention|reply>`, examples: [`${p}${cmd} removemoney 2m 100084729104`] },
     resetmoney: { title: "🧹 RESET MONEY (0$)", desc: "Remet le solde d'une personne à 0$.", syntax: `${p}${cmd} resetmoney <UID|@mention|reply>`, examples: [`${p}${cmd} resetmoney 100084729104`] }
   };
@@ -212,11 +205,12 @@ function buildSubcommandMenu(p, cmd, topic) {
     `\n└──────────────────────────────`
   );
 }
+
 module.exports = {
   config: {
     name: "bot",
     aliases: ["botmenu", "bctrl"],
-    version: "3.3.0",
+    version: "3.4.0",
     author: "Assistant",
     countDown: 2,
     role: 2,
@@ -235,7 +229,6 @@ module.exports = {
         `▸ {pn} addmoney <montant> [UID] — Sans limite`
     }
   },
-
   onStart: async function ({ message, event, args, usersData, threadsData, commandName, prefix }) {
     const { senderID, threadID } = event || {};
     if (!isBotAdmin(senderID)) {
@@ -332,7 +325,7 @@ module.exports = {
         `▸ Statut : Autorisé`
       );
     }
-        if (sub === "add" || sub === "remove") {
+    if (sub === "add" || sub === "remove") {
       const targetID = extractTargetID(event, args.slice(1));
       if (!targetID) return message.reply(`❌ Précisez une cible : \`${activePrefix}${cmdName} ${sub} <@mention|reply|UID>\``);
       const adminList = getAdminArray();
