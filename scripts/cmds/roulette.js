@@ -2,54 +2,50 @@ const { createCanvas } = require("canvas");
 const fs = require("fs");
 const path = require("path");
 
-const MIN_BET = 10;
-const MAX_BET = 1e93; // 1Tg (10^93)
-const DEFAULT_BET = 50;
+const ECONOMY_SUFFIX_LIST = [
+	"K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+	"Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+	"Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+	"Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
+];
 
-const ECONOMY_SUFFIX_MAP = {
-	k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
-	q: 1e15,  qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
-	oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
-	dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
-	sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
-	vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
-	qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
-	ocv: 1e87, nov: 1e90, tg: 1e93
+const ECONOMY_SUFFIX_ALIASES = {
+	sa: "sx",
+	q: "qa"
 };
 
-const ECONOMY_UNITS = [
-	{ value: 1e93, suffix: "Tg" },
-	{ value: 1e90, suffix: "Nov" },
-	{ value: 1e87, suffix: "Ocv" },
-	{ value: 1e84, suffix: "Spv" },
-	{ value: 1e81, suffix: "Sxv" },
-	{ value: 1e78, suffix: "Qiv" },
-	{ value: 1e75, suffix: "Qav" },
-	{ value: 1e72, suffix: "Tv" },
-	{ value: 1e69, suffix: "Dv" },
-	{ value: 1e66, suffix: "Uv" },
-	{ value: 1e63, suffix: "Vg" },
-	{ value: 1e60, suffix: "Nod" },
-	{ value: 1e57, suffix: "Ocd" },
-	{ value: 1e54, suffix: "Spd" },
-	{ value: 1e51, suffix: "Sxd" },
-	{ value: 1e48, suffix: "Qid" },
-	{ value: 1e45, suffix: "Qad" },
-	{ value: 1e42, suffix: "Td" },
-	{ value: 1e39, suffix: "Dd" },
-	{ value: 1e36, suffix: "Ud" },
-	{ value: 1e33, suffix: "Dc" },
-	{ value: 1e30, suffix: "No" },
-	{ value: 1e27, suffix: "Oc" },
-	{ value: 1e24, suffix: "Sp" },
-	{ value: 1e21, suffix: "Sx" },
-	{ value: 1e18, suffix: "Qi" },
-	{ value: 1e15, suffix: "Qa" },
-	{ value: 1e12, suffix: "T" },
-	{ value: 1e9,  suffix: "B" },
-	{ value: 1e6,  suffix: "M" },
-	{ value: 1e3,  suffix: "K" }
-];
+const MIN_BET = 1;                  // 1$
+const MAX_BET = 1e60;               // 1NoDc (20e rang)
+const DEFAULT_BET = 50;
+
+const ECONOMY_SUFFIX_MAP = (() => {
+	const map = {};
+	ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+		map[symbol.toLowerCase()] = Math.pow(10, (idx + 1) * 3);
+	});
+	for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+		if (map[target]) map[alias] = map[target];
+	}
+	return map;
+})();
+
+const ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
+	.map((symbol, idx) => ({
+		value: Math.pow(10, (idx + 1) * 3),
+		suffix: symbol,
+		symbol
+	}))
+	.reverse();
+
+const SUFFIX_PATTERN = ECONOMY_SUFFIX_LIST
+	.slice()
+	.sort((a, b) => b.length - a.length)
+	.join("|");
+
+const AMOUNT_REGEX = new RegExp(
+	`^(\\d+(?:\\.\\d+)?)(${SUFFIX_PATTERN}|sa|q)?$`,
+	"i"
+);
 
 function formatMoney(amount, withSymbol = true) {
 	const num = Number(amount);
@@ -93,7 +89,7 @@ function parseBet(input, balance = 0) {
 		if (Number.isFinite(parsedGlobal)) return Math.floor(parsedGlobal);
 	}
 
-	const match = cleaned.match(/^(\d+(?:\.\d+)?)(tg|nov|ocv|spv|sxv|qiv|qav|qad|qid|sxd|spd|ocd|nod|qa|qi|sx|sp|oc|no|dc|ud|dd|td|vg|uv|dv|tv|k|m|b|t|q)?$/i);
+	const match = cleaned.match(AMOUNT_REGEX);
 	if (!match) return NaN;
 
 	let value = parseFloat(match[1]);
@@ -109,17 +105,16 @@ function parseBet(input, balance = 0) {
 
 	return Number.isFinite(value) ? Math.floor(value) : NaN;
 }
-
 module.exports = {
 	config: {
 		name: "roulette",
-		version: "1.1.0",
-		author: "Gemini",
+		version: "1.2.0",
+		author: "pedro",
 		countDown: 10,
 		role: 0,
 		shortDescription: {
-			en: "Neon Canvas target game (up to 1Tg)",
-			fr: "Jeu de cibles néon en Canvas (jusqu'à 1Tg)"
+			en: "Neon Canvas target game (up to 1NoDc)",
+			fr: "Jeu de cibles néon en Canvas (jusqu'à 1NoDc)"
 		},
 		longDescription: {
 			en: "Pick a target slot (1 to 6) on a generated Canvas board to win points or hit a trap!",
@@ -145,7 +140,7 @@ module.exports = {
 
 		const bet = parseBet(args[0], userMoney || 0);
 		if (Number.isNaN(bet)) {
-			return message.reply("❌ Montant invalide ! Exemples : `roulette 500`, `roulette 50k`, `roulette 10qa`, `roulette 1tg`, `roulette all`");
+			return message.reply("❌ Montant invalide ! Exemples : `roulette 500`, `roulette 50k`, `roulette 10qa`, `roulette 1nodc`, `roulette all`");
 		}
 		if (bet < MIN_BET) {
 			return message.reply(`❌ Mise minimum : **${formatMoney(MIN_BET, false)} pts**.`);
@@ -275,7 +270,6 @@ module.exports = {
 		}
 	}
 };
-
 function renderBoardCanvas({ title, subtitle, slots, revealedIndex }) {
 	const width = 900;
 	const height = 540;
