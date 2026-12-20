@@ -25,7 +25,6 @@ const ECONOMY_SUFFIX_LIST = [
 const ECONOMY_SUFFIX_ALIASES = {
         sa: "sx"
 };
-
 const CANONICAL_ECONOMY_SUFFIX_MAP = (() => {
         const map = {};
         ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
@@ -40,32 +39,46 @@ const CANONICAL_ECONOMY_SUFFIX_MAP = (() => {
 const CANONICAL_ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
         .map((symbol, idx) => ({
                 value: Math.pow(10, (idx + 1) * 3),
-                symbol
+                symbol,
+                suffix: symbol
         }))
         .reverse();
+
+const ECONOMY_SUFFIX_PATTERN = ECONOMY_SUFFIX_LIST
+        .slice()
+        .sort((a, b) => b.length - a.length)
+        .join("|");
+
+const ECONOMY_AMOUNT_REGEX = new RegExp(
+        `^(-?\\d+(?:[.,]\\d+)?)\\s*(${ECONOMY_SUFFIX_PATTERN}|sa)?$`,
+        "i"
+);
 
 const ECONOMY_SUFFIX_MAP = CANONICAL_ECONOMY_SUFFIX_MAP;
 const ECONOMY_UNITS = CANONICAL_ECONOMY_UNITS;
 
 function parseAmount(raw) {
         if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
-        const cleaned = String(raw || "")
+        const cleaned = String(raw ?? "")
                 .trim()
-                .replace(/\s+/g, "")
+                .replace(/[$€£\s]/g, "")
                 .replace(",", ".");
-        const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,6})$/);
+        if (!cleaned) return NaN;
+        const match = cleaned.match(ECONOMY_AMOUNT_REGEX);
         if (!match) return NaN;
         const value = Number(match[1]);
-        const suffix = match[2].toLowerCase();
         if (!Number.isFinite(value)) return NaN;
-        if (!suffix) return value;
+        const rawSuffix = (match[2] || "").toLowerCase();
+        if (!rawSuffix) return value;
+        const suffix = ECONOMY_SUFFIX_ALIASES[rawSuffix] || rawSuffix;
         const mult = CANONICAL_ECONOMY_SUFFIX_MAP[suffix];
         return mult ? value * mult : NaN;
 }
 
-function formatMoney(value, { includeSmall = true } = {}) {
+function formatMoney(value, { includeSmall = true, withDollar = false, decimals = 2 } = {}) {
         const num = Number(value);
-        if (!Number.isFinite(num)) return "0";
+        const tail = withDollar ? "$" : "";
+        if (!Number.isFinite(num)) return num > 0 ? `∞${tail}` : `0${tail}`;
         const sign = num < 0 ? "-" : "";
         const abs = Math.abs(num);
         const regionCode = global.GoatBot?.config?.language || "fr-FR";
@@ -73,11 +86,11 @@ function formatMoney(value, { includeSmall = true } = {}) {
         for (const unit of CANONICAL_ECONOMY_UNITS) {
                 if (!includeSmall && (unit.symbol === "K" || unit.symbol === "M")) continue;
                 if (abs >= unit.value) {
-                        const short = (abs / unit.value).toFixed(2).replace(/\.?0+$/, "");
-                        return `${sign}${short}${unit.symbol}`;
+                        const short = (abs / unit.value).toFixed(decimals).replace(/\.?0+$/, "");
+                        return `${sign}${short}${unit.symbol}${tail}`;
                 }
         }
-        return `${sign}${Math.round(abs).toLocaleString(regionCode)}`;
+        return `${sign}${Math.round(abs).toLocaleString(regionCode)}${tail}`;
 }
 let driveApi = null;
 const word = [
@@ -798,6 +811,7 @@ const utils = {
         CustomError,
         TaskQueue,
         ECONOMY_SUFFIX_LIST,
+        ECONOMY_SUFFIX_ALIASES,
         ECONOMY_SUFFIX_MAP,
         ECONOMY_UNITS,
 
@@ -878,8 +892,8 @@ const utils = {
                        ownerUIDs.includes(id) || ownerUIDs.includes(senderID);
         },
 };
-
 global.ECONOMY_SUFFIX_LIST = Object.freeze([...ECONOMY_SUFFIX_LIST]);
+global.ECONOMY_SUFFIX_ALIASES = Object.freeze({ ...ECONOMY_SUFFIX_ALIASES });
 global.ECONOMY_SUFFIX_MAP = Object.freeze({ ...CANONICAL_ECONOMY_SUFFIX_MAP });
 global.ECONOMY_UNITS = Object.freeze([...CANONICAL_ECONOMY_UNITS]);
 global.parseAmount = parseAmount;
