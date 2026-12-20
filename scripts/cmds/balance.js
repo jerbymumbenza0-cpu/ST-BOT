@@ -12,6 +12,35 @@ const BANK_MONGO_URI =
 const BANK_CACHE_TTL_MS = 2000;
 let bankUsersCache = { at: 0, users: null };
 
+const ECONOMY_SUFFIX_LIST = [
+  "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+  "Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+  "Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+  "Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
+];
+
+const ECONOMY_SUFFIX_ALIASES = {
+  sa: "sx"
+};
+
+const ECONOMY_SUFFIX_MAP = (() => {
+  const map = {};
+  ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+    map[symbol.toLowerCase()] = Math.pow(10, (idx + 1) * 3);
+  });
+  for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+    if (map[target]) map[alias] = map[target];
+  }
+  return map;
+})();
+
+const CANONICAL_ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
+  .map((symbol, idx) => ({
+    value: Math.pow(10, (idx + 1) * 3),
+    symbol
+  }))
+  .reverse();
+
 function resolveBankDbName(uri) {
   try {
     const afterHost = uri.split(".net/")[1] || "";
@@ -61,7 +90,6 @@ function readVaultXBankBalanceFromUsers(users, uid, userDoc = null) {
   const fallback = Number(userDoc?.vaultxBank?.bank ?? userDoc?.pedroBank?.bank ?? 0);
   return Number.isFinite(fallback) ? fallback : 0;
 }
-
 function getHighResAvatarUrl(uid, info = {}) {
   const raw =
     info.profilePicUrl ||
@@ -125,6 +153,23 @@ function drawCircleAvatar(ctx, img, cx, cy, r) {
   ctx.restore();
 }
 
+function parseAmount(raw) {
+  if (typeof global.parseAmount === "function") {
+    const parsedGlobal = global.parseAmount(raw);
+    if (Number.isFinite(parsedGlobal)) return parsedGlobal;
+  }
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+  const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
+  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,6})$/);
+  if (!match) return NaN;
+  const value = Number(match[1]);
+  const suffix = match[2].toLowerCase();
+  if (!Number.isFinite(value)) return NaN;
+  if (!suffix) return value;
+  const mult = ECONOMY_SUFFIX_MAP[suffix];
+  return mult ? value * mult : NaN;
+}
+
 function formatMoney(amount) {
   if (typeof global.formatMoney === "function") {
     return global.formatMoney(amount);
@@ -134,39 +179,12 @@ function formatMoney(amount) {
   const sign = n < 0 ? "-" : "";
   const abs = Math.abs(n);
 
-  const units = global.ECONOMY_UNITS || [
-    { value: 1e93, symbol: "Tg" },
-    { value: 1e90, symbol: "Nov" },
-    { value: 1e87, symbol: "Ocv" },
-    { value: 1e84, symbol: "Spv" },
-    { value: 1e81, symbol: "Sxv" },
-    { value: 1e78, symbol: "Qiv" },
-    { value: 1e75, symbol: "Qav" },
-    { value: 1e72, symbol: "Tv" },
-    { value: 1e69, symbol: "Dv" },
-    { value: 1e66, symbol: "Uv" },
-    { value: 1e63, symbol: "Vg" },
-    { value: 1e60, symbol: "Nod" },
-    { value: 1e57, symbol: "Ocd" },
-    { value: 1e54, symbol: "Spd" },
-    { value: 1e51, symbol: "Sxd" },
-    { value: 1e48, symbol: "Qid" },
-    { value: 1e45, symbol: "Qad" },
-    { value: 1e42, symbol: "Td" },
-    { value: 1e39, symbol: "Dd" },
-    { value: 1e36, symbol: "Ud" },
-    { value: 1e33, symbol: "Dc" },
-    { value: 1e30, symbol: "No" },
-    { value: 1e27, symbol: "Oc" },
-    { value: 1e24, symbol: "Sp" },
-    { value: 1e21, symbol: "Sx" },
-    { value: 1e18, symbol: "Qi" },
-    { value: 1e15, symbol: "Qa" },
-    { value: 1e12, symbol: "T" },
-    { value: 1e9,  symbol: "B" },
-    { value: 1e6,  symbol: "M" },
-    { value: 1e3,  symbol: "K" }
-  ];
+  const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
+    ? global.ECONOMY_UNITS.map((u) => ({
+        value: u.value,
+        symbol: u.symbol || u.suffix
+      }))
+    : CANONICAL_ECONOMY_UNITS;
 
   for (const u of units) {
     if (abs >= u.value) {
@@ -196,7 +214,7 @@ module.exports = {
   config: {
     name: "bal",
     aliases: ["balance", "solde"],
-    version: "4.1.0",
+    version: "4.2.0",
     author: "PEDRI",
     countDown: 5,
     role: 0,
@@ -263,18 +281,20 @@ module.exports = {
 
     if (subCommand === "give") {
       let targetID = null;
-      let amount = 0;
+      let rawAmount = null;
 
       if (event.messageReply) {
         targetID = String(event.messageReply.senderID);
-        amount = Number(args[1]);
+        rawAmount = args[1];
       } else if (event.mentions && Object.keys(event.mentions).length > 0) {
         targetID = String(Object.keys(event.mentions)[0]);
-        amount = Number(args[args.length - 1]);
+        rawAmount = args[args.length - 1];
       } else {
         targetID = args[1] ? String(args[1]) : null;
-        amount = Number(args[2]);
+        rawAmount = args[2];
       }
+
+      const amount = Math.floor(parseAmount(rawAmount));
 
       if (!targetID || !Number.isFinite(amount) || amount <= 0) {
         return message.reply(
@@ -349,7 +369,6 @@ module.exports = {
           `💰 Total reçu : ${formatMoney(stats.received)} pièces`
       );
     }
-
     if (subCommand === "top") {
       const ranking = await getRanking();
       if (!ranking.length) {
@@ -524,7 +543,7 @@ module.exports = {
         }, 30000);
       }
     }
-        let targetID = senderID;
+    let targetID = senderID;
 
     if (event.messageReply) {
       targetID = String(event.messageReply.senderID);
