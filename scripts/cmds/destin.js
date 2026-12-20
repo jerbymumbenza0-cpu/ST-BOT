@@ -2,7 +2,7 @@ module.exports = {
   config: {
     name: "destin",
     aliases: ["vaggo", "bhobisshot", "fate"],
-    version: "2.1",
+    version: "2.3",
     author: "Chitron Bhattacharjee",
     countDown: 3,
     role: 0,
@@ -11,13 +11,13 @@ module.exports = {
       en: "🔮 Personal fate prediction system"
     },
     longDescription: {
-      fr: "Prédictions détaillées pour un utilisateur (mort, enfants, amour, talent, chance, richesse, vie antérieure).",
-      en: "Detailed predictions for a user (death, children, love, talent, luck, wealth, past life)."
+      fr: "Prédictions détaillées pour un utilisateur (mort, enfants, amour, talent, chance, richesse, vie antérieure), renouvelées toutes les heures.",
+      en: "Detailed predictions for a user (death, children, love, talent, luck, wealth, past life), refreshed hourly."
     },
     category: "fun",
     guide: {
-      fr: "{pn} [@mention | ID | nom] (optionnel)",
-      en: "{pn} [@mention | ID | name] (optional)"
+      fr: "{pn} [@mention | UID | réponse à un message | nom] (optionnel)",
+      en: "{pn} [@mention | UID | reply | name] (optional)"
     }
   },
 
@@ -29,13 +29,17 @@ module.exports = {
       let targetID = String(event.senderID || "");
       let targetName = "";
 
-      if (mentionIDs.length > 0) {
+      if (event.messageReply?.senderID) {
+        targetID = String(event.messageReply.senderID);
+      } else if (mentionIDs.length > 0) {
         targetID = String(mentionIDs[0]);
         targetName = String(mentions[targetID] || "").replace(/^@/, "").trim();
       } else if (args.length > 0) {
         const rawArg = args.join(" ").trim();
         targetID = rawArg;
-        targetName = rawArg;
+        if (!/^\d+$/.test(rawArg)) {
+          targetName = rawArg;
+        }
       }
 
       if (api?.getUserInfo && /^\d+$/.test(targetID)) {
@@ -48,7 +52,9 @@ module.exports = {
 
       if (!targetName) targetName = targetID || "Voyageur";
 
-      // Hash déterministe pour éviter que toutes les catégories retombent sur le même index
+      // Hash déterministe renouvelé toutes les 1 heure (3600000 ms)
+      const hourBucket = Math.floor(Date.now() / (60 * 60 * 1000));
+
       const hashString = (str) => {
         let h = 2166136261;
         const s = String(str);
@@ -59,7 +65,7 @@ module.exports = {
         return h >>> 0;
       };
 
-      const baseHash = hashString(`${targetID}:${targetName}`);
+      const baseHash = hashString(`${targetID}:${targetName}:${hourBucket}`);
       const pick = (arr, salt = 0) => {
         const h = hashString(`${baseHash}:${salt}`);
         return arr[h % arr.length];
