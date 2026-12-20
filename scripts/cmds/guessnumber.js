@@ -22,116 +22,53 @@ module.exports = {
 	config: {
 		name: "guessnumber",
 		aliases: ["guessnum"],
-		version: "1.1",
-		author: "NTKhang",
+		version: "1.3",
+		author: "国︱PEDRI ぐ條",
 		countDown: 5,
 		role: 0,
 		description: {
-			vi: "Game đoán số",
-			en: "Guess number game",
 			fr: "Jeu devine le nombre"
 		},
 		category: "game",
 		guide: {
-			vi: "  {pn} [4 | 5 | 6] [single | multi]: tạo một bàn chơi mới, với:"
-				+ "\n    4 5 6 là số chữ số của số cần đoán, mặc định là 4."
-				+ "\n    single | multi là chế độ chơi, single là 1 người chơi, multi là nhiều người chơi, mặc định là single."
-				+ "\n   Ví dụ:"
-				+ "\n    {pn}"
-				+ "\n    {pn} 4 single"
-				+ "\n"
-				+ "\n   Cách chơi: người chơi trả lời tin nhắn của bot theo quy tắc sau:"
-				+ "\n   Bạn có " + rows.map(item => `${item.row} lần (${item.col} số)`).join(", ") + "."
-				+ "\n   Sau mỗi lần đoán, bạn sẽ nhận được thêm gợi ý là số lượng chữ số đúng (hiển thị bên trái) và số lượng chữ số đúng vị trí (hiển thị bên phải)."
-				+ "\n   Lưu ý: Số được hình thành với các chữ số từ 0 đến 9, mỗi chữ số xuất hiện duy nhất một lần và số có thể đứng đầu là 0."
-				+ "\n\n   {pn} rank <trang>: xem bảng xếp hạng."
-				+ "\n   {pn} info [<uid> | <@tag> | <reply> | <để trống>]: xem thông tin xếp hạng của bạn hoặc người khác."
-				+ "\n   {pn} reset: reset bảng xếp hạng (chỉ admin bot).",
-			en: "  {pn} [4 | 5 | 6] [single | multi]: create a new game, with:"
-				+ "\n    4 5 6 is the number of digits of the number to guess, default is 4."
-				+ "\n    single | multi is the game mode, single is 1 player, multi is multi player, default is single."
-				+ "\n   Example:"
-				+ "\n    {pn}"
-				+ "\n    {pn} 4 single"
-				+ "\n"
-				+ "\n   How to play: the player replies to the message of the bot with the following rules:"
-				+ "\n   You have " + rows.map(item => `${item.row} times (${item.col} numbers)`).join(", ") + "."
-				+ "\n   After each guess, you will get additional hints of the number of correct digits (shown on the left) and the number of correct digits (shown on the right)."
-				+ "\n   Note: The number is formed with digits from 0 to 9, each digit appears only once and the number can start with 0."
-				+ "\n\n   {pn} rank <page>: view the ranking."
-				+ "\n   {pn} info [<uid> | <@tag> | <reply> | <empty>]: view your or other's ranking information."
-				+ "\n   {pn} reset: reset the ranking (only admin bot).",
-			fr: "  {pn} [4 | 5 | 6] [single | multi] : créer une nouvelle partie, avec :"
-				+ "\n    4 5 6 correspond au nombre de chiffres à deviner (4 par défaut)."
-				+ "\n    single | multi correspond au mode de jeu : single (1 joueur), multi (multijoueur), single par défaut."
+			fr: "  {pn} [4 | 5 | 6] [solo | multi] : créer une nouvelle partie, avec :"
+				+ "\n    4, 5 ou 6 correspond au nombre de chiffres à deviner (4 par défaut)."
+				+ "\n    solo | multi correspond au mode de jeu : solo (1 joueur), multi (multijoueur), solo par défaut."
 				+ "\n   Exemple :"
 				+ "\n    {pn}"
-				+ "\n    {pn} 4 single"
+				+ "\n    {pn} 4 solo"
 				+ "\n"
 				+ "\n   Comment jouer : répondez au message du bot selon les règles suivantes :"
 				+ "\n   Vous avez " + rows.map(item => `${item.row} essais (${item.col} chiffres)`).join(", ") + "."
 				+ "\n   Après chaque essai, vous recevrez des indices : le nombre de chiffres corrects (à gauche) et le nombre de chiffres bien placés (à droite)."
 				+ "\n   Remarque : le nombre est composé de chiffres de 0 à 9, chaque chiffre n'apparaît qu'une seule fois et peut commencer par 0."
-				+ "\n\n   {pn} rank <page> : voir le classement."
+				+ "\n\n   {pn} menu / {pn} help : afficher le menu et l'aide."
+				+ "\n   {pn} rank <page> (ou {pn} top <page>) : voir le classement."
 				+ "\n   {pn} info [<uid> | <@tag> | <réponse> | <vide>] : voir vos statistiques ou celles d'un autre joueur."
-				+ "\n   {pn} reset : réinitialiser le classement (admin du bot uniquement)."
 		}
 	},
 
 	langs: {
-		vi: {
-			charts: "🏆 | Bảng xếp hạng:\n%1",
-			pageInfo: "Trang %1/%2",
-			noScore: "⭕ | Hiện tại chưa có ai ghi điểm.",
-			noPermissionReset: "⚠️ | Bạn không có quyền reset bảng xếp hạng.",
-			notFoundUser: "⚠️ | Không tìm thấy người dùng có id %1 trong bảng xếp hạng.",
-			userRankInfo: "🏆 | Thông tin xếp hạng:\nTên: %1\nĐiểm: %2\nSố lần chơi: %3\nSố lần thắng: %4\n%5\nSố lần thua: %6\nTỉ lệ thắng: %7%\nTổng thời gian chơi: %8",
-			digits: "%1 chữ số: %2",
-			resetRankSuccess: "✅ | Reset bảng xếp hạng thành công.",
-			invalidCol: "⚠️ | Vui lòng nhập số chữ số của số cần đoán là 4, 5 hoặc 6",
-			invalidMode: "⚠️ | Vui lòng nhập chế độ chơi là single hoặc multi",
-			created: "✅ | Tạo bàn chơi thành công.",
-			gameName: "GAME ĐOÁN SỐ",
-			gameGuide: "⏳ | Cách chơi:\nBạn có %1 lần đoán.\nSau mỗi lần đoán, bạn sẽ nhận được thêm gợi ý là số lượng chữ số đúng (hiển thị bên trái) và số lượng chữ số đúng vị trí (hiển thị bên phải).",
-			gameNote: "📄 | Lưu ý:\nSố được hình thành với các chữ số từ 0 đến 9, mỗi chữ số xuất hiện duy nhất một lần và số có thể đứng đầu là 0.",
-			replyToPlayGame: "🎮 | Phản hồi tin nhắn hình ảnh bên dưới kèm theo %1 số bạn đoán để chơi game.",
-			invalidNumbers: "⚠️ | Vui lòng nhập %1 số bạn muốn đoán",
-			win: "🎉 | Chúc mừng bạn đã đoán đúng số %1 sau %2 lần đoán và nhận được %3 điểm thưởng.",
-			loss: "🤦‍♂️ | Bạn đã thua, số đúng là %1."
-		},
-		en: {
-			charts: "🏆 | Ranking:\n%1",
-			pageInfo: "Page %1/%2",
-			noScore: "⭕ | There is no one who has scored.",
-			noPermissionReset: "⚠️ | You do not have permission to reset the ranking.",
-			notFoundUser: "⚠️ | Could not find user with id %1 in the ranking.",
-			userRankInfo: "🏆 | Ranking information:\nName: %1\nScore: %2\nNumber of games: %3\nNumber of wins: %4\n%5\nNumber of losses: %6\nWin rate: %7%\nTotal play time: %8",
-			digits: "%1 digits: %2",
-			resetRankSuccess: "✅ | Reset the ranking successfully.",
-			invalidCol: "⚠️ | Please enter the number of digits of the number to guess is 4, 5 or 6",
-			invalidMode: "⚠️ | Please enter the game mode is single or multi",
-			created: "✅ | Create game successfully.",
-			gameName: "GUESS NUMBER GAME",
-			gameGuide: "⏳ | How to play:\nYou have %1 guesses.\nAfter each guess, you will get additional hints of the number of correct digits (shown on the left) and the number of correct digits (shown on the right).",
-			gameNote: "📄 | Note:\nThe number is formed with digits from 0 to 9, each digit appears only once and the number can start with 0.",
-			replyToPlayGame: "🎮 | Reply to the message below with the image of %1 numbers you guess to play the game.",
-			invalidNumbers: "⚠️ | Please enter %1 numbers you want to guess",
-			win: "🎉 | Congratulations you guessed the number %1 after %2 guesses and received %3 bonus points.",
-			loss: "🤦‍♂️ | You lost, the correct number is %1."
-		},
 		fr: {
 			charts: "🏆 | Classement :\n%1",
 			pageInfo: "Page %1/%2",
 			noScore: "⭕ | Personne n'a encore marqué de points.",
-			noPermissionReset: "⚠️ | Vous n'avez pas la permission de réinitialiser le classement.",
 			notFoundUser: "⚠️ | Utilisateur avec l'ID %1 introuvable dans le classement.",
 			userRankInfo: "🏆 | Informations de classement :\nNom : %1\nScore : %2\nParties jouées : %3\nVictoires : %4\n%5\nDéfaites : %6\nTaux de victoire : %7%\nTemps de jeu total : %8",
 			digits: "%1 chiffres : %2",
-			resetRankSuccess: "✅ | Classement réinitialisé avec succès.",
 			invalidCol: "⚠️ | Veuillez choisir un nombre de chiffres égal à 4, 5 ou 6.",
-			invalidMode: "⚠️ | Veuillez choisir le mode single ou multi.",
+			invalidMode: "⚠️ | Veuillez choisir le mode solo ou multi.",
 			created: "✅ | Partie créée avec succès.",
 			gameName: "JEU DEVINE LE NOMBRE",
+			gameMenu: "🎮 | Menu Devine le Nombre\n"
+				+ "• {pn} [4|5|6] [solo|multi] : lancer une partie (4 chiffres, mode solo par défaut).\n"
+				+ "• {pn} top ou {pn} rank [page] : voir le classement.\n"
+				+ "• {pn} info [@tag|UID|réponse] : voir tes stats ou celles d'un joueur.\n"
+				+ "• {pn} menu / {pn} help : afficher ce menu.\n\n"
+				+ "📖 | Comment jouer :\n"
+				+ "• Réponds à l'image envoyée par le bot avec le bon nombre de chiffres (0 autorisé au début, sans doublons).\n"
+				+ "• Chiffre à gauche = chiffres présents dans la réponse ; chiffre à droite = chiffres bien placés.\n"
+				+ "• Cases vertes = bien placé ; cases jaunes/dorées = présent mais mal placé.",
 			gameGuide: "⏳ | Comment jouer :\nVous avez %1 essais.\nAprès chaque essai, vous recevrez des indices : le nombre de chiffres corrects (à gauche) et le nombre de chiffres bien placés (à droite).",
 			gameNote: "📄 | Remarque :\nLe nombre est composé de chiffres de 0 à 9, chaque chiffre n'apparaît qu'une seule fois et peut commencer par 0.",
 			replyToPlayGame: "🎮 | Répondez au message image ci-dessous avec les %1 chiffres que vous proposez pour jouer.",
@@ -140,9 +77,13 @@ module.exports = {
 			loss: "🤦‍♂️ | Dommage, vous avez perdu. Le bon nombre était %1."
 		}
 	},
+		onStart: async function ({ message, event, getLang, commandName, args, globalData, usersData }) {
+		const subCommand = (args[0] || "").toLowerCase();
 
-	onStart: async function ({ message, event, getLang, commandName, args, globalData, usersData, role }) {
-		if (args[0] == "rank") {
+		if (subCommand === "menu" || subCommand === "help") {
+			return message.reply(getLang("gameMenu").replace(/\{pn\}/g, commandName));
+		}
+		else if (subCommand === "rank" || subCommand === "top") {
 			const rankGuessNumber = await globalData.get("rankGuessNumber", "data", []);
 			if (!rankGuessNumber.length)
 				return message.reply(getLang("noScore"));
@@ -169,7 +110,7 @@ module.exports = {
 
 			return message.reply(getLang("charts", rankGuessNumberText || getLang("noScore")) + "\n" + getLang("pageInfo", page, Math.ceil(rankGuessNumber.length / maxUserOnePage)));
 		}
-		else if (args[0] == "info") {
+		else if (subCommand === "info") {
 			const rankGuessNumber = await globalData.get("rankGuessNumber", "data", []);
 			let targetID;
 			if (Object.keys(event.mentions).length)
@@ -197,18 +138,12 @@ module.exports = {
 			const playTime = convertTime(userDataGuessNumber.wins.reduce((a, b) => a + b.timeSuccess, 0) + userDataGuessNumber.losses.reduce((a, b) => a + b.timeSuccess, 0));
 			return message.reply(getLang("userRankInfo", userName, pointsReceived, playNumber, winNumber, Object.keys(winInfo).map(item => `  + ${getLang("digits", item, winInfo[item])}`).join("\n"), lossNumber, winRate, playTime));
 		}
-		else if (args[0] == "reset") {
-			if (role < 2)
-				return message.reply(getLang("noPermissionReset"));
-			await globalData.set("rankGuessNumber", [], "data");
-			return message.reply(getLang("resetRankSuccess"));
-		}
 
 		const col = parseInt(args.join(" ").match(/(\d+)/)?.[1] || 4);
 		const levelOfDifficult = rows.find(item => item.col == col);
 		if (!levelOfDifficult)
 			return message.reply(getLang("invalidCol"));
-		const mode = args.join(" ").match(/(single|multi|-s|-m)/)?.[1] || "single";
+		const mode = args.join(" ").match(/(solo|multi|single|-s|-m)/)?.[1] || "solo";
 		const row = levelOfDifficult.row || 10;
 
 		const options = {
@@ -243,9 +178,9 @@ module.exports = {
 			});
 		});
 	},
-				onReply: async ({ message, Reply, event, getLang, commandName, globalData }) => {
+		onReply: async ({ message, Reply, event, getLang, commandName, globalData }) => {
 		const { gameData: oldGameData } = Reply;
-		if (event.senderID != Reply.author && oldGameData.mode == "single")
+		if (event.senderID != Reply.author && (oldGameData.mode == "solo" || oldGameData.mode == "single"))
 			return;
 
 		const numbers = (event.body || "").split("").map(item => item.trim()).filter(item => item != "" && !isNaN(item));
@@ -423,8 +358,8 @@ function getPositionOfSquare(x, y, sizeOfOneSquare, distance, marginX, marginY, 
 		xInSide,
 		yInSide
 	};
-	}
-	function guessNumberGame(options) {
+}
+function guessNumberGame(options) {
 	let { numbers, ctx, canvas, tryNumber, row, ctxNumbers, canvasNumbers, ctxHightLight, canvasHightLight } = options;
 	const { col, answer, gameName, gameGuide, gameNote, winText = "GAGNÉ" } = options;
 	tryNumber--;
@@ -637,5 +572,4 @@ function getPositionOfSquare(x, y, sizeOfOneSquare, distance, marginX, marginY, 
 		ctxNumbers,
 		canvasNumbers
 	};
-	}
-			
+}
