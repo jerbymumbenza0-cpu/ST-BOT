@@ -1,18 +1,122 @@
+function invokeApi(fn) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (err, data) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve(data || {});
+    };
+
+    try {
+      const res = fn(done);
+      if (res && typeof res.then === "function") {
+        res.then((data) => done(null, data)).catch((err) => done(err));
+      }
+    } catch (err) {
+      done(err);
+    }
+  });
+}
+
+function extractStoriesList(result) {
+  if (!result) return { stories: [], count: 0 };
+
+  if (Array.isArray(result)) {
+    return { stories: result, count: result.length };
+  }
+
+  if (Array.isArray(result.stories)) {
+    const count = typeof result.count === "number" ? result.count : result.stories.length;
+    return { stories: result.stories, count };
+  }
+
+  if (Array.isArray(result.buckets)) {
+    const flattened = [];
+    for (const bucket of result.buckets) {
+      const bucketId = bucket?.id || bucket?.bucket_id;
+      const items = Array.isArray(bucket?.stories) ? bucket.stories : [];
+      for (const item of items) {
+        flattened.push({
+          ...item,
+          id: item?.id || item?.story_id || bucketId,
+          bucket_id: item?.bucket_id || bucketId
+        });
+      }
+    }
+    const count = typeof result.count === "number" ? result.count : flattened.length;
+    return { stories: flattened, count };
+  }
+
+  if (result.data) {
+    return extractStoriesList(result.data);
+  }
+
+  return { stories: [], count: typeof result.count === "number" ? result.count : 0 };
+}
+
+function normalizeReaction(raw) {
+  if (!raw) return null;
+  const cleaned = raw.trim().toLowerCase();
+  const emojiMap = {
+    "👍": "like",
+    "❤️": "love",
+    "❤": "love",
+    "😂": "haha",
+    "😮": "wow",
+    "😢": "sad",
+    "😡": "angry"
+  };
+  if (emojiMap[raw.trim()]) return emojiMap[raw.trim()];
+  const validWords = ["like", "love", "haha", "wow", "sad", "angry"];
+  return validWords.includes(cleaned) ? cleaned : null;
+}
+
+async function runStoryCommand({ event, message, api, args, getLang }) {
+  try {
+    if (!args || args.length === 0) {
+      return message.reply(module.exports.config.guide.en);
+    }
+
+    const action = args[0].toLowerCase();
+
+    switch (action) {
+      case "react":
+        return await module.exports.handleStoryReaction(args, api, message, getLang);
+      case "seen":
+        return await module.exports.handleStorySeen(args, api, message, getLang);
+      case "add":
+        return await module.exports.handleAddStory(api, message, getLang, event);
+      case "delete":
+      case "del":
+      case "rm":
+        return await module.exports.handleDeleteStory(args, api, message, getLang, event);
+      case "check":
+      case "list":
+        return await module.exports.handleCheckStories(api, message, getLang, event);
+      default:
+        return message.reply(module.exports.config.guide.en);
+    }
+  } catch (error) {
+    console.error("Story command error:", error);
+    return message.reply(getLang("error", error.message || error));
+  }
+}
 module.exports = {
   config: {
     name: "story",
     aliases: [],
-    version: "2.5.0",
+    version: "2.6.0",
     author: "ST | Sheikh Tamim (Fix FR)",
     countDown: 3,
     role: 2,
     shortDescription: "Gestion complète des stories Facebook",
-    longDescription: "Gère les stories : ajouter, lister, supprimer, réagir, marquer comme vue et répondre",
+    longDescription: "Gère les stories : ajouter, lister, supprimer par numéro, réagir, marquer comme vue et répondre",
     category: "owner",
     guide: {
       en: "   {pn} add -> répondre à une photo/vidéo pour publier en story\n"
          + "   {pn} check -> lister vos stories actives\n"
-         + "   {pn} delete <storyID> -> supprimer une story\n"
+         + "   {pn} delete -> afficher la liste et répondre avec un numéro (ex: 1)\n"
          + "   {pn} react <storyID> <réaction> -> réagir à une story\n"
          + "   {pn} seen <storyID> -> marquer une story comme vue"
     }
@@ -29,7 +133,7 @@ module.exports = {
       seenSuccess: "✅ Story %1 marquée comme vue.",
       storyAdded: "✅ Story publiée avec succès !",
       storyDeleted: "✅ Story supprimée avec succès.",
-      noStories: "📭 Aucune story trouvée sur le compte.",
+      noStories: "📭 Aucune story active trouvée en ligne sur le compte.",
       menuPrompt: "📌 Story sélectionnée : %1\nChoisissez une action en répondant à ce message :\n\n"
                 + "1️⃣ Répondre par message\n"
                 + "2️⃣ Réagir (👍, ❤️, 😂, 😮, 😢, 😡)\n"
@@ -40,39 +144,20 @@ module.exports = {
     }
   },
 
-  ST: async function ({ event, message, api, args, getLang }) {
-    try {
-      if (!args || args.length === 0) {
-        return message.reply(module.exports.config.guide.en);
-      }
+  ST: runStoryCommand,
+  onStart: runStoryCommand,
 
-      const action = args[0].toLowerCase();
-
-      switch (action) {
-        case "react":
-          return await module.exports.handleStoryReaction(args, api, message, getLang);
-
-        case "seen":
-          return await module.exports.handleStorySeen(args, api, message, getLang);
-
-        case "add":
-          return await module.exports.handleAddStory(api, message, getLang, event);
-
-        case "delete":
-          return await module.exports.handleDeleteStory(args, api, message, getLang);
-
-        case "check":
-          return await module.exports.handleCheckStories(api, message, getLang, event);
-
-        default:
-          return message.reply(module.exports.config.guide.en);
-      }
-    } catch (error) {
-      console.error("Story command error:", error);
-      return message.reply(getLang("error", error.message || error));
+  fetchOnlineStories: async function (api) {
+    if (typeof api?.storyManager !== "function") {
+      throw new Error("api.storyManager n'est pas disponible sur cette API.");
     }
+    const raw = await invokeApi((cb) => api.storyManager({ action: "check" }, cb));
+    return extractStoriesList(raw);
   },
 
+  deleteStoryById: async function (api, storyID) {
+    return await invokeApi((cb) => api.storyManager({ action: "delete", storyID }, cb));
+  },
   handleStoryReaction: async function (args, api, message, getLang) {
     if (args.length < 3) {
       return message.reply("Utilisation : story react <storyID> <réaction>");
@@ -86,13 +171,7 @@ module.exports = {
     }
 
     try {
-      const result = await new Promise((resolve, reject) => {
-        api.setStoryReaction(storyID, reaction, (err, data) => {
-          if (err) reject(err);
-          else resolve(data || {});
-        });
-      });
-
+      const result = await invokeApi((cb) => api.setStoryReaction(storyID, reaction, cb));
       const targetId = result.story_id || storyID;
       const appliedReaction = result.reaction || reaction;
       const ts = result.timestamp ? new Date(result.timestamp).toLocaleString() : new Date().toLocaleString();
@@ -113,13 +192,7 @@ module.exports = {
     const storyID = args[1];
 
     try {
-      const result = await new Promise((resolve, reject) => {
-        api.setStorySeen(storyID, (err, data) => {
-          if (err) reject(err);
-          else resolve(data || {});
-        });
-      });
-
+      const result = await invokeApi((cb) => api.setStorySeen(storyID, cb));
       const targetId = result.story_id || storyID;
       const seenTime = result.seen_time ? new Date(result.seen_time).toLocaleString() : new Date().toLocaleString();
 
@@ -149,12 +222,9 @@ module.exports = {
       await message.reply(getLang("loading"));
       const attachmentStream = await global.utils.getStreamFromURL(attachment.url);
 
-      const result = await new Promise((resolve, reject) => {
-        api.storyManager({ action: "add", attachment: attachmentStream }, (err, data) => {
-          if (err) reject(err);
-          else resolve(data || {});
-        });
-      });
+      const result = await invokeApi((cb) =>
+        api.storyManager({ action: "add", attachment: attachmentStream }, cb)
+      );
 
       let responseMsg = `${getLang("storyAdded")}\n`;
       responseMsg += `━━━━━━━━━━━━━━━━━━━━━━━━\n`;
@@ -168,25 +238,56 @@ module.exports = {
       return message.reply(getLang("error", error.message || error));
     }
   },
+  handleDeleteStory: async function (args, api, message, getLang, event) {
+    const target = args[1];
 
-  handleDeleteStory: async function (args, api, message, getLang) {
-    if (args.length < 2) {
-      return message.reply("Utilisation : story delete <storyID>");
+    if (!target) {
+      try {
+        const { stories } = await module.exports.fetchOnlineStories(api);
+        const validStories = stories.filter((s) => s && (s.id || s.story_id));
+
+        if (validStories.length === 0) {
+          return message.reply(getLang("noStories"));
+        }
+
+        const shown = validStories.slice(0, 10);
+        let msg = `🗑️ Choisissez la story à supprimer (répondez avec le numéro) :\n`;
+        msg += `━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+
+        shown.forEach((story, index) => {
+          const id = story.id || story.story_id;
+          const created = story.creation_time
+            ? new Date(story.creation_time * 1000).toLocaleString()
+            : "Date inconnue";
+          msg += `${index + 1}. Créée : ${created} (ID : ${id})\n`;
+        });
+
+        if (validStories.length > 10) {
+          msg += `\n... et ${validStories.length - 10} autre(s) story(ies).\n`;
+        }
+        msg += `\n💬 Exemple : répondez simplement \`1\`.`;
+
+        return message.reply({ body: msg }, (err, info) => {
+          if (!err && info) {
+            global.GoatBot.onReply.set(info.messageID, {
+              commandName: module.exports.config.name,
+              messageID: info.messageID,
+              author: event.senderID,
+              stories: shown,
+              type: "delete_select"
+            });
+          }
+        });
+      } catch (error) {
+        return message.reply(getLang("error", error.message || error));
+      }
     }
 
-    const storyID = args[1];
-
     try {
-      const result = await new Promise((resolve, reject) => {
-        api.storyManager({ action: "delete", storyID }, (err, data) => {
-          if (err) reject(err);
-          else resolve(data || {});
-        });
-      });
-
+      const result = await module.exports.deleteStoryById(api, target);
       const deletedIds = Array.isArray(result.deleted_story_ids) && result.deleted_story_ids.length > 0
         ? result.deleted_story_ids.join(", ")
-        : storyID;
+        : target;
 
       let responseMsg = `${getLang("storyDeleted")}\n`;
       responseMsg += `🗑️ ID(s) supprimé(s) : ${deletedIds}\n`;
@@ -201,31 +302,25 @@ module.exports = {
 
   handleCheckStories: async function (api, message, getLang, event) {
     try {
-      const result = await new Promise((resolve, reject) => {
-        api.storyManager({ action: "check" }, (err, data) => {
-          if (err) reject(err);
-          else resolve(data || {});
-        });
-      });
+      const { stories, count } = await module.exports.fetchOnlineStories(api);
 
-      const stories = Array.isArray(result.stories) ? result.stories : [];
-      const storyCount = typeof result.count === "number" ? result.count : stories.length;
-
-      if (stories.length === 0 && storyCount === 0) {
+      if (stories.length === 0 && count === 0) {
         return message.reply(getLang("noStories"));
       }
 
-      let responseMsg = `📖 Vos Stories (${storyCount}) :\n`;
+      const shown = stories.slice(0, 10);
+      let responseMsg = `📖 Vos Stories (${count}) :\n`;
       responseMsg += `━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
-      if (stories.length > 0) {
-        stories.slice(0, 10).forEach((story, index) => {
+      if (shown.length > 0) {
+        shown.forEach((story, index) => {
+          const id = story.id || story.story_id || "Inconnu";
           const created = story.creation_time
             ? new Date(story.creation_time * 1000).toLocaleString()
             : "Date inconnue";
           const attachCount = Array.isArray(story.attachments) ? story.attachments.length : 0;
 
-          responseMsg += `${index + 1}. ID : ${story.id}\n`;
+          responseMsg += `${index + 1}. ID : ${id}\n`;
           responseMsg += `   📅 Créée : ${created}\n`;
           responseMsg += `   📎 Pièces jointes : ${attachCount}\n`;
           if (story.bucket_id) {
@@ -237,9 +332,9 @@ module.exports = {
         if (stories.length > 10) {
           responseMsg += `... et ${stories.length - 10} autre(s) story(ies).\n\n`;
         }
-        responseMsg += `💬 Répondez avec un numéro (1 à ${Math.min(stories.length, 10)}) pour gérer une story.`;
+        responseMsg += `💬 Répondez avec un numéro (1 à ${shown.length}) pour gérer une story.`;
       } else {
-        responseMsg += `📊 ${storyCount} story(ies) détectée(s) sans détail complet.\n`;
+        responseMsg += `📊 ${count} story(ies) détectée(s) sans détail complet.\n`;
       }
 
       return message.reply({ body: responseMsg }, (err, info) => {
@@ -248,7 +343,7 @@ module.exports = {
             commandName: module.exports.config.name,
             messageID: info.messageID,
             author: event.senderID,
-            stories,
+            stories: shown,
             type: "story_list"
           });
         }
@@ -257,7 +352,6 @@ module.exports = {
       return message.reply(getLang("error", error.message || error));
     }
   },
-
   onReply: async function ({ message, event, Reply, getLang, api }) {
     if (event.senderID !== Reply.author) return;
 
@@ -268,7 +362,21 @@ module.exports = {
       return message.reply(getLang("noMessage"));
     }
 
-    // 1. Sélection d'une story depuis la liste affichée par `story check`
+    if (type === "delete_select") {
+      const idx = parseInt(input, 10) - 1;
+      if (isNaN(idx) || !Array.isArray(stories) || idx < 0 || idx >= stories.length) {
+        return message.reply(`❌ Numéro invalide. Répondez avec un chiffre entre 1 et ${stories.length}.`);
+      }
+
+      const selectedStory = stories[idx];
+      const targetId = selectedStory?.id || selectedStory?.story_id;
+      if (!targetId) {
+        return message.reply(getLang("invalidStoryId"));
+      }
+
+      return await module.exports.handleDeleteStory(["delete", targetId], api, message, getLang, event);
+    }
+
     if (type === "story_list") {
       const idx = parseInt(input, 10) - 1;
       if (isNaN(idx) || !Array.isArray(stories) || idx < 0 || idx >= stories.length) {
@@ -276,17 +384,18 @@ module.exports = {
       }
 
       const selectedStory = stories[idx];
-      if (!selectedStory || !selectedStory.id) {
+      const selectedId = selectedStory?.id || selectedStory?.story_id;
+      if (!selectedId) {
         return message.reply(getLang("invalidStoryId"));
       }
 
-      return message.reply({ body: getLang("menuPrompt", selectedStory.id) }, (err, info) => {
+      return message.reply({ body: getLang("menuPrompt", selectedId) }, (err, info) => {
         if (!err && info) {
           global.GoatBot.onReply.set(info.messageID, {
             commandName: module.exports.config.name,
             messageID: info.messageID,
             author: event.senderID,
-            storyID: selectedStory.id,
+            storyID: selectedId,
             stories,
             type: "options",
             pendingAction: null
@@ -295,28 +404,20 @@ module.exports = {
       });
     }
 
-    // 2. Menu interactif pour une story précise
     if (type === "options") {
       if (!storyID) {
         return message.reply(getLang("invalidStoryId"));
       }
 
-      // Si l'utilisateur a choisi "1" (répondre) au tour précédent
       if (pendingAction === "awaiting_reply") {
         try {
-          await new Promise((resolve, reject) => {
-            api.sendStoryReply(storyID, input, (err, data) => {
-              if (err) reject(err);
-              else resolve(data);
-            });
-          });
+          await invokeApi((cb) => api.sendStoryReply(storyID, input, cb));
           return message.reply(getLang("replySuccess"));
         } catch (error) {
           return message.reply(getLang("error", error.message || error));
         }
       }
 
-      // Choix numérique du menu
       if (["1", "1️⃣"].includes(input)) {
         return message.reply({ body: `✍️ Envoyez le message de réponse pour la story ${storyID} :` }, (err, info) => {
           if (!err && info) {
@@ -339,12 +440,7 @@ module.exports = {
 
       if (["3", "3️⃣"].includes(input)) {
         try {
-          await new Promise((resolve, reject) => {
-            api.setStorySeen(storyID, (err, data) => {
-              if (err) reject(err);
-              else resolve(data);
-            });
-          });
+          await invokeApi((cb) => api.setStorySeen(storyID, cb));
           return message.reply(getLang("seenSuccess", storyID));
         } catch (error) {
           return message.reply(getLang("error", error.message || error));
@@ -356,33 +452,21 @@ module.exports = {
       }
 
       if (["5", "5️⃣"].includes(input)) {
-        return await module.exports.handleDeleteStory(["delete", storyID], api, message, getLang);
+        return await module.exports.handleDeleteStory(["delete", storyID], api, message, getLang, event);
       }
 
-      // Si l'utilisateur envoie directement une réaction valide
       const reaction = normalizeReaction(input);
       if (reaction) {
         try {
-          await new Promise((resolve, reject) => {
-            api.setStoryReaction(storyID, reaction, (err, data) => {
-              if (err) reject(err);
-              else resolve(data);
-            });
-          });
+          await invokeApi((cb) => api.setStoryReaction(storyID, reaction, cb));
           return message.reply(getLang("reactSuccess", reaction, storyID));
         } catch (error) {
           return message.reply(getLang("error", error.message || error));
         }
       }
 
-      // Sinon, envoyer le texte saisi comme réponse à la story
       try {
-        await new Promise((resolve, reject) => {
-          api.sendStoryReply(storyID, input, (err, data) => {
-            if (err) reject(err);
-            else resolve(data);
-          });
-        });
+        await invokeApi((cb) => api.sendStoryReply(storyID, input, cb));
         return message.reply(getLang("replySuccess"));
       } catch (error) {
         return message.reply(getLang("error", error.message || error));
@@ -390,21 +474,3 @@ module.exports = {
     }
   }
 };
-
-function normalizeReaction(raw) {
-  if (!raw) return null;
-  const cleaned = raw.trim().toLowerCase();
-  const emojiMap = {
-    "👍": "like",
-    "❤️": "love",
-    "❤": "love",
-    "😂": "haha",
-    "😮": "wow",
-    "😢": "sad",
-    "😡": "angry"
-  };
-  if (emojiMap[raw.trim()]) return emojiMap[raw.trim()];
-  const validWords = ["like", "love", "haha", "wow", "sad", "angry"];
-  return validWords.includes(cleaned) ? cleaned : null;
-        }
-      
