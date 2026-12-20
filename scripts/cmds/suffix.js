@@ -1,36 +1,16 @@
-const ECONOMY_UNITS = [
-  { value: 1e93, suffix: "Tg" },
-  { value: 1e90, suffix: "Nov" },
-  { value: 1e87, suffix: "Ocv" },
-  { value: 1e84, suffix: "Spv" },
-  { value: 1e81, suffix: "Sxv" },
-  { value: 1e78, suffix: "Qiv" },
-  { value: 1e75, suffix: "Qav" },
-  { value: 1e72, suffix: "Tv" },
-  { value: 1e69, suffix: "Dv" },
-  { value: 1e66, suffix: "Uv" },
-  { value: 1e63, suffix: "Vg" },
-  { value: 1e60, suffix: "Nod" },
-  { value: 1e57, suffix: "Ocd" },
-  { value: 1e54, suffix: "Spd" },
-  { value: 1e51, suffix: "Sxd" },
-  { value: 1e48, suffix: "Qid" },
-  { value: 1e45, suffix: "Qad" },
-  { value: 1e42, suffix: "Td" },
-  { value: 1e39, suffix: "Dd" },
-  { value: 1e36, suffix: "Ud" },
-  { value: 1e33, suffix: "Dc" },
-  { value: 1e30, suffix: "No" },
-  { value: 1e27, suffix: "Oc" },
-  { value: 1e24, suffix: "Sp" },
-  { value: 1e21, suffix: "Sx" },
-  { value: 1e18, suffix: "Qi" },
-  { value: 1e15, suffix: "Qa" },
-  { value: 1e12, suffix: "T" },
-  { value: 1e9,  suffix: "B" },
-  { value: 1e6,  suffix: "M" },
-  { value: 1e3,  suffix: "K" }
+const ECONOMY_SUFFIX_LIST = [
+  "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+  "Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+  "Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+  "Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
 ];
+
+const ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
+  .map((suffix, idx) => ({
+    value: Math.pow(10, (idx + 1) * 3),
+    suffix
+  }))
+  .reverse(); // Ordre décroissant : NoTg (10^120) -> K (10^3)
 
 function isBotAdmin(senderID) {
   const uid = String(senderID || "").trim();
@@ -52,7 +32,7 @@ module.exports = {
   config: {
     name: "suffix",
     aliases: [],
-    version: "1.1.0",
+    version: "1.2.0",
     author: "pedro",
     countDown: 2,
     role: 2,
@@ -61,32 +41,37 @@ module.exports = {
       fr: "Affiche les symboles économiques"
     },
     longDescription: {
-      en: "Admin-only command to display all economic symbols up to Tg (10^93).",
-      fr: "Commande admin pour afficher tous les symboles économiques jusqu'à Tg (10^93)."
+      en: "Admin-only command to display all economic symbols up to NoTg (10^120).",
+      fr: "Commande admin pour afficher tous les symboles économiques jusqu'à NoTg (10^120)."
     },
     category: "admin",
     guide: {
-      fr: "{pn} — Affiche la liste des symboles"
+      fr: "{pn} [asc|desc] — Affiche la liste des symboles (défaut : croissant)"
     }
   },
 
-  onStart: async function ({ message, event }) {
+  onStart: async function ({ message, event, args = [] }) {
     if (!isBotAdmin(event?.senderID)) {
       return message.reply("⛔ Accès refusé : réservé aux administrateurs du bot (rôle 2).");
     }
 
-    const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
+    const baseUnits = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
       ? global.ECONOMY_UNITS.map((u) => ({
           value: u.value,
           suffix: u.suffix || u.symbol
         }))
       : ECONOMY_UNITS;
 
-    const lines = units.map((u, i) => `${i + 1}. **${u.suffix}** — ${formatSci(u.value)}`);
+    const mode = String(args[0] || "asc").toLowerCase();
+    const sorted = mode === "desc"
+      ? [...baseUnits].sort((a, b) => b.value - a.value)
+      : [...baseUnits].sort((a, b) => a.value - b.value);
+
+    const lines = sorted.map((u, i) => `${i + 1}. **${u.suffix}** — ${formatSci(u.value)}`);
 
     return message.reply(
       `『 🔣 SYMBOLES ÉCONOMIE 』\n` +
-      `▸ Échelle : K (10³) → Tg (10⁹³)\n\n` +
+      `▸ Échelle : K (10³) → NoTg (10¹²⁰) (${mode === "desc" ? "décroissant" : "croissant"})\n\n` +
       lines.join("\n")
     );
   }
