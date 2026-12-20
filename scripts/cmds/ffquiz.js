@@ -74,7 +74,28 @@ const Q = [
   { d: "Légende", q: "Quel est l'esprit d'une vraie légende FF ?", o: ["A) Fair-play & skill", "B) Triche & scripts", "C) Insultes en chat", "D) Abandon de team"], a: "A", e: "Le niveau réel repose sur le jeu propre et l'entraînement." }
 ];
 
-const shuffle = (a) => a.slice().sort(() => Math.random() - 0.5);
+const LETTERS = ["A", "B", "C", "D"];
+const shuffle = (a) => {
+  const arr = a.slice();
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+};
+
+function shuffleQuestionOptions(item) {
+  const oldIndex = LETTERS.indexOf(item.a);
+  const correctText = (item.o[oldIndex] || "").replace(/^[A-D]\)\s*/, "");
+  const texts = shuffle(item.o.map((opt) => opt.replace(/^[A-D]\)\s*/, "")));
+  const newIndex = texts.indexOf(correctText);
+  return {
+    ...item,
+    o: texts.map((txt, idx) => `${LETTERS[idx]}) ${txt}`),
+    a: LETTERS[newIndex]
+  };
+}
+
 const loadScores = async () => (await fs.pathExists(SCORES_PATH)) ? fs.readJson(SCORES_PATH).catch(() => ({})) : {};
 const saveScores = async (s) => { await fs.ensureDir(path.dirname(SCORES_PATH)); await fs.writeJson(SCORES_PATH, s); };
 const clearTimer = (s) => { if (s.timer) { clearTimeout(s.timer); s.timer = null; } };
@@ -102,7 +123,7 @@ async function nextStep({ message, session, commandName, usersData }) {
 }
 
 module.exports = {
-  config: { name: "ffquiz", version: "3.3.0", author: "GoatBot", countDown: 3, role: 0, shortDescription: { fr: "Quiz FF 60Q (10/partie, 30s)" }, category: "jeux", guide: { fr: "{pn} | {pn} top | {pn} score" } },
+  config: { name: "ffquiz", version: "3.3.1", author: "GoatBot", countDown: 3, role: 0, shortDescription: { fr: "Quiz FF 60Q (10/partie, 30s)" }, category: "jeux", guide: { fr: "{pn} | {pn} top | {pn} score" } },
   onReply: async function ({ message, event, Reply, usersData, commandName }) {
     const { session } = Reply;
     if (!session || Reply.done) return;
@@ -123,7 +144,7 @@ module.exports = {
     await saveScores(scores);
     session.match[event.senderID] = session.match[event.senderID] || { name, pts: 0 };
     session.match[event.senderID].pts += pts;
-    await message.reply(`✅ **${name}** (${ans}) +${pts} pts ! ${cur.e}`);
+    await message.reply(`✅ Répondant : **${name}** (${ans}) +${pts} pts ! ${cur.e}`);
     session.idx++;
     await nextStep({ message, session, commandName, usersData });
   },
@@ -136,9 +157,9 @@ module.exports = {
       const i = sorted.findIndex((p) => p.id === event.senderID);
       return message.reply(i === -1 ? "0 pt." : `👤 ${sorted[i].name}: ${sorted[i].pts} pts (#${i + 1})`);
     }
-    const session = { list: shuffle(Q).slice(0, 10), idx: 0, match: {}, timer: null };
+    const list = shuffle(Q).slice(0, 10).map(shuffleQuestionOptions);
+    const session = { list, idx: 0, match: {}, timer: null };
     await message.reply("🔥 **FF QUIZ — 10 QUESTIONS (30s/Q)**");
     await nextStep({ message, session, commandName, usersData });
   }
 };
-  
