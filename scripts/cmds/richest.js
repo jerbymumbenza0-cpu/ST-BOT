@@ -6,39 +6,51 @@ const GIFEncoder = require("gif-encoder-2");
 const FALLBACK_AVATAR_URL = "https://i.imgur.com/gK9u5iL.png";
 let fallbackAvatarCache = null;
 
-const ECONOMY_UNITS = [
-	{ value: 1e93, symbol: "Tg" },
-	{ value: 1e90, symbol: "Nov" },
-	{ value: 1e87, symbol: "Ocv" },
-	{ value: 1e84, symbol: "Spv" },
-	{ value: 1e81, symbol: "Sxv" },
-	{ value: 1e78, symbol: "Qiv" },
-	{ value: 1e75, symbol: "Qav" },
-	{ value: 1e72, symbol: "Tv" },
-	{ value: 1e69, symbol: "Dv" },
-	{ value: 1e66, symbol: "Uv" },
-	{ value: 1e63, symbol: "Vg" },
-	{ value: 1e60, symbol: "Nod" },
-	{ value: 1e57, symbol: "Ocd" },
-	{ value: 1e54, symbol: "Spd" },
-	{ value: 1e51, symbol: "Sxd" },
-	{ value: 1e48, symbol: "Qid" },
-	{ value: 1e45, symbol: "Qad" },
-	{ value: 1e42, symbol: "Td" },
-	{ value: 1e39, symbol: "Dd" },
-	{ value: 1e36, symbol: "Ud" },
-	{ value: 1e33, symbol: "Dc" },
-	{ value: 1e30, symbol: "No" },
-	{ value: 1e27, symbol: "Oc" },
-	{ value: 1e24, symbol: "Sp" },
-	{ value: 1e21, symbol: "Sx" },
-	{ value: 1e18, symbol: "Qi" },
-	{ value: 1e15, symbol: "Qa" },
-	{ value: 1e12, symbol: "T" },
-	{ value: 1e9,  symbol: "B" },
-	{ value: 1e6,  symbol: "M" },
-	{ value: 1e3,  symbol: "K" }
+const ECONOMY_SUFFIX_LIST = [
+	"K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+	"Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+	"Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+	"Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
 ];
+
+const ECONOMY_SUFFIX_ALIASES = {
+	sa: "sx"
+};
+
+const ECONOMY_SUFFIX_MAP = (() => {
+	const map = {};
+	ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+		map[symbol.toLowerCase()] = Math.pow(10, (idx + 1) * 3);
+	});
+	for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+		if (map[target]) map[alias] = map[target];
+	}
+	return map;
+})();
+
+const ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
+	.map((symbol, idx) => ({
+		value: Math.pow(10, (idx + 1) * 3),
+		symbol
+	}))
+	.reverse();
+
+function parseMoney(raw) {
+	if (typeof global.parseAmount === "function") {
+		const parsedGlobal = global.parseAmount(raw);
+		if (Number.isFinite(parsedGlobal)) return parsedGlobal;
+	}
+	if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+	const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
+	const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,6})$/);
+	if (!match) return NaN;
+	const value = Number(match[1]);
+	const suffix = match[2].toLowerCase();
+	if (!Number.isFinite(value)) return NaN;
+	if (!suffix) return value;
+	const mult = ECONOMY_SUFFIX_MAP[suffix];
+	return mult ? value * mult : NaN;
+}
 
 function cleanCanvasText(value) {
 	return String(value ?? "")
@@ -62,7 +74,10 @@ function formatMoney(num) {
 	if (absNum < 1000) return `${sign}${absNum.toFixed(2)}$`;
 
 	const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
-		? global.ECONOMY_UNITS
+		? global.ECONOMY_UNITS.map((u) => ({
+			value: u.value,
+			symbol: u.symbol || u.suffix
+		}))
 		: ECONOMY_UNITS;
 
 	for (const unit of units) {
@@ -74,7 +89,6 @@ function formatMoney(num) {
 
 	return `${sign}${absNum.toFixed(2)}$`;
 }
-
 async function getFallbackAvatar() {
 	if (fallbackAvatarCache) return fallbackAvatarCache;
 	try {
@@ -176,7 +190,6 @@ async function runRichest({ api, message, usersData }) {
 			size: Math.random() * 2 + 1,
 			phase: Math.random() * Math.PI * 2
 		}));
-
 		const frames = 8;
 		for (let i = 0; i < frames; i++) {
 			const hue = (i * 45) % 360;
@@ -289,7 +302,6 @@ async function runRichest({ api, message, usersData }) {
 
 			encoder.addFrame(ctx);
 		}
-
 		encoder.finish();
 		await streamDone;
 
