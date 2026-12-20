@@ -3,6 +3,73 @@ const path = require("path");
 const moment = require("moment-timezone");
 const { createCanvas, loadImage } = require("canvas");
 
+const ECONOMY_SUFFIX_LIST = [
+	"K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+	"Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+	"Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+	"Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
+];
+
+const ECONOMY_SUFFIX_ALIASES = {
+	sa: "sx"
+};
+
+const ECONOMY_SUFFIX_MAP = (() => {
+	const map = {};
+	ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+		map[symbol.toLowerCase()] = Math.pow(10, (idx + 1) * 3);
+	});
+	for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+		if (map[target]) map[alias] = map[target];
+	}
+	return map;
+})();
+
+const CANONICAL_ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
+	.map((symbol, idx) => ({
+		value: Math.pow(10, (idx + 1) * 3),
+		symbol
+	}))
+	.reverse();
+
+function parseDailyAmount(raw) {
+	if (typeof global.parseAmount === "function") {
+		const parsedGlobal = global.parseAmount(raw);
+		if (Number.isFinite(parsedGlobal)) return parsedGlobal;
+	}
+	if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+	const cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
+	const match = cleaned.match(/^(-?\d+(?:\.\d+)?)([a-zA-Z]{0,6})$/);
+	if (!match) return NaN;
+	const value = Number(match[1]);
+	const suffix = match[2].toLowerCase();
+	if (!Number.isFinite(value)) return NaN;
+	if (!suffix) return value;
+	const mult = ECONOMY_SUFFIX_MAP[suffix];
+	return mult ? value * mult : NaN;
+}
+
+function formatMoney(amount) {
+	if (typeof global.formatMoney === "function") {
+		return global.formatMoney(amount);
+	}
+	const n = Number(amount);
+	if (!Number.isFinite(n)) return "0";
+	const sign = n < 0 ? "-" : "";
+	const abs = Math.abs(n);
+
+	const units = Array.isArray(global.ECONOMY_UNITS) && global.ECONOMY_UNITS.length
+		? global.ECONOMY_UNITS.map((u) => ({ value: u.value, symbol: u.symbol || u.suffix }))
+		: CANONICAL_ECONOMY_UNITS;
+
+	for (const unit of units) {
+		if (abs >= unit.value) {
+			return `${sign}${(abs / unit.value).toFixed(2).replace(/\.?0+$/, "")}${unit.symbol}`;
+		}
+	}
+	return `${sign}${Math.round(abs).toLocaleString("fr-FR")}`;
+}
+
 const avatarCache = new Map();
 
 async function getAvatarBuffer(userID) {
@@ -222,8 +289,8 @@ async function renderCanvasToFile(w, h, prefix, phase, drawFn) {
 	);
 	await fs.promises.writeFile(filePath, canvas.toBuffer("image/png"));
 	return filePath;
-		}
-		function renderGiftRewardFrame(
+}
+function renderGiftRewardFrame(
 	ctx,
 	w,
 	h,
@@ -357,7 +424,6 @@ async function generateGiftRewardImage(payload) {
 		renderGiftRewardFrame(ctx, w, h, img, payload, phase);
 	});
 }
-
 function renderGiftAlreadyFrame(ctx, w, h, img, { userName, nextTimeStr }, phase = 0.25) {
 	const pulse = 0.65 + 0.35 * Math.sin(phase * Math.PI * 2);
 	const accent = "#fb7185";
@@ -406,8 +472,6 @@ function renderGiftAlreadyFrame(ctx, w, h, img, { userName, nextTimeStr }, phase
 	ctx.restore();
 
 	drawAvatarCircle(ctx, img, cx, cy, avRadius, accent, glow);
-
-	// Nom complet sous le profil (jusqu'à 2 lignes centrées)
 	drawMultilineCenteredName(ctx, userName, cx, cy + avRadius + 22, 164, "#ffffff", 13.5);
 
 	const px = 204;
@@ -518,8 +582,6 @@ function renderGiftResetFrame(ctx, w, h, img, { userName }, phase = 0.25) {
 	ctx.restore();
 
 	drawAvatarCircle(ctx, img, cx, cy, avRadius, accent, glow);
-
-	// Nom complet sous le profil (jusqu'à 2 lignes centrées)
 	drawMultilineCenteredName(ctx, userName, cx, cy + avRadius + 22, 164, "#ffffff", 13.5);
 
 	const px = 204;
@@ -693,7 +755,7 @@ module.exports = {
 			const cooldown = 24 * 60 * 60 * 1000;
 			const streakWindow = 48 * 60 * 60 * 1000;
 
-			const moneyFormat = (n) => Number(n).toLocaleString("fr-FR");
+			const moneyFormat = (n) => formatMoney(n);
 
 			const getEffectiveBonusChance = (streak) => {
 				return Math.min(
@@ -762,7 +824,6 @@ module.exports = {
 
 				return message.reply(msg);
 			}
-
 			const userData = await usersData.get(senderID);
 			const nowMoment = moment.tz("Africa/Kinshasa");
 			const now = nowMoment.valueOf();
@@ -896,4 +957,3 @@ module.exports = {
 		}
 	}
 };
-			
