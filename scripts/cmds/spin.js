@@ -2,55 +2,51 @@ const { GoatWrapper } = require("fca-liane-utils");
 const fs = require("fs-extra");
 const path = require("path");
 
-const DEFAULT_MIN_BET = 1;
-const DEFAULT_MAX_BET = 1e93; // 1Tg (10^93)
-const DEFAULT_BET = 10_000;
-const DEFAULT_MAX_BONUS_CAP = 1e90; // 1Nov (10^90)
+const ECONOMY_SUFFIX_LIST = [
+  "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+  "Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+  "Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+  "Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
+];
 
-const ECONOMY_SUFFIX_MAP = {
-  k: 1e3,   m: 1e6,   b: 1e9,   t: 1e12,
-  q: 1e15,  qa: 1e15, qi: 1e18, sx: 1e21, sp: 1e24,
-  oc: 1e27, no: 1e30, dc: 1e33, ud: 1e36,
-  dd: 1e39, td: 1e42, qad: 1e45, qid: 1e48,
-  sxd: 1e51, spd: 1e54, ocd: 1e57, nod: 1e60,
-  vg: 1e63, uv: 1e66, dv: 1e69, tv: 1e72,
-  qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
-  ocv: 1e87, nov: 1e90, tg: 1e93
+const ECONOMY_SUFFIX_ALIASES = {
+  sa: "sx",
+  q: "qa"
 };
 
-const ECONOMY_UNITS = [
-  { value: 1e93, suffix: "Tg" },
-  { value: 1e90, suffix: "Nov" },
-  { value: 1e87, suffix: "Ocv" },
-  { value: 1e84, suffix: "Spv" },
-  { value: 1e81, suffix: "Sxv" },
-  { value: 1e78, suffix: "Qiv" },
-  { value: 1e75, suffix: "Qav" },
-  { value: 1e72, suffix: "Tv" },
-  { value: 1e69, suffix: "Dv" },
-  { value: 1e66, suffix: "Uv" },
-  { value: 1e63, suffix: "Vg" },
-  { value: 1e60, suffix: "Nod" },
-  { value: 1e57, suffix: "Ocd" },
-  { value: 1e54, suffix: "Spd" },
-  { value: 1e51, suffix: "Sxd" },
-  { value: 1e48, suffix: "Qid" },
-  { value: 1e45, suffix: "Qad" },
-  { value: 1e42, suffix: "Td" },
-  { value: 1e39, suffix: "Dd" },
-  { value: 1e36, suffix: "Ud" },
-  { value: 1e33, suffix: "Dc" },
-  { value: 1e30, suffix: "No" },
-  { value: 1e27, suffix: "Oc" },
-  { value: 1e24, suffix: "Sp" },
-  { value: 1e21, suffix: "Sx" },
-  { value: 1e18, suffix: "Qi" },
-  { value: 1e15, suffix: "Qa" },
-  { value: 1e12, suffix: "T" },
-  { value: 1e9,  suffix: "B" },
-  { value: 1e6,  suffix: "M" },
-  { value: 1e3,  suffix: "K" }
-];
+const DEFAULT_MIN_BET = 1;                  // 1$
+const DEFAULT_MAX_BET = 1e60;               // 1NoDc (20e rang)
+const DEFAULT_BET = 10_000;
+const DEFAULT_MAX_BONUS_CAP = 1e60;         // 1NoDc
+
+const ECONOMY_SUFFIX_MAP = (() => {
+  const map = {};
+  ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+    map[symbol.toLowerCase()] = Math.pow(10, (idx + 1) * 3);
+  });
+  for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+    if (map[target]) map[alias] = map[target];
+  }
+  return map;
+})();
+
+const ECONOMY_UNITS = ECONOMY_SUFFIX_LIST
+  .map((symbol, idx) => ({
+    value: Math.pow(10, (idx + 1) * 3),
+    suffix: symbol,
+    symbol
+  }))
+  .reverse();
+
+const SUFFIX_PATTERN = ECONOMY_SUFFIX_LIST
+  .slice()
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+
+const AMOUNT_REGEX = new RegExp(
+  `^(\\d+(?:\\.\\d+)?)(${SUFFIX_PATTERN}|sa|q)?$`,
+  "i"
+);
 
 function formatMoney(amount) {
   if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return "0$";
@@ -95,7 +91,7 @@ function parseBetAmount(input, balance, maxBet) {
     }
   }
 
-  const match = cleaned.match(/^(\d+(?:\.\d+)?)(tg|nov|ocv|spv|sxv|qiv|qav|qad|qid|sxd|spd|ocd|nod|qa|qi|sx|sp|oc|no|dc|ud|dd|td|vg|uv|dv|tv|k|m|b|t|q)?$/i);
+  const match = cleaned.match(AMOUNT_REGEX);
   if (!match) return NaN;
 
   let num = parseFloat(match[1]);
@@ -111,7 +107,6 @@ function parseBetAmount(input, balance, maxBet) {
 
   return Number.isFinite(num) ? Math.floor(num) : NaN;
 }
-
 const SPIN_OUTCOMES = [
   {
     id: "jackpot",
@@ -189,27 +184,26 @@ function pickWeightedOutcome() {
 
   return SPIN_OUTCOMES[SPIN_OUTCOMES.length - 1];
 }
-
 module.exports = {
   config: {
     name: "spin",
     aliases: [],
-    version: "2.1",
+    version: "2.2",
     author: "Nisanxnx",
     countDown: 5,
     role: 0,
     shortDescription: {
-      en: "Spin the wheel from 1$ to 1Tg",
-      fr: "Faites tourner la roue de 1$ à 1Tg"
+      en: "Spin the wheel from 1$ to 1NoDc",
+      fr: "Faites tourner la roue de 1$ à 1NoDc"
     },
     longDescription: {
-      en: "Spin a high-stakes wheel with streak bonuses, jackpots, and bets from 1$ to 1Tg.",
-      fr: "Faites tourner une roue dynamique avec bonus de série, jackpots et mises de 1$ à 1Tg."
+      en: "Spin a high-stakes wheel with streak bonuses, jackpots, and bets from 1$ to 1NoDc.",
+      fr: "Faites tourner une roue dynamique avec bonus de série, jackpots et mises de 1$ à 1NoDc."
     },
     category: "game",
     guide: {
-      en: "{p}spin [amount|all|half] (Default: 10,000$)\nMin: 1$ | Max: 1Tg",
-      fr: "{p}spin [montant|all|half] (Défaut : 10,000$)\nMise min : 1$ | Mise max : 1Tg"
+      en: "{p}spin [amount|all|half] (Default: 10,000$)\nMin: 1$ | Max: 1NoDc",
+      fr: "{p}spin [montant|all|half] (Défaut : 10,000$)\nMise min : 1$ | Mise max : 1NoDc"
     },
     envConfig: {
       defaultBet: DEFAULT_BET,
@@ -235,7 +229,7 @@ module.exports = {
       if (isNaN(bet)) {
         return message.reply(
           `❌ Montant invalide !\n` +
-          `📌 Exemples : ${commandName} 500, ${commandName} 25k, ${commandName} 10qa, ${commandName} 1tg, ${commandName} half, ${commandName} all`
+          `📌 Exemples : ${commandName} 500, ${commandName} 25k, ${commandName} 10qa, ${commandName} 1nodc, ${commandName} half, ${commandName} all`
         );
       }
     }
@@ -255,7 +249,6 @@ module.exports = {
         `💸 Mise demandée : ${formatMoney(bet)}`
       );
     }
-
     const prevData = userData?.data || {};
     const prevSpinStats = prevData.spinStats || {
       spins: 0,
