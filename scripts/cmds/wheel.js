@@ -53,40 +53,45 @@ function multiplyBigIntByFactor(amount, factor) {
   return (bigAmount * numerator) / denominator;
 }
 
-const WHEEL_SCALES = [
-  { minDigits: 94, divisor: 10n ** 93n, suffix: "Tg" },
-  { minDigits: 91, divisor: 10n ** 90n, suffix: "Nov" },
-  { minDigits: 88, divisor: 10n ** 87n, suffix: "Ocv" },
-  { minDigits: 85, divisor: 10n ** 84n, suffix: "Spv" },
-  { minDigits: 82, divisor: 10n ** 81n, suffix: "Sxv" },
-  { minDigits: 79, divisor: 10n ** 78n, suffix: "Qiv" },
-  { minDigits: 76, divisor: 10n ** 75n, suffix: "Qav" },
-  { minDigits: 73, divisor: 10n ** 72n, suffix: "Tv" },
-  { minDigits: 70, divisor: 10n ** 69n, suffix: "Dv" },
-  { minDigits: 67, divisor: 10n ** 66n, suffix: "Uv" },
-  { minDigits: 64, divisor: 10n ** 63n, suffix: "Vg" },
-  { minDigits: 61, divisor: 10n ** 60n, suffix: "Nod" },
-  { minDigits: 58, divisor: 10n ** 57n, suffix: "Ocd" },
-  { minDigits: 55, divisor: 10n ** 54n, suffix: "Spd" },
-  { minDigits: 52, divisor: 10n ** 51n, suffix: "Sxd" },
-  { minDigits: 49, divisor: 10n ** 48n, suffix: "Qid" },
-  { minDigits: 46, divisor: 10n ** 45n, suffix: "Qad" },
-  { minDigits: 43, divisor: 10n ** 42n, suffix: "Td" },
-  { minDigits: 40, divisor: 10n ** 39n, suffix: "Dd" },
-  { minDigits: 37, divisor: 10n ** 36n, suffix: "Ud" },
-  { minDigits: 34, divisor: 10n ** 33n, suffix: "Dc" },
-  { minDigits: 31, divisor: 10n ** 30n, suffix: "No" },
-  { minDigits: 28, divisor: 10n ** 27n, suffix: "Oc" },
-  { minDigits: 25, divisor: 10n ** 24n, suffix: "Sp" },
-  { minDigits: 22, divisor: 10n ** 21n, suffix: "Sx" },
-  { minDigits: 19, divisor: 10n ** 18n, suffix: "Qi" },
-  { minDigits: 16, divisor: 10n ** 15n, suffix: "Qa" },
-  { minDigits: 13, divisor: 10n ** 12n, suffix: "T" },
-  { minDigits: 10, divisor: 10n ** 9n,  suffix: "B" },
-  { minDigits: 7,  divisor: 10n ** 6n,  suffix: "M" },
-  { minDigits: 4,  divisor: 10n ** 3n,  suffix: "K" }
+const ECONOMY_SUFFIX_LIST = [
+  "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No",               // 1 - 10
+  "Dc", "UDc", "DDc", "TDc", "QaDc", "QiDc", "SxDc", "SpDc", "OcDc", "NoDc", // 11 - 20
+  "Vg", "UVg", "DVg", "TVg", "QaVg", "QiVg", "SxVg", "SpVg", "OcVg", "NoVg", // 21 - 30
+  "Tg", "UTg", "DTg", "TTg", "QaTg", "QiTg", "SxTg", "SpTg", "OcTg", "NoTg"  // 31 - 40
 ];
 
+const ECONOMY_SUFFIX_ALIASES = {
+  sa: "sx",
+  q: "qa"
+};
+
+const WHEEL_SCALES = ECONOMY_SUFFIX_LIST
+  .map((suffix, idx) => {
+    const exp = (idx + 1) * 3;
+    return { minDigits: exp + 1, divisor: 10n ** BigInt(exp), suffix };
+  })
+  .reverse();
+
+const SUFFIX_EXP_MAP = (() => {
+  const map = { "": 0 };
+  ECONOMY_SUFFIX_LIST.forEach((symbol, idx) => {
+    map[symbol.toLowerCase()] = (idx + 1) * 3;
+  });
+  for (const [alias, target] of Object.entries(ECONOMY_SUFFIX_ALIASES)) {
+    if (target in map) map[alias] = map[target];
+  }
+  return map;
+})();
+
+const SUFFIX_PATTERN = ECONOMY_SUFFIX_LIST
+  .slice()
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+
+const AMOUNT_REGEX = new RegExp(
+  `^([\\d,.]+)(${SUFFIX_PATTERN}|sa|q)?$`,
+  "i"
+);
 function formatMoney(amount) {
   if (amount === null || amount === undefined) return "0$";
   if (typeof amount === "number") {
@@ -118,26 +123,14 @@ function formatMoney(amount) {
 
 function parseAmount(input) {
   if (!input || typeof input !== "string") return null;
-  const cleaned = input.trim().toLowerCase().replace(/\s+/g, "");
-  const match = cleaned.match(
-    /^([\d,.]+)(tg|nov|ocv|spv|sxv|qiv|qav|tv|dv|uv|vg|nod|ocd|spd|sxd|qid|qad|td|dd|ud|dc|no|oc|sp|sx|qi|qa|k|m|b|t|q)?$/i
-  );
+  const cleaned = input.trim().toLowerCase().replace(/[$€£\s]/g, "");
+  const match = cleaned.match(AMOUNT_REGEX);
   if (!match) return null;
 
   const rawNum = match[1].replace(/,/g, ".");
   const suffix = (match[2] || "").toLowerCase();
-  const suffixExp = {
-    "": 0,
-    k: 3,   m: 6,   b: 9,   t: 12,
-    q: 15,  qa: 15, qi: 18,
-    sx: 21, sp: 24, oc: 27, no: 30, dc: 33,
-    ud: 36, dd: 39, td: 42, qad: 45, qid: 48,
-    sxd: 51, spd: 54, ocd: 57, nod: 60, vg: 63,
-    uv: 66, dv: 69, tv: 72, qav: 75, qiv: 78,
-    sxv: 81, spv: 84, ocv: 87, nov: 90, tg: 93
-  };
+  if (!(suffix in SUFFIX_EXP_MAP)) return null;
 
-  if (!(suffix in suffixExp)) return null;
   const parts = rawNum.split(".");
   if (parts.length > 2) return null;
 
@@ -147,7 +140,7 @@ function parseAmount(input) {
     return null;
   }
 
-  const totalExp = suffixExp[suffix] - fracPart.length;
+  const totalExp = SUFFIX_EXP_MAP[suffix] - fracPart.length;
   const digits = `${intPart}${fracPart}`.replace(/^0+(?=\d)/, "") || "0";
 
   if (totalExp >= 0) {
@@ -160,8 +153,8 @@ function parseAmount(input) {
 
 const LIMIT_INTERVAL_HOURS = 1;
 const MAX_PLAYS = 50;
-const MAX_BET = 10n ** 93n; // 1Tg
-const MIN_BET = 1n;        // 1$
+const MIN_BET = 1n;                  // 1$
+const MAX_BET = 10n ** 60n;         // 1NoDc (20e rang)
 
 const WHEEL_SEGMENTS = [
   { label: "🏆 JACKPOT", multiplier: 25, probability: 0.015, type: "jackpot", emoji: "🏆", color: "#FFD700" },
@@ -194,7 +187,7 @@ module.exports = {
   config: {
     name: "wheel",
     aliases: ["roue", "fortune"],
-    version: "5.2",
+    version: "5.3",
     author: "Pedro",
     countDown: 5,
     role: 0,
@@ -213,13 +206,12 @@ module.exports = {
            `🎯 Limite : ${MAX_PLAYS} parties toutes les ${LIMIT_INTERVAL_HOURS} heures`
     }
   },
-
   onStart: async function ({ message, event, args, usersData, api }) {
     const { senderID } = event;
     const sub = args[0]?.toLowerCase();
 
     if (sub === "info") {
-      const infoMsg = `${fonts.bold("🎡 ROUE DE LA FORTUNE v5.2")}\n━━━━━━━━━━━━━━━━━━━━\n` +
+      const infoMsg = `${fonts.bold("🎡 ROUE DE LA FORTUNE v5.3")}\n━━━━━━━━━━━━━━━━━━━━\n` +
         `💰 Mise : ${formatMoney(MIN_BET)} → ${formatMoney(MAX_BET)}\n` +
         `🎯 Limite : ${MAX_PLAYS} tours / ${LIMIT_INTERVAL_HOURS}h\n` +
         `🏆 Jackpot progressif (2% des mises)\n\n` +
@@ -310,7 +302,6 @@ module.exports = {
         `🔹 Atterrissez sur 🏆 JACKPOT pour tout rafler !`;
       return message.reply(jackMsg);
     }
-
     if (!args[0]) {
       return message.reply(fonts.bold(`🎡 Utilisation : ${fonts.monospace("wheel <mise>")}\nMise min : ${formatMoney(MIN_BET)}\nMise max : ${formatMoney(MAX_BET)}\nTapez ${fonts.monospace("wheel info")} pour plus d'infos.`));
     }
@@ -373,7 +364,6 @@ module.exports = {
     await new Promise(r => setTimeout(r, 500));
     await api.editMessage(fonts.sansSerif("⚡ Détermination du résultat..."), animMsg.messageID);
     await new Promise(r => setTimeout(r, 500));
-
     let rand = Math.random();
     let cumul = 0;
     let result = WHEEL_SEGMENTS[WHEEL_SEGMENTS.length - 1];
