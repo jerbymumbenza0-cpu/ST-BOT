@@ -228,7 +228,6 @@ const clearLines = (n) => {
   process.stdout.cursorTo(0);
   process.stdout.write('');
 };
-
 async function input(prompt, isPassword = false) {
   const rl = readline.createInterface({
     input: process.stdin,
@@ -452,7 +451,6 @@ function pushI_user(appState, value) {
   });
   return appState;
 }
-
 let spin;
 async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
   let appState = [];
@@ -1124,7 +1122,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           log.warn("E2EE", "api.connectE2EE not available — E2EE disabled in this session");
         }
       }
-
       try {
         if (typeof api.removeSuspiciousAccount === "function") {
           await api.removeSuspiciousAccount();
@@ -1367,7 +1364,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
       } catch (err) {
         // Silent fail
       }
-
       let intervalCheckLiveCookieAndRelogin = false;
 
       async function callBackListen(error, event) {
@@ -1563,7 +1559,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           }
         };
       }
-
       await stopListening();
 
       let checkpointDetected = false;
@@ -1631,6 +1626,10 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
       }
 
       startMqttListener();
+      if (!global.__bootDurationLogged && typeof global.logBootDuration === "function") {
+        global.__bootDurationLogged = true;
+        global.logBootDuration("ST-BOT MQTT prêt");
+      }
       global.GoatBot.callBackListen = callBackListen;
 
       if (global.GoatBot.config.serverUptime?.enable == true && !global.GoatBot.config.dashBoard?.enable && !global.serverUptimeRunning) {
@@ -1700,4 +1699,3 @@ process.on("uncaughtException", (err) => {
 
 global.GoatBot.reLoginBot = startBot;
 startBot();
-                        
