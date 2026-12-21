@@ -63,29 +63,6 @@ const express = require("express");
 const app = express();
 const PORT = process.env.PORT || 3000;
 app.get("/", (req, res) => res.status(200).send("ST-BOT running"));
-app.listen(PORT, "0.0.0.0", () => console.log(`Listening on ${PORT}`));
-
-const bootStart = Date.now();
-const elapsedSec = Math.round((Date.now() - bootStart) / 1000);
-const min = Math.floor(elapsedSec / 60);
-const sec = elapsedSec % 60;
-console.log(`[BOOT] ST-BOT prêt en ${min}m ${sec}s`);
-// En haut de index.js (avant startProject)
-const bootStart = Date.now();
-
-function logBootDuration(label = "ST-BOT prêt") {
-  const elapsedSec = Math.round((Date.now() - bootStart) / 1000);
-    const min = Math.floor(elapsedSec / 60);
-	  const sec = elapsedSec % 60;
-	    console.log(`[BOOT] ${label} en ${min}m ${sec}s`);
-		}
-
-		// À la fin de index.js (après startProject)
-		const express = require("express");
-		const app = express();
-		const PORT = process.env.PORT || 3000;
-		app.get("/", (req, res) => res.status(200).send("ST-BOT running"));
-		app.listen(PORT, "0.0.0.0", () => {
-		  console.log(`HTTP server listening on port ${PORT}`);
-		  });
-	
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`HTTP server listening on port ${PORT}`);
+});
