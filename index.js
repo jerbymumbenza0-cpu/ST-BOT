@@ -65,3 +65,8 @@ const PORT = process.env.PORT || 3000;
 app.get("/", (req, res) => res.status(200).send("ST-BOT running"));
 app.listen(PORT, "0.0.0.0", () => console.log(`Listening on ${PORT}`));
 
+const bootStart = Date.now();
+const elapsedSec = Math.round((Date.now() - bootStart) / 1000);
+const min = Math.floor(elapsedSec / 60);
+const sec = elapsedSec % 60;
+console.log(`[BOOT] ST-BOT prêt en ${min}m ${sec}s`);
