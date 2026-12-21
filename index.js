@@ -1,4 +1,14 @@
 "use strict";
+const bootStart = Date.now();
+let bootLogged = false;
+
+global.logBootDuration = function logBootDuration(label = "ST-BOT prêt") {
+  if (bootLogged) return;
+    bootLogged = true;
+	  const elapsedMs = Date.now() - bootStart;
+	    const sec = (elapsedMs / 1000).toFixed(2);
+		  console.log(`[BOOT] ${label} en ${sec}s (${elapsedMs} ms)`);
+		  };
 
 const { spawn } = require("child_process");
 const log = require("./logger/log.js");
@@ -66,3 +76,18 @@ app.get("/", (req, res) => res.status(200).send("ST-BOT running"));
 app.listen(process.env.PORT || 3000, "0.0.0.0", () => {
   console.log("HTTP server listening");
 });
+app.get("/", (req, res) => {
+	  res.status(200).send("OK");
+	  });
+
+	  const PORT = process.env.PORT || 3000;
+	  app.listen(PORT, "0.0.0.0", () => {
+	    console.log(`HTTP server listening on port ${PORT}`);
+		});
+
+})
+console.log("ST-FCA MQTT Connected");
+if (typeof global.logBootDuration === "function") {
+  global.logBootDuration("ST-BOT MQTT prêt");
+  }
+  
