@@ -54,6 +54,19 @@ const currentVersion = require(`${process.cwd()}/package.json`).version;
 // Garde-fou global pour éviter les reconnexions simultanées ou trop rapides
 global.GoatBot.isReconnecting = global.GoatBot.isReconnecting || false;
 global.GoatBot.lastReconnectAt = global.GoatBot.lastReconnectAt || 0;
+global.GoatBot.botReady = global.GoatBot.botReady || false;
+global.GoatBot.botReadyAt = global.GoatBot.botReadyAt || null;
+
+function markBotReady(source = "MQTT") {
+  if (!global.GoatBot.botReadyAt) {
+    global.GoatBot.botReadyAt = Date.now();
+  }
+  global.GoatBot.botReady = true;
+  if (!global.__bootDurationLogged && typeof global.logBootDuration === "function") {
+    global.__bootDurationLogged = true;
+    global.logBootDuration(`ST-BOT ${source} prêt`);
+  }
+}
 
 async function safeReconnect(reason = "Connection issue", delayMs = 5000, loginWithEmail = false, useSecondaryAccount = false) {
   const minCooldownMs = Math.max(delayMs, 4000);
@@ -228,6 +241,7 @@ const clearLines = (n) => {
   process.stdout.cursorTo(0);
   process.stdout.write('');
 };
+
 async function input(prompt, isPassword = false) {
   const rl = readline.createInterface({
     input: process.stdin,
@@ -265,13 +279,21 @@ qr.readQrCode = async function (filePath) {
   qr.decode(data);
   return value.result;
 };
-    const { dirAccount } = global.client;
+
+const { dirAccount } = global.client;
 const botAccountConfig = global.GoatBot.config.botAccount;
+
+function getBotReadyUptimeSeconds() {
+  if (!global.GoatBot.botReadyAt) return 0;
+  return Math.max(0, Math.floor((Date.now() - global.GoatBot.botReadyAt) / 1000));
+}
 
 function responseUptimeSuccess(req, res) {
   res.type('json').send({
     status: "success",
+    ready: Boolean(global.GoatBot.botReady),
     uptime: process.uptime(),
+    botUptimeSeconds: getBotReadyUptimeSeconds(),
     unit: "seconds"
   });
 }
@@ -279,7 +301,9 @@ function responseUptimeSuccess(req, res) {
 function responseUptimeError(req, res) {
   res.status(500).type('json').send({
     status: "error",
+    ready: Boolean(global.GoatBot.botReady),
     uptime: process.uptime(),
+    botUptimeSeconds: getBotReadyUptimeSeconds(),
     statusAccountBot: global.statusAccountBot
   });
 }
@@ -302,7 +326,6 @@ global.statusAccountBot = 'good';
 let changeFbStateByCode = false;
 let latestChangeContentAccount = fs.existsSync(dirAccount) ? fs.statSync(dirAccount).mtimeMs : 0;
 let dashBoardIsRunning = false;
-
 async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { } }, accountInfo) {
   const { email, password, userAgent, proxy, "2FASecret": twoFASecret } = accountInfo;
   const getFbstate = require("./getFbstate1.js");
@@ -407,8 +430,9 @@ async function getAppStateFromEmail(spin = { _start: () => { }, _stop: () => { }
   }
 
   return appState;
-    }
-      function isNetScapeCookie(cookie) {
+}
+
+function isNetScapeCookie(cookie) {
   if (typeof cookie !== 'string')
     return false;
   return /(.+)\t(1|TRUE|true)\t([\w\/.-]*)\t(1|TRUE|true)\t\d+\t([\w-]+)\t(.+)/i.test(cookie);
@@ -696,7 +720,8 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
 
     return loginResult.cookies;
   }
-    try {
+
+  try {
     const splitAccountText = accountText.replace(/\|/g, '\n').split('\n').map(i => i.trim()).filter(i => i);
     if (accountText.startsWith('EAAAA')) {
       try {
@@ -859,7 +884,6 @@ async function getAppStateToLogin(loginWithEmail, useSecondaryAccount = false) {
   }
   return Array.isArray(appState) ? appState : [];
 }
-
 function stopListening(keyListen) {
   keyListen = keyListen || Object.keys(callbackListenTime).pop();
   return new Promise((resolve) => {
@@ -936,7 +960,8 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
 
   writeFileSync(targetAccountFile, JSON.stringify(appState, null, 2));
   setTimeout(() => changeFbStateByCode = false, 1000);
-          // ——————————————————— LOGIN ———————————————————— //
+
+  // ——————————————————— LOGIN ———————————————————— //
   (function loginBot(appState) {
     global.GoatBot.commands = new Map();
     global.GoatBot.eventCommands = new Map();
@@ -962,7 +987,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
     login({ appState }, global.GoatBot.config.optionsFca, async function (error, api) {
       if (!isNaN(botAccountConfig.intervalGetNewCookie) && botAccountConfig.intervalGetNewCookie > 0) {
         if (botAccountConfig.email && botAccountConfig.password) {
-          spin ?._stop();
+          spin?._stop();
           log.info("REFRESH COOKIE", getText('login', 'refreshCookieAfter', convertTime(botAccountConfig.intervalGetNewCookie * 60 * 1000, true)));
           setTimeout(async function refreshCookie() {
             try {
@@ -980,7 +1005,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
               writeFileSync(dirAccount, JSON.stringify(filterKeysAppState(newAppState), null, 2));
               setTimeout(() => changeFbStateByCode = false, 1000);
               log.info("REFRESH COOKIE", getText('login', 'refreshCookieSuccess'));
-              return startBot(newAppState);
+              return safeReconnect("Cookie refreshed", 2000, false, useSecondaryAccount);
             }
             catch (err) {
               log.err("REFRESH COOKIE", getText('login', 'refreshCookieError'), err.message, err);
@@ -989,13 +1014,14 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           }, botAccountConfig.intervalGetNewCookie * 60 * 1000);
         }
         else {
-          spin ?._stop();
+          spin?._stop();
           log.warn("REFRESH COOKIE", getText('login', 'refreshCookieWarning'));
         }
       }
       spin ? spin._stop() : null;
 
       if (error || !api) {
+        global.GoatBot.botReady = false;
         const errorMsg = (error && (error.message || error.toString())) || "API instance is null/undefined";
 
         const isCookieError = errorMsg.includes('cookiestate') ||
@@ -1081,6 +1107,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
                 log.info("E2EE", "🔑 E2EE ready — device keys established");
               else if (evt.type === "e2ee_fully_ready") {
                 global.GoatBot.e2eeFullyReady = true;
+                markBotReady("E2EE");
                 log.info("E2EE", "🟢 E2EE fully ready — encrypted messaging active");
                 global.GoatBot.sendPendingE2eeRestartNotifications(api).catch(function (err2) {
                   log.warn("E2EE RESTART", "Pending restart notification error:", err2 && err2.message ? err2.message : err2);
@@ -1177,6 +1204,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         setTimeout(() => changeFbStateByCode = false, 1000);
       }
 
+      log.info("BOOT_STEP", "Loading database & models...");
       const { threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, sequelize, staiHistoryData } = await require("./loadData.js")(api, createLine);
       global.GoatBot.dashboardContext = {
         api,
@@ -1219,8 +1247,11 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
       }
 
       await require("../custom.js")({ api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, getText });
+      log.info("BOOT_STEP", "Loading commands & events...");
       await require("./loadScripts.js")(api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, createLine);
-                  if (global.GoatBot.config.autoLoadScripts?.enable == true) {
+      log.info("BOOT_STEP", "Commands & events loaded.");
+
+      if (global.GoatBot.config.autoLoadScripts?.enable == true) {
         const ignoreCmds = global.GoatBot.config.autoLoadScripts.ignoreCmds?.replace(/[ ,]+/g, ' ').trim().split(' ') || [];
         const ignoreEvents = global.GoatBot.config.autoLoadScripts.ignoreEvents?.replace(/[ ,]+/g, ' ').trim().split(' ') || [];
 
@@ -1276,7 +1307,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           }
         });
       }
-
       if (global.GoatBot.config.dashBoard?.enable == true && dashBoardIsRunning == false) {
         console.log("");
         global.utils.banner.section("DASHBOARD", { accent: "#7dd3fc", subtitle: "Starting the web control panel…" });
@@ -1370,6 +1400,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         try {
           if (error) {
             global.responseUptimeCurrent = responseUptimeError;
+            global.GoatBot.botReady = false;
             const errStr = typeof error === "string" ? error : (error.error || error.message || "");
 
             if (errStr == "Connection closed." || errStr == "Connection closed by user.") {
@@ -1421,6 +1452,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
                         global.GoatBot.Listening = api.listenMqtt(createCallBackListen(newKey));
                         global.responseUptimeCurrent = responseUptimeSuccess;
                         global.statusAccountBot = 'good';
+                        markBotReady("MQTT_RELISTEN");
                         log.info("LISTEN_MQTT", "Listener restarted successfully after cookie check.");
                       } catch (relistenErr) {
                         log.warn("LISTEN_MQTT", "Relisten failed, triggering full reconnect:", relistenErr.message);
@@ -1450,14 +1482,16 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
 
           if (!event || typeof event !== "object") {
             return;
-                  }
-                      if (event.isE2EE === true) {
+          }
+
+          if (event.isE2EE === true) {
             if (event.type === "e2ee_connected")
               log.info("E2EE", "✅ E2EE bridge connected");
             else if (event.type === "e2ee_ready")
               log.info("E2EE", "🔑 E2EE ready — device keys established");
             else if (event.type === "e2ee_fully_ready") {
               global.GoatBot.e2eeFullyReady = true;
+              markBotReady("E2EE");
               log.info("E2EE", "🟢 E2EE fully ready — encrypted messaging active");
               global.GoatBot.sendPendingE2eeRestartNotifications(api).catch(function (err) {
                 log.warn("E2EE RESTART", "Pending restart notification error:", err && err.message ? err.message : err);
@@ -1475,6 +1509,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
 
           global.responseUptimeCurrent = responseUptimeSuccess;
           global.statusAccountBot = 'good';
+          markBotReady("EVENT");
           const configLog = global.GoatBot.config.logEvents || {};
           if (isSendNotiErrorMessage == true)
             isSendNotiErrorMessage = false;
@@ -1544,7 +1579,6 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
           log.err("CALLBACK_LISTEN", "Unhandled error while processing event/callback:", cbErr && cbErr.message ? cbErr.message : cbErr);
         }
       }
-
       function createCallBackListen(key) {
         key = randomString(10) + (key || Date.now());
         callbackListenTime[key] = callBackListen;
@@ -1571,6 +1605,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
             return safeReconnect("api.listenMqtt unavailable", 6000, false, useSecondaryAccount);
           }
 
+          log.info("BOOT_STEP", "Starting MQTT listener...");
           global.GoatBot.Listening = api.listenMqtt(async (error, event) => {
             try {
               if (error && error.error === "Not logged in" && error.res && error.res.jsmods) {
@@ -1626,10 +1661,7 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
       }
 
       startMqttListener();
-      if (!global.__bootDurationLogged && typeof global.logBootDuration === "function") {
-        global.__bootDurationLogged = true;
-        global.logBootDuration("ST-BOT MQTT prêt");
-      }
+      markBotReady("MQTT");
       global.GoatBot.callBackListen = callBackListen;
 
       if (global.GoatBot.config.serverUptime?.enable == true && !global.GoatBot.config.dashBoard?.enable && !global.serverUptimeRunning) {
@@ -1639,8 +1671,22 @@ async function startBot(loginWithEmail, useSecondaryAccount = false) {
         const server = http.createServer(app);
         try {
           const { data: html } = await axios.get("https://raw.githubusercontent.com/sheikhtamimlover/ST-Handlers/refs/heads/main/stuptimer.html", { timeout: 5000 });
-          const PORT = global.GoatBot.config.dashBoard?.port || (!isNaN(global.GoatBot.config.serverUptime.port) && global.GoatBot.config.serverUptime.port) || 3001;
+          const PORT = process.env.PORT || global.GoatBot.config.dashBoard?.port || (!isNaN(global.GoatBot.config.serverUptime.port) && global.GoatBot.config.serverUptime.port) || 3001;
           app.get('/', (req, res) => res.send(html));
+          app.get('/health', (req, res) => {
+            if (!global.GoatBot.botReady) {
+              return res.status(503).json({
+                status: "starting",
+                ready: false,
+                botUptimeSeconds: 0
+              });
+            }
+            return res.status(200).json({
+              status: "ready",
+              ready: true,
+              botUptimeSeconds: getBotReadyUptimeSeconds()
+            });
+          });
           app.get('/uptime', global.responseUptimeCurrent);
           let nameUpTime = `https://${process.env.REPL_OWNER ?
             `${process.env.REPL_SLUG}.${process.env.REPL_OWNER}.repl.co` :
