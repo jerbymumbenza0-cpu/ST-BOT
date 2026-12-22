@@ -1,4 +1,4 @@
-Const axios = require('axios');
+const axios = require('axios');
 function filterAddress(address) {
 	return address.split(/[,;\s]/).map(id => id.trim()).filter(id => id);
 }
