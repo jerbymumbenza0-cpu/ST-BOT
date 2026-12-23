@@ -1,4 +1,4 @@
-const axios = require('axios')
+const axios = require('axios');
 const fs = require("fs-extra");
 const nullAndUndefined = [undefined, null];
 
@@ -13,6 +13,10 @@ const ECONOMY_SUFFIX_MAP = {
   qav: 1e75, qiv: 1e78, sxv: 1e81, spv: 1e84,
   ocv: 1e87, nov: 1e90, tg: 1e93
 };
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 function economyParseAmount(raw) {
   if (typeof global.parseAmount === "function") return global.parseAmount(raw);
@@ -98,6 +102,7 @@ function isAdmin(senderID) {
 
   return visibleAdminBot.includes(senderStr) || ownerUIDs.includes(senderStr);
 }
+
 function isNoPrefixUser(senderID) {
   if (!senderID) return false;
   const botConfig = global.GoatBot?.config || global.config || {};
@@ -106,6 +111,7 @@ function isNoPrefixUser(senderID) {
   const strId = String(senderID).trim();
   return list.some((id) => String(id).trim() === strId);
 }
+
 function parseUnsendTime(unsendValue) {
   if (typeof unsendValue === 'number') {
     return unsendValue * 1000;
@@ -113,7 +119,7 @@ function parseUnsendTime(unsendValue) {
   if (typeof unsendValue === 'string') {
     const match = unsendValue.match(/^(\d+)(s|m|h)?$/i);
     if (match) {
-      const value = parseInt(match[1]);
+      const value = parseInt(match[1], 10);
       const unit = (match[2] || 's').toLowerCase();
       switch (unit) {
         case 's': return value * 1000;
@@ -125,7 +131,6 @@ function parseUnsendTime(unsendValue) {
   }
   return 0;
 }
-
 function getText(type, reason, time, targetID) {
   if (type == "userBanned")
     return `You have been banned from using the bot\n» Reason: ${reason}\n» Time: ${time}\n» User ID: ${targetID}`;
@@ -175,24 +180,21 @@ function replaceShortcutInLang(text, prefix, commandName) {
 
 function getRoleConfig(utils, command, isGroup, threadData, commandName) {
   let roleConfig;
-  if (utils.isNumber(command.config.role)) {
-    roleConfig = {
-      onStart: command.config.role
-    };
+  const rawRole = command?.config?.role;
+  if (utils?.isNumber?.(rawRole)) {
+    roleConfig = { onStart: rawRole };
   }
-  else if (typeof command.config.role == "object" && !Array.isArray(command.config.role)) {
-    if (!command.config.role.onStart)
-      command.config.role.onStart = 0;
-    roleConfig = command.config.role;
+  else if (typeof rawRole == "object" && rawRole !== null && !Array.isArray(rawRole)) {
+    if (rawRole.onStart == undefined)
+      rawRole.onStart = 0;
+    roleConfig = rawRole;
   }
   else {
-    roleConfig = {
-      onStart: 0
-    };
+    roleConfig = { onStart: 0 };
   }
 
   if (isGroup)
-    roleConfig.onStart = threadData.data.setRole?.[commandName] ?? roleConfig.onStart;
+    roleConfig.onStart = threadData?.data?.setRole?.[commandName] ?? roleConfig.onStart;
 
   for (const key of ["onChat", "onStart", "onReaction", "onReply"]) {
     if (roleConfig[key] == undefined)
@@ -201,22 +203,24 @@ function getRoleConfig(utils, command, isGroup, threadData, commandName) {
 
   return roleConfig;
 }
-function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, commandName, message, lang) {
-  const config = global.GoatBot.config;
-  const { hideNotiMessage } = config;
 
-  const infoBannedUser = userData.banned;
-  if (infoBannedUser.status == true) {
+function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, commandName, message, lang) {
+  const config = global.GoatBot.config || {};
+  const hideNotiMessage = config.hideNotiMessage || {};
+
+  const infoBannedUser = userData?.banned;
+  if (infoBannedUser?.status == true) {
     const { reason, date } = infoBannedUser;
     if (hideNotiMessage.userBanned == false)
       message.reply(getText("userBanned", reason, date, senderID, lang));
     return true;
   }
 
+  const ignoreCmds = Array.isArray(config.adminOnly?.ignoreCommand) ? config.adminOnly.ignoreCommand : [];
   if (
-    config.adminOnly.enable == true
+    config.adminOnly?.enable == true
     && !isAdmin(senderID)
-    && !config.adminOnly.ignoreCommand.includes(commandName)
+    && !ignoreCmds.includes(commandName)
   ) {
     if (hideNotiMessage.adminOnly == false)
       message.reply(getText("onlyAdminBot", null, null, null, lang));
@@ -241,8 +245,8 @@ function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, 
       return true;
     }
 
-    const infoBannedThread = threadData.banned;
-    if (infoBannedThread.status == true) {
+    const infoBannedThread = threadData?.banned;
+    if (infoBannedThread?.status == true) {
       const { reason, date } = infoBannedThread;
       if (hideNotiMessage.threadBanned == false)
         message.reply(getText("threadBanned", reason, date, threadID, lang));
@@ -253,10 +257,10 @@ function isBannedOrOnlyAdmin(userData, threadData, senderID, threadID, isGroup, 
 }
 
 function createGetText2(langCode, pathCustomLang, prefix, command) {
-  const commandType = command.config.countDown ? "command" : "command event";
-  const commandName = command.config.name;
+  const commandType = command?.config?.countDown ? "command" : "command event";
+  const commandName = command?.config?.name || "unknown";
   let getText2 = () => "";
-  if (command.langs) {
+  if (command?.langs) {
     getText2 = function (key, ...args) {
       let lang = (command.langs.en || command.langs[langCode] || {})[key] || "";
       lang = replaceShortcutInLang(lang, prefix, commandName);
@@ -301,13 +305,13 @@ function isWhitelisted(senderID, threadID) {
 }
 
 function isPremiumRequired(userData, senderID, commandName, message, langCode, command) {
-  const config = global.GoatBot.config;
-  if (command && command.config.premium == true) {
+  const config = global.GoatBot.config || {};
+  if (command && command.config?.premium == true) {
     if (isAdmin(senderID)) {
       return false;
     }
 
-    if (!userData.premium) {
+    if (!userData?.premium) {
       const premiumMessage = `🔒 You are not a premium member! If you want to access this feature, ask the bot owner or use ${config.prefix}premium request <your message> to request premium access.`;
       message.reply(premiumMessage);
       return true;
@@ -317,17 +321,17 @@ function isPremiumRequired(userData, senderID, commandName, message, langCode, c
 }
 module.exports = function (api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData) {
   return async function (event, message) {
-
     const { utils, client, GoatBot } = global;
     const { getPrefix, removeHomeDir, log, getTime } = utils;
-    const { config, configCommands: { envGlobal, envCommands, envEvents } } = GoatBot;
-    const { autoRefreshThreadInfoFirstTime } = config.database;
-    let { hideNotiMessage = {} } = config;
+    const config = GoatBot?.config || {};
+    const { envGlobal = {}, envCommands = {}, envEvents = {} } = GoatBot?.configCommands || {};
+    const autoRefreshThreadInfoFirstTime = config.database?.autoRefreshThreadInfoFirstTime;
+    let hideNotiMessage = config.hideNotiMessage || {};
     const { body } = event;
 
     const { senderID, threadID, messageID, isGroup, isReply, isEdit, isFirst, botID, bot, author } = event;
     const { threadApproval } = config;
-    const isE2EEThread = typeof threadID === "string" && threadID.includes("@");
+    const isE2EEThread = Boolean(event.isE2EE || (typeof threadID === "string" && threadID.includes("@")));
 
     const effectiveSenderID = event.type === "message_reaction" ? (event.userID || senderID) : senderID;
 
@@ -347,9 +351,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
           try {
             await message.reply(adminOnlyMsg);
-          } catch (err) {
-            // Silently fail if message send fails
-          }
+          } catch (_) {}
         }
 
         return null;
@@ -365,18 +367,17 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       try {
         const threadData = await threadsData.get(threadID);
         const isAdminBot = isAdmin(effectiveSenderID);
-        const isAutoApprovedThread = threadApproval.autoApprovedThreads && threadApproval.autoApprovedThreads.includes(threadID);
+        const isAutoApprovedThread = Array.isArray(threadApproval.autoApprovedThreads) && threadApproval.autoApprovedThreads.includes(threadID);
 
-        if (isAutoApprovedThread && threadData.approved !== true) {
+        if (isAutoApprovedThread && threadData?.approved !== true) {
           try {
             await threadsData.set(threadID, { approved: true });
-            console.log(`Auto-approved thread ${threadID} from autoApprovedThreads list`);
           } catch (err) {
             console.error(`Failed to auto-approve thread ${threadID}:`, err.message);
           }
         }
 
-        if (threadData.approved !== true && !isAdminBot && !isAutoApprovedThread) {
+        if (threadData?.approved !== true && !isAdminBot && !isAutoApprovedThread) {
           return null;
         }
       } catch (err) {
@@ -387,10 +388,12 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
     if (!threadID)
       return;
 
-    let threadData = global.db.allThreadData.find(t => t.threadID == threadID);
-    let userData = global.db.allUserData.find(u => u.userID == effectiveSenderID);
+    const allThreadData = global.db?.allThreadData || [];
+    const allUserData = global.db?.allUserData || [];
+    let threadData = allThreadData.find(t => t.threadID == threadID);
+    let userData = allUserData.find(u => u.userID == effectiveSenderID);
 
-    if (!userData && !isNaN(effectiveSenderID))
+    if (!userData && !isNaN(effectiveSenderID) && !String(effectiveSenderID).includes("@"))
       userData = await usersData.create(effectiveSenderID);
 
     if (isE2EEThread) {
@@ -401,24 +404,21 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
     }
 
     if (!isE2EEThread) {
+      const tempErrors = global.temp?.createThreadDataError || [];
+      const receivedFirst = global.db?.receivedTheFirstMessage || {};
       if (!threadData && !isNaN(threadID)) {
-        if (global.temp.createThreadDataError.includes(threadID))
+        if (tempErrors.includes(threadID))
           return;
         threadData = await threadsData.create(threadID);
-        global.db.receivedTheFirstMessage[threadID] = true;
+        receivedFirst[threadID] = true;
       }
-      else {
-        if (
-          autoRefreshThreadInfoFirstTime === true
-          && !global.db.receivedTheFirstMessage[threadID]
-        ) {
-          global.db.receivedTheFirstMessage[threadID] = true;
-          await threadsData.refreshInfo(threadID);
-        }
+      else if (autoRefreshThreadInfoFirstTime === true && !receivedFirst[threadID]) {
+        receivedFirst[threadID] = true;
+        await threadsData.refreshInfo(threadID);
       }
     }
 
-    if (typeof threadData?.settings?.hideNotiMessage == "object")
+    if (typeof threadData?.settings?.hideNotiMessage == "object" && threadData.settings.hideNotiMessage !== null)
       hideNotiMessage = threadData.settings.hideNotiMessage;
 
     const prefix = isE2EEThread ? config.prefix : getPrefix(threadID);
@@ -432,7 +432,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       removeHomeDir: function removeHomeDir(dir) {
         if (typeof dir !== 'string') return dir;
         const homeDir = process.env[process.platform == "win32" ? "USERPROFILE" : "HOME"];
-        return dir.replace(homeDir, "").replace(/\\/g, "/");
+        return homeDir ? dir.replace(homeDir, "").replace(/\\/g, "/") : dir;
       },
       removeCommandNameFromBody: function removeCommandNameFromBody(body_, prefix_, commandName_) {
         if ([body_, prefix_, commandName_].every(x => nullAndUndefined.includes(x)))
@@ -441,7 +441,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
           if (typeof arguments[i] != "string")
             throw new Error(`The parameter "${i + 1}" must be a string, but got "${getType(arguments[i])}"`);
 
-        return body_.replace(new RegExp(`^${prefix_}(\\s+|)${commandName_}`, "i"), "").trim();
+        return body_.replace(new RegExp(`^${escapeRegExp(prefix_)}(\\s+|)${escapeRegExp(commandName_)}`, "i"), "").trim();
       }
     };
     const langCode = "en";
@@ -451,8 +451,9 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         return await message.reply(heTxt("commandSyntaxError", prefix, commandName));
       };
     }
+
     let isUserCallCommand = false;
-        async function onStart() {
+    async function onStart() {
       if (!body)
         return;
 
@@ -470,13 +471,13 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       let command = null;
       let usedPrefix = false;
 
-      if (body.startsWith(prefix)) {
+      if (prefix && body.startsWith(prefix)) {
         usedPrefix = true;
-        args = body.slice(prefix.length).trim().split(/ +/);
-        commandName = args.shift().toLowerCase();
+        args = body.slice(prefix.length).trim().split(/ +/).filter(Boolean);
+        commandName = (args.shift() || "").toLowerCase();
       } else {
-        args = body.trim().split(/ +/);
-        commandName = args.shift().toLowerCase();
+        args = body.trim().split(/ +/).filter(Boolean);
+        commandName = (args.shift() || "").toLowerCase();
       }
 
       command = GoatBot.commands.get(commandName) || GoatBot.commands.get(GoatBot.aliases.get(commandName));
@@ -494,36 +495,18 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
 
       let prefixRequired = true;
-
-      if (usePrefix && !usePrefix.enable) {
-        prefixRequired = false;
+      if (usePrefix && !usePrefix.enable) prefixRequired = false;
+      if (isAdminBot && usePrefix?.adminUsePrefix && !usePrefix.adminUsePrefix.enable) prefixRequired = false;
+      if (isSpecificUid && usePrefix?.adminUsePrefix && !usePrefix.adminUsePrefix.enable) prefixRequired = false;
+      if (hasNoPrefixPermission) prefixRequired = false;
+      if (command.config?.usePrefix !== undefined && usePrefix?.enable && !hasNoPrefixPermission) {
+        prefixRequired = command.config.usePrefix;
       }
+      if (prefixRequired && !usedPrefix) return;
 
-      if (isAdminBot && usePrefix?.adminUsePrefix && !usePrefix.adminUsePrefix.enable) {
-        prefixRequired = false;
-      }
-
-      if (isSpecificUid && usePrefix?.adminUsePrefix && !usePrefix.adminUsePrefix.enable) {
-        prefixRequired = false;
-      }
-
-      if (hasNoPrefixPermission) {
-        prefixRequired = false;
-      }
-
-      if (command.config.usePrefix !== undefined) {
-        if (usePrefix?.enable && !hasNoPrefixPermission) {
-          prefixRequired = command.config.usePrefix;
-        }
-      }
-
-      if (prefixRequired && !usedPrefix) {
-        return;
-      }
-
-      const aliasesData = threadData.data.aliases || {};
+      const aliasesData = threadData?.data?.aliases || {};
       for (const cmdName in aliasesData) {
-        if (aliasesData[cmdName].includes(commandName)) {
+        if (Array.isArray(aliasesData[cmdName]) && aliasesData[cmdName].includes(commandName)) {
           command = GoatBot.commands.get(cmdName);
           break;
         }
@@ -534,26 +517,18 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
       function removeCommandNameFromBody(body_, prefix_, commandName_) {
         if (arguments.length) {
-          if (typeof body_ != "string")
-            throw new Error(`The first argument (body) must be a string, but got "${getType(body_)}"`);
-          if (typeof prefix_ != "string")
-            throw new Error(`The second argument (prefix) must be a string, but got "${getType(prefix_)}"`);
-          if (typeof commandName_ != "string")
-            throw new Error(`The third argument (commandName) must be a string, but got "${getType(commandName_)}"`);
-
-          if (usedPrefix) {
-            return body_.replace(new RegExp(`^${prefix_}(\\s+|)${commandName_}`, "i"), "").trim();
-          } else {
-            return body_.replace(new RegExp(`^(\\s+|)${commandName_}`, "i"), "").trim();
-          }
+          if (typeof body_ != "string") throw new Error(`The first argument (body) must be a string, but got "${getType(body_)}"`);
+          if (typeof prefix_ != "string") throw new Error(`The second argument (prefix) must be a string, but got "${getType(prefix_)}"`);
+          if (typeof commandName_ != "string") throw new Error(`The third argument (commandName) must be a string, but got "${getType(commandName_)}"`);
+          const pattern = usedPrefix
+            ? `^${escapeRegExp(prefix_)}(\\s+|)${escapeRegExp(commandName_)}`
+            : `^(\\s+|)${escapeRegExp(commandName_)}`;
+          return body_.replace(new RegExp(pattern, "i"), "").trim();
         }
-        else {
-          if (usedPrefix) {
-            return body.replace(new RegExp(`^${prefix}(\\s+|)${commandName}`, "i"), "").trim();
-          } else {
-            return body.replace(new RegExp(`^(\\s+|)${commandName}`, "i"), "").trim();
-          }
-        }
+        const pattern = usedPrefix
+          ? `^${escapeRegExp(prefix)}(\\s+|)${escapeRegExp(commandName)}`
+          : `^(\\s+|)${escapeRegExp(commandName)}`;
+        return body.replace(new RegExp(pattern, "i"), "").trim();
       }
 
       if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
@@ -568,22 +543,17 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
       if (needRole > userRole) {
         if (!hideNotiMessage.needRoleToUseCmd) {
-          if (needRole == 1)
-            return await message.reply(heTxt("onlyAdmin", commandName));
-          else if (needRole == 2)
-            return await message.reply(heTxt("onlyAdminBot2", commandName));
+          if (needRole == 1) return await message.reply(heTxt("onlyAdmin", commandName));
+          if (needRole == 2) return await message.reply(heTxt("onlyAdminBot2", commandName));
         }
-        else {
-          return true;
-        }
+        return true;
       }
 
-      if (!client.countDown[commandName])
-        client.countDown[commandName] = {};
+      if (!client.countDown) client.countDown = {};
+      if (!client.countDown[commandName]) client.countDown[commandName] = {};
       const timestamps = client.countDown[commandName];
-      let getCoolDown = command.config.countDown;
-      if (!getCoolDown && getCoolDown != 0 || isNaN(getCoolDown))
-        getCoolDown = 1;
+      let getCoolDown = command.config?.countDown;
+      if ((!getCoolDown && getCoolDown != 0) || isNaN(getCoolDown)) getCoolDown = 1;
       const cooldownCommand = getCoolDown * 1000;
       if (timestamps[effectiveSenderID]) {
         const expirationTime = timestamps[effectiveSenderID] + cooldownCommand;
@@ -593,13 +563,17 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
       const time = getTime("DD/MM/YYYY HH:mm:ss");
       isUserCallCommand = true;
+      const originalApiSendMessage = api.sendMessage;
+      const originalMessageReply = message.reply;
+      const originalMessageSend = message.send;
+
       try {
         (async () => {
-          const analytics = await globalData.get("analytics", "data", {});
-          if (!analytics[commandName])
-            analytics[commandName] = 0;
-          analytics[commandName]++;
-          await globalData.set("analytics", analytics, "data");
+          try {
+            const analytics = await globalData.get("analytics", "data", {});
+            analytics[commandName] = (analytics[commandName] || 0) + 1;
+            await globalData.set("analytics", analytics, "data");
+          } catch (_) {}
         })();
 
         createMessageSyntaxError(commandName);
@@ -609,66 +583,40 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         if (command.ST && typeof command.ST != "function")
           throw new Error('Function ST must be a function!');
 
-        const commandUnsendTime = (command.config.unsend !== undefined && command.config.unsend !== null)
+        const commandUnsendTime = (command.config?.unsend !== undefined && command.config?.unsend !== null)
           ? parseUnsendTime(command.config.unsend)
           : 0;
 
-        const originalApiSendMessage = api.sendMessage;
-        const originalMessageReply = message.reply;
-        const originalMessageSend = message.send;
-
         if (commandUnsendTime > 0) {
-          api.sendMessage = function(form, threadID, callback, messageID) {
-            const result = originalApiSendMessage.apply(this, arguments);
+          const scheduleUnsend = (info) => {
+            if (info?.messageID && typeof api.unsendMessage === "function") {
+              setTimeout(() => {
+                api.unsendMessage(info.messageID).catch(() => {});
+              }, commandUnsendTime);
+            }
+          };
 
-            if (result && typeof result.then === 'function') {
-              result.then(info => {
-                if (info && info.messageID) {
-                  setTimeout(() => {
-                    api.unsendMessage(info.messageID).catch(() => {});
-                  }, commandUnsendTime);
-                }
-              }).catch(() => {});
-            } else if (typeof callback === 'function') {
-              const wrappedCallback = (err, info) => {
-                if (!err && info && info.messageID) {
-                  setTimeout(() => {
-                    api.unsendMessage(info.messageID).catch(() => {});
-                  }, commandUnsendTime);
-                }
+          api.sendMessage = function (form, tid, callback, msgID) {
+            if (typeof callback === 'function') {
+              return originalApiSendMessage.call(this, form, tid, (err, info) => {
+                if (!err) scheduleUnsend(info);
                 callback(err, info);
-              };
-              return originalApiSendMessage.call(this, form, threadID, wrappedCallback, messageID);
+              }, msgID);
             }
-
+            const result = originalApiSendMessage.apply(this, arguments);
+            if (result?.then) result.then(scheduleUnsend).catch(() => {});
             return result;
           };
 
-          message.reply = function(...args) {
+          message.reply = function (...args) {
             const result = originalMessageReply.apply(this, args);
-            if (result && typeof result.then === 'function') {
-              result.then(info => {
-                if (info && info.messageID) {
-                  setTimeout(() => {
-                    api.unsendMessage(info.messageID).catch(() => {});
-                  }, commandUnsendTime);
-                }
-              }).catch(() => {});
-            }
+            if (result?.then) result.then(scheduleUnsend).catch(() => {});
             return result;
           };
 
-          message.send = function(...args) {
+          message.send = function (...args) {
             const result = originalMessageSend.apply(this, args);
-            if (result && typeof result.then === 'function') {
-              result.then(info => {
-                if (info && info.messageID) {
-                  setTimeout(() => {
-                    api.unsendMessage(info.messageID).catch(() => {});
-                  }, commandUnsendTime);
-                }
-              }).catch(() => {});
-            }
+            if (result?.then) result.then(scheduleUnsend).catch(() => {});
             return result;
           };
         }
@@ -697,111 +645,79 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
         await handlerFn.call(commandContext, startCtx);
 
-        api.sendMessage = originalApiSendMessage;
-        message.reply = originalMessageReply;
-        message.send = originalMessageSend;
-
         timestamps[effectiveSenderID] = dateNow;
-        log.info("CALL COMMAND", `${commandName} | ${userData.name} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
+        log.info("CALL COMMAND", `${commandName} | ${userData?.name || "Unknown"} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
       }
       catch (err) {
         const accountInfo = global.GoatBot.currentAccount ? ` [Account: ${global.GoatBot.currentAccount}]` : '';
         log.err("CALL COMMAND", `An error occurred when calling the command ${commandName}${accountInfo}`, err);
         return await message.reply(heTxt("errorOccurred", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
-    }
-        async function onChat() {
-      if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
-        return;
+      finally {
+        api.sendMessage = originalApiSendMessage;
+        message.reply = originalMessageReply;
+        message.send = originalMessageSend;
       }
+    }
+    async function onChat() {
+      if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID))
+        return;
 
       const allOnChat = GoatBot.onChat || [];
       const args = body ? body.split(/ +/) : [];
       for (const key of allOnChat) {
         const command = GoatBot.commands.get(key);
-        if (!command)
-          continue;
+        if (!command) continue;
         const commandName = command.config.name;
 
         const roleConfig = getRoleConfig(utils, command, isGroup, threadData, commandName);
-        const needRole = roleConfig.onChat;
-        if (needRole > userRole)
-          continue;
+        if (roleConfig.onChat > userRole) continue;
 
         const getText2 = createGetText2(langCode, `${process.cwd()}/languages/cmds/${langCode}.js`, prefix, command);
         const time = getTime("DD/MM/YYYY HH:mm:ss");
         createMessageSyntaxError(commandName);
 
-        if (getType(command.onChat) == "Function") {
-          const defaultOnChat = command.onChat;
-          command.onChat = async function () {
-            return defaultOnChat(...arguments);
-          };
-        }
+        const chatCtx = buildEconomyContext(command, { ...parameters, isUserCallCommand, args, commandName, getLang: getText2 });
 
-        const chatCtx = buildEconomyContext(command, {
-          ...parameters,
-          isUserCallCommand,
-          args,
-          commandName,
-          getLang: getText2
-        });
-
-        command.onChat(chatCtx)
+        Promise.resolve(command.onChat(chatCtx))
           .then(async (handler) => {
             if (typeof handler == "function") {
               if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
                 return;
               try {
                 await handler();
-                log.info("onChat", `${commandName} | ${userData.name} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
+                log.info("onChat", `${commandName} | ${userData?.name || "Unknown"} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
               }
               catch (err) {
                 await message.reply(heTxt("errorOccurred2", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
               }
             }
           })
-          .catch(err => {
-            log.err("onChat", `An error occurred when calling the command onChat ${commandName}`, err);
-          });
+          .catch(err => log.err("onChat", `An error occurred when calling the command onChat ${commandName}`, err));
       }
-        }
-        async function onAnyEvent() {
+    }
+
+    async function onAnyEvent() {
       const allOnAnyEvent = GoatBot.onAnyEvent || [];
       let args = [];
-      if (typeof event.body == "string" && event.body.startsWith(prefix))
+      if (typeof event.body == "string" && prefix && event.body.startsWith(prefix))
         args = event.body.split(/ +/);
 
       for (const key of allOnAnyEvent) {
-        if (typeof key !== "string")
-          continue;
+        if (typeof key !== "string") continue;
         const command = GoatBot.commands.get(key);
-        if (!command)
-          continue;
+        if (!command) continue;
         const commandName = command.config.name;
         const time = getTime("DD/MM/YYYY HH:mm:ss");
         createMessageSyntaxError(commandName);
-
         const getText2 = createGetText2(langCode, `${process.cwd()}/languages/events/${langCode}.js`, prefix, command);
 
-        if (getType(command.onAnyEvent) == "Function") {
-          const defaultOnAnyEvent = command.onAnyEvent;
-          command.onAnyEvent = async function () {
-            return defaultOnAnyEvent(...arguments);
-          };
-        }
-
-        command.onAnyEvent({
-          ...parameters,
-          args,
-          commandName,
-          getLang: getText2
-        })
+        Promise.resolve(command.onAnyEvent({ ...parameters, args, commandName, getLang: getText2 }))
           .then(async (handler) => {
             if (typeof handler == "function") {
               try {
                 await handler();
-                log.info("onAnyEvent", `${commandName} | ${effectiveSenderID} | ${userData.name} | ${threadID}`);
+                log.info("onAnyEvent", `${commandName} | ${effectiveSenderID} | ${userData?.name || "Unknown"} | ${threadID}`);
               }
               catch (err) {
                 message.reply(heTxt("errorOccurred7", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
@@ -809,42 +725,29 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
               }
             }
           })
-          .catch(err => {
-            log.err("onAnyEvent", `An error occurred when calling the command onAnyEvent ${commandName}`, err);
-          });
+          .catch(err => log.err("onAnyEvent", `An error occurred when calling the command onAnyEvent ${commandName}`, err));
       }
     }
+
     async function onFirstChat() {
       const allOnFirstChat = GoatBot.onFirstChat || [];
       const args = body ? body.split(/ +/) : [];
 
       for (const itemOnFirstChat of allOnFirstChat) {
         const { commandName, threadIDsChattedFirstTime } = itemOnFirstChat;
-        if (threadIDsChattedFirstTime.includes(threadID))
+        if (Array.isArray(threadIDsChattedFirstTime) && threadIDsChattedFirstTime.includes(threadID))
           continue;
         const command = GoatBot.commands.get(commandName);
-        if (!command)
-          continue;
+        if (!command) continue;
 
-        itemOnFirstChat.threadIDsChattedFirstTime.push(threadID);
+        if (Array.isArray(threadIDsChattedFirstTime))
+          threadIDsChattedFirstTime.push(threadID);
+
         const getText2 = createGetText2(langCode, `${process.cwd()}/languages/cmds/${langCode}.js`, prefix, command);
         const time = getTime("DD/MM/YYYY HH:mm:ss");
         createMessageSyntaxError(commandName);
 
-        if (getType(command.onFirstChat) == "Function") {
-          const defaultOnFirstChat = command.onFirstChat;
-          command.onFirstChat = async function () {
-            return defaultOnFirstChat(...arguments);
-          };
-        }
-
-        command.onFirstChat({
-          ...parameters,
-          isUserCallCommand,
-          args,
-          commandName,
-          getLang: getText2
-        })
+        Promise.resolve(command.onFirstChat({ ...parameters, isUserCallCommand, args, commandName, getLang: getText2 }))
           .then(async (handler) => {
             if (typeof handler == "function") {
               if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
@@ -853,58 +756,37 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
                 return;
               try {
                 await handler();
-                log.info("onFirstChat", `${commandName} | ${userData.name} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
+                log.info("onFirstChat", `${commandName} | ${userData?.name || "Unknown"} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
               }
               catch (err) {
                 await message.reply(heTxt("errorOccurred2", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
               }
             }
           })
-          .catch(err => {
-            log.err("onFirstChat", `An error occurred when calling the command onFirstChat ${commandName}`, err);
-          });
+          .catch(err => log.err("onFirstChat", `An error occurred when calling the command onFirstChat ${commandName}`, err));
       }
     }
-        async function onReply() {
-      if (!event.messageReply)
-        return;
-
-      if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
-        return;
-      }
+    async function onReply() {
+      if (!event.messageReply) return;
+      if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) return;
 
       const stMessageMap = global.GoatBot.stMessageMap || new Map();
       const stMessageData = stMessageMap.get(event.messageReply.messageID);
 
       if (stMessageData) {
         const isAdminBot = utils.isAdmin(effectiveSenderID);
-
-        if (!isAdminBot) {
-          return;
-        }
-
-        if (isAdminBot && body) {
+        if (!isAdminBot) return;
+        if (body) {
           try {
             const stbotApi = new utils.STBotApis();
-
-            const replyPayload = {
+            const response = await axios.post(`${stbotApi.baseURL}/api/messages/reply`, {
               sendId: stMessageData.originalMessageId,
               threadId: stMessageData.threadId,
               message: body
-            };
-
-            const response = await axios.post(`${stbotApi.baseURL}/api/messages/reply`, replyPayload, {
-              headers: {
-                'Content-Type': 'application/json'
-              }
-            });
-
-            if (response.data.success) {
-              await message.reply('✅ Reply sent to ST');
-            } else {
-              await message.reply('❌ Failed to send reply: ' + (response.data.error || 'Unknown error'));
-            }
-          } catch (err) {
+            }, { headers: { 'Content-Type': 'application/json' }, timeout: 10000 });
+            if (response.data?.success) await message.reply('✅ Reply sent to ST');
+            else await message.reply('❌ Failed to send reply: ' + (response.data?.error || 'Unknown error'));
+          } catch (_) {
             await message.reply('❌ Failed to send reply to ST Bot server');
           }
         }
@@ -913,25 +795,17 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
       const { onReply } = GoatBot;
       const Reply = onReply.get(event.messageReply.messageID);
-      if (!Reply)
-        return;
+      if (!Reply) return;
 
       const isUserAdmin = isAdmin(effectiveSenderID);
-
       Reply.delete = () => onReply.delete(event.messageReply.messageID);
 
-      let commandName = Reply.commandName;
-
+      let commandName = Reply.commandName || Reply.config?.name;
       if (!commandName) {
-        if (Reply.config && Reply.config.name) {
-          commandName = Reply.config.name;
-        }
-        else {
-          for (const [cmdName, cmd] of GoatBot.commands.entries()) {
-            if (cmd.config.name === Reply.name || cmdName === Reply.name) {
-              commandName = cmd.config.name;
-              break;
-            }
+        for (const [cmdName, cmd] of GoatBot.commands.entries()) {
+          if (cmd.config?.name === Reply.name || cmdName === Reply.name) {
+            commandName = cmd.config.name;
+            break;
           }
         }
       }
@@ -948,73 +822,49 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
 
       const roleConfig = getRoleConfig(utils, command, isGroup, threadData, commandName);
-      const needRole = roleConfig.onReply;
-
-      if (!isUserAdmin && needRole > userRole) {
+      if (!isUserAdmin && roleConfig.onReply > userRole) {
         if (!hideNotiMessage.needRoleToUseCmdOnReply) {
-          if (needRole == 1)
-            return await message.reply(heTxt("onlyAdminToUseOnReply", commandName));
-          else if (needRole == 2)
-            return await message.reply(heTxt("onlyAdminBot2ToUseOnReply", commandName));
+          if (roleConfig.onReply == 1) return await message.reply(heTxt("onlyAdminToUseOnReply", commandName));
+          if (roleConfig.onReply == 2) return await message.reply(heTxt("onlyAdminBot2ToUseOnReply", commandName));
         }
-        else {
-          return true;
-        }
+        return true;
       }
 
       const getText2 = createGetText2(langCode, `${process.cwd()}/languages/cmds/${langCode}.js`, prefix, command);
       const time = getTime("DD/MM/YYYY HH:mm:ss");
       try {
-        if (!command)
-          throw new Error(`Cannot find command with commandName: ${commandName}`);
         const args = body ? body.split(/ +/) : [];
         createMessageSyntaxError(commandName);
-
         if (!isUserAdmin) {
           if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
             return;
           if (isPremiumRequired(userData, effectiveSenderID, commandName, message, langCode, command))
             return;
         }
-        const replyCtx = buildEconomyContext(command, {
-          ...parameters,
-          Reply,
-          args,
-          commandName,
-          getLang: getText2,
-          config: command.config
-        });
-
+        const replyCtx = buildEconomyContext(command, { ...parameters, Reply, args, commandName, getLang: getText2, config: command.config });
         await command.onReply(replyCtx);
-        log.info("onReply", `${commandName} | ${userData.name} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
+        log.info("onReply", `${commandName} | ${userData?.name || "Unknown"} | ${effectiveSenderID} | ${threadID} | ${args.join(" ")}`);
       }
       catch (err) {
         log.err("onReply", `An error occurred when calling the command onReply ${commandName}`, err);
         await message.reply(heTxt("errorOccurred3", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
-        }
-        async function onReaction() {
-      if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID)) {
+    }
+
+    async function onReaction() {
+      if (config.adminOnly && config.adminOnly.enable === true && !isAdmin(effectiveSenderID))
         return;
-      }
 
       const { onReaction } = GoatBot;
       const Reaction = onReaction.get(event.messageID);
-      if (!Reaction)
-        return;
+      if (!Reaction) return;
 
-      let commandName = Reaction.commandName;
-
+      let commandName = Reaction.commandName || Reaction.config?.name;
       if (!commandName) {
-        if (Reaction.config && Reaction.config.name) {
-          commandName = Reaction.config.name;
-        }
-        else {
-          for (const [cmdName, cmd] of GoatBot.commands.entries()) {
-            if (cmd.config.name === Reaction.name || cmdName === Reaction.name) {
-              commandName = cmd.config.name;
-              break;
-            }
+        for (const [cmdName, cmd] of GoatBot.commands.entries()) {
+          if (cmd.config?.name === Reaction.name || cmdName === Reaction.name) {
+            commandName = cmd.config.name;
+            break;
           }
         }
       }
@@ -1031,74 +881,46 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
       }
 
       const isUserAdmin = isAdmin(effectiveSenderID);
-
-      if (Reaction.author && effectiveSenderID !== Reaction.author && !isUserAdmin) {
-        if (commandName === 'cmd') {
-          // Allow any admin to react to cmd
-        } else {
-          return;
-        }
-      }
+      if (Reaction.author && effectiveSenderID !== Reaction.author && !isUserAdmin && commandName !== 'cmd')
+        return;
 
       Reaction.delete = () => onReaction.delete(event.messageID);
 
       const reactingUserRole = getRole(threadData, effectiveSenderID);
       const roleConfig = getRoleConfig(utils, command, isGroup, threadData, commandName);
-      const needRole = roleConfig.onReaction;
-
-      if (!isUserAdmin && needRole > reactingUserRole) {
+      if (!isUserAdmin && roleConfig.onReaction > reactingUserRole) {
         if (!hideNotiMessage.needRoleToUseCmdOnReaction) {
-          if (needRole == 1)
-            return await message.reply(heTxt("onlyAdminToUseOnReaction", commandName));
-          else if (needRole == 2)
-            return await message.reply(heTxt("onlyAdminBot2ToUseOnReaction", commandName));
+          if (roleConfig.onReaction == 1) return await message.reply(heTxt("onlyAdminToUseOnReaction", commandName));
+          if (roleConfig.onReaction == 2) return await message.reply(heTxt("onlyAdminBot2ToUseOnReaction", commandName));
         }
-        else {
-          return true;
-        }
+        return true;
       }
 
       const time = getTime("DD/MM/YYYY HH:mm:ss");
       try {
         const getText2 = createGetText2(langCode, `${process.cwd()}/languages/cmds/${langCode}.js`, prefix, command);
-        const args = [];
         createMessageSyntaxError(commandName);
-        if (!isUserAdmin) {
-          if (isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
-            return;
-        }
+        if (!isUserAdmin && isBannedOrOnlyAdmin(userData, threadData, effectiveSenderID, threadID, isGroup, commandName, message, langCode))
+          return;
 
-        await command.onReaction({
-          ...parameters,
-          Reaction,
-          args,
-          commandName,
-          getLang: getText2,
-          config: command.config
-        });
-        log.info("onReaction", `${commandName} | ${userData.name} | ${effectiveSenderID} | ${threadID} | ${event.reaction}`);
+        await command.onReaction({ ...parameters, Reaction, args: [], commandName, getLang: getText2, config: command.config });
+        log.info("onReaction", `${commandName} | ${userData?.name || "Unknown"} | ${effectiveSenderID} | ${threadID} | ${event.reaction}`);
       }
       catch (err) {
         log.err("onReaction", `An error occurred when calling the command onReaction ${commandName}`, err);
         await message.reply(heTxt("errorOccurred4", time, commandName, removeHomeDir(err.stack ? err.stack.split("\n").slice(0, 5).join("\n") : JSON.stringify(err, null, 2))));
       }
     }
-        async function handlerEvent() {
-      const { author } = event;
+    async function handlerEvent() {
       const allEventCommand = GoatBot.eventCommands.entries();
       for (const [key] of allEventCommand) {
         const getEvent = GoatBot.eventCommands.get(key);
-        if (!getEvent)
-          continue;
+        if (!getEvent) continue;
         const commandName = getEvent.config.name;
         const getText2 = createGetText2(langCode, `${process.cwd()}/languages/events/${langCode}.js`, prefix, getEvent);
         const time = getTime("DD/MM/YYYY HH:mm:ss");
         try {
-          const handler = await getEvent.onStart({
-            ...parameters,
-            commandName,
-            getLang: getText2
-          });
+          const handler = await getEvent.onStart({ ...parameters, commandName, getLang: getText2 });
           if (typeof handler == "function") {
             await handler();
             const authorName = userData?.name || (author ? await usersData.getName(author).catch(() => `User ${author}`) : 'Unknown');
@@ -1111,35 +933,19 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
         }
       }
     }
+
     async function onEvent() {
       const allOnEvent = GoatBot.onEvent || [];
-      const args = [];
-      const { author } = event;
       for (const key of allOnEvent) {
-        if (typeof key !== "string")
-          continue;
+        if (typeof key !== "string") continue;
         const command = GoatBot.commands.get(key);
-        if (!command)
-          continue;
+        if (!command) continue;
         const commandName = command.config.name;
         const time = getTime("DD/MM/YYYY HH:mm:ss");
         createMessageSyntaxError(commandName);
-
         const getText2 = createGetText2(langCode, `${process.cwd()}/languages/events/${langCode}.js`, prefix, command);
 
-        if (getType(command.onEvent) == "Function") {
-          const defaultOnEvent = command.onEvent;
-          command.onEvent = async function () {
-            return defaultOnEvent(...arguments);
-          };
-        }
-
-        command.onEvent({
-          ...parameters,
-          args,
-          commandName,
-          getLang: getText2
-        })
+        Promise.resolve(command.onEvent({ ...parameters, args: [], commandName, getLang: getText2 }))
           .then(async (handler) => {
             if (typeof handler == "function") {
               try {
@@ -1152,9 +958,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
               }
             }
           })
-          .catch(err => {
-            log.err("onEvent", `An error occurred when calling the command onEvent ${commandName}`, err);
-          });
+          .catch(err => log.err("onEvent", `An error occurred when calling the command onEvent ${commandName}`, err));
       }
     }
 
@@ -1163,17 +967,9 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
     async function typ() {}
 
     return {
-      onAnyEvent,
-      onFirstChat,
-      onChat,
-      onStart,
-      onReaction,
-      onReply,
-      onEvent,
-      handlerEvent,
-      presence,
-      read_receipt,
-      typ
+      onAnyEvent, onFirstChat, onChat, onStart,
+      onReaction, onReply, onEvent, handlerEvent,
+      presence, read_receipt, typ
     };
   };
 };
