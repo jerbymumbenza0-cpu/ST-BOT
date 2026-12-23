@@ -1,16 +1,28 @@
 const createFuncMessage = global.utils.message;
 const handlerCheckDB = require("./handlerCheckData.js");
 
+function callIfFn(fn, ...args) {
+  if (typeof fn !== "function") return;
+  try {
+    return fn(...args);
+  } catch (err) {
+    global.utils?.log?.err?.("HANDLER_ACTION", "Handler execution error:", err);
+  }
+}
+
 module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData) => {
   const handlerEvents = require("./handlerEvents.js")(api, threadModel, userModel, dashBoardModel, globalModel, usersData, threadsData, dashBoardData, globalData);
 
   async function handleAntiReact(event, api, message) {
-    const { config } = global.GoatBot;
-    const { antiReact } = config;
+    const { config } = global.GoatBot || {};
+    const antiReact = config?.antiReact;
     if (!antiReact || !antiReact.enable)
       return;
 
-    const { reaction, userID, messageID: reactMessageID, threadID, senderID } = event;
+    const reaction = event.reaction;
+    const userID = event.userID || event.senderID;
+    const reactMessageID = event.messageID;
+    const { threadID, senderID } = event;
     if (!reactMessageID)
       return;
 
@@ -23,7 +35,7 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
       return;
 
     // Skip antiReact if this is a command reaction (onReaction system)
-    const { onReaction } = global.GoatBot;
+    const { onReaction } = global.GoatBot || {};
     const reactionData = onReaction?.get ? onReaction.get(reactMessageID) : null;
     if (reactionData) {
       return;
@@ -33,7 +45,7 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
     const isUserAdmin = typeof global.utils?.isAdmin === "function" ? global.utils.isAdmin(userID) : false;
 
     // Check thread approval for anti-react
-    const { threadApproval } = config;
+    const threadApproval = config?.threadApproval;
     if (threadApproval && threadApproval.enable) {
       try {
         const threadData = await threadsData.get(threadID);
@@ -50,16 +62,18 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
     const isAdminBot = antiReact.onlyAdminBot ? isUserAdmin : true;
 
     try {
+      const botID = typeof api.getCurrentUserID === "function" ? api.getCurrentUserID() : global.GoatBot?.botID;
+
       // Handle remove user reaction
       if (antiReact.reactByRemove?.enable && reaction === antiReact.reactByRemove.emoji) {
         if (!isAdminBot) {
-          const userInfo = await api.getUserInfo(userID);
+          const userInfo = typeof api.getUserInfo === "function" ? await api.getUserInfo(userID) : null;
           const reactorName = userInfo?.[userID]?.name || userID;
-          message.send(`Hey, ${reactorName}, \n\nthis isn't for you😡`);
+          await message.send(`Hey, ${reactorName}, \n\nthis isn't for you😡`);
           return;
         }
 
-        if (senderID && senderID !== api.getCurrentUserID()) {
+        if (senderID && senderID !== botID && typeof api.removeUserFromGroup === "function") {
           await api.removeUserFromGroup(senderID, threadID);
           global.utils.log.info("ANTI REACT", `Admin ${userID} kicked user ${senderID} from group ${threadID}`);
         }
@@ -71,24 +85,26 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
         if (!isAdminBot)
           return;
 
-        const botID = api.getCurrentUserID();
-
         // For E2EE threads, skip getMessage (not supported) and attempt unsend directly
-        if (event.isE2EE) {
-          const e2eeJid = global._e2eeMessageMap && global._e2eeMessageMap.get(String(reactMessageID));
-          if (e2eeJid) {
-            await api.unsendMessage(reactMessageID).catch(() => {});
-            global.utils.log.info("ANTI REACT", `Admin ${userID} unsent E2EE bot message ${reactMessageID}`);
+        if (event.isE2EE || (typeof threadID === "string" && threadID.includes("@"))) {
+          const e2eeJid = global._e2eeMessageMap?.get?.(String(reactMessageID));
+          if (e2eeJid || event.isE2EE) {
+            if (typeof api.unsendMessage === "function") {
+              await api.unsendMessage(reactMessageID).catch(() => {});
+              global.utils.log.info("ANTI REACT", `Admin ${userID} unsent E2EE bot message ${reactMessageID}`);
+            }
           }
           return;
         }
 
         // Check if the message was sent by the bot (non-E2EE)
-        const messageInfo = await api.getMessage(threadID, reactMessageID);
+        if (typeof api.getMessage === "function") {
+          const messageInfo = await api.getMessage(threadID, reactMessageID);
 
-        if (messageInfo && messageInfo.senderID === botID) {
-          await api.unsendMessage(reactMessageID);
-          global.utils.log.info("ANTI REACT", `Admin ${userID} unsent bot message ${reactMessageID}`);
+          if (messageInfo && messageInfo.senderID === botID && typeof api.unsendMessage === "function") {
+            await api.unsendMessage(reactMessageID);
+            global.utils.log.info("ANTI REACT", `Admin ${userID} unsent bot message ${reactMessageID}`);
+          }
         }
       }
     } catch (err) {
@@ -99,8 +115,12 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
   }
 
   return async function (event) {
+    if (!event) return;
+
+    const isE2EE = Boolean(event.isE2EE || (typeof event.threadID === "string" && event.threadID.includes("@")));
+
     // E2EE events always bypass antiInbox (they are never normal inbox DMs)
-    if (!event.isE2EE) {
+    if (!isE2EE) {
       // Check if the bot is in the inbox and anti inbox is enabled
       if (
         global.GoatBot.config.antiInbox == true &&
@@ -130,43 +150,42 @@ module.exports = (api, threadModel, userModel, dashBoardModel, globalModel, user
       typ, presence, read_receipt
     } = handlerChat;
 
-    if (typeof onAnyEvent === 'function')
-      onAnyEvent();
+    callIfFn(onAnyEvent);
 
     switch (event.type) {
       case "message":
       case "message_reply":
       case "message_unsend":
-        onFirstChat();
-        onChat();
-        onStart();
-        onReply();
+        callIfFn(onFirstChat);
+        callIfFn(onChat);
+        callIfFn(onStart);
+        callIfFn(onReply);
         break;
       case "e2ee_message":
       case "e2ee_message_edit":
-        onStart();
-        onReply();
+        callIfFn(onStart);
+        callIfFn(onReply);
         break;
       case "e2ee_message_reaction":
-        onReaction();
-        await handleAntiReact(event, api, message);
+        callIfFn(onReaction);
+        await handleAntiReact({ ...event, isE2EE: true }, api, message);
         break;
       case "event":
-        handlerEvent();
-        onEvent();
+        callIfFn(handlerEvent);
+        callIfFn(onEvent);
         break;
       case "message_reaction":
-        onReaction();
+        callIfFn(onReaction);
         await handleAntiReact(event, api, message);
         break;
       case "typ":
-        typ();
+        callIfFn(typ);
         break;
       case "presence":
-        presence();
+        callIfFn(presence);
         break;
       case "read_receipt":
-        read_receipt();
+        callIfFn(read_receipt);
         break;
       default:
         break;
