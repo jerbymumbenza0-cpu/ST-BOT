@@ -1,110 +1,109 @@
 const axios = require('axios');
+
 function filterAddress(address) {
-	return address.split(/[,;\s]/).map(id => id.trim()).filter(id => id);
+	if (!address || typeof address !== 'string') return [];
+	return address.split(/[,;\s]/).map(id => id.trim()).filter(Boolean);
 }
-// this is handler will run when listen has error (api.listenMqtt)
-// such as when account is banned by facebook, password is changed, etc...
-module.exports = async function ({ api, threadModel, userModel, dashBoardModel, globalModel, threadsData, usersData, dashBoardData, globalData, error }) {
-	const { config, botID } = global.GoatBot;
-	const { log } = global.utils;
-	const configNotiWhenListenMqttError = config.notiWhenListenMqttError || {};
-	// YOUR CODE HERE
 
-	/* ___ Example send a MAIL to admin when bot has error ___ */
-	if (configNotiWhenListenMqttError.gmail?.enable == true) {
-		const { utils } = global;
-		const { sendMail, Prism } = utils;
-		let highlightCode = error;
-		if (typeof error == "object" && !error.stack)
-			highlightCode = Prism.highlight(JSON.stringify(error, null, 2), Prism.languages.json, 'json');
-		else if (error.stack)
-			highlightCode = Prism.highlight(error.stack, Prism.languages.jsstacktrace, 'jsstacktrace');
+function formatError(error) {
+	if (!error) return 'Unknown error';
+	if (error instanceof Error) return error.stack || error.message;
+	if (typeof error === 'object') {
+		try {
+			return JSON.stringify(error, null, 2);
+		} catch (_) {
+			return String(error);
+		}
+	}
+	return String(error);
+}
 
-		const mailAddress = filterAddress(configNotiWhenListenMqttError.gmail.emailGetNoti);
+function isE2EEError(error) {
+	const raw = formatError(error).toLowerCase();
+	return raw.includes('e2ee') || raw.includes('labyrinth') || raw.includes('armadillo') || raw.includes('tincan');
+}
+
+// Handler exécuté lorsque api.listenMqtt rencontre une erreur
+module.exports = async function ({ error }) {
+	const goatBot = global.GoatBot || {};
+	const config = goatBot.config || {};
+	const botID = goatBot.botID || 'unknown';
+	const log = global.utils?.log || console;
+	const configNoti = config.notiWhenListenMqttError || {};
+	const formattedError = formatError(error);
+	const e2eeFlag = isE2EEError(error);
+
+	if (log.warn) {
+		log.warn('handlerWhenListenHasError', `E2EE error: ${e2eeFlag} \vert{}${formattedError.slice(0, 300)}`);
+	}
+
+	/* ___ Mail admin ___ */
+	if (configNoti.gmail?.enable === true && global.utils?.sendMail) {
+		const { sendMail, Prism } = global.utils;
+		let highlightCode = formattedError;
+		if (Prism?.highlight && Prism?.languages) {
+			if (typeof error === 'object' && error !== null && !error.stack) {
+				highlightCode = Prism.highlight(formattedError, Prism.languages.json, 'json');
+			} else if (error?.stack && Prism.languages.jsstacktrace) {
+				highlightCode = Prism.highlight(error.stack, Prism.languages.jsstacktrace, 'jsstacktrace');
+			}
+		}
+
+		const mailAddress = filterAddress(configNoti.gmail.emailGetNoti);
 		for (const mail of mailAddress) {
-			if (!mail)
-				continue;
 			sendMail({
 				to: mail,
-				subject: "Report error when listen message in Goat Bot",
-				text: "",
-				html: `<h2>Has error when listen message in Goat Bot id: ${botID}</h2><div><pre style="background:#272822;position: relative;padding: 1em 0 1em 1em;"><code style="color:#272822;background:#272822;text-shadow:0 1px rgba(0,0,0,.3);font-family:Consolas,Monaco,'Andale Mono','Ubuntu Mono',monospace;font-size:1em;text-align:left;">${highlightCode}</code></pre></div>`
-			})
-				.then(data => {
-					// CUSTOM YOUR CODE HERE
-				})
-				.catch(err => log.err("handlerWhenListenHasError", "Can not send mail to admin", err));
+				subject: `Report error when listen message in Goat Bot${e2eeFlag ? ' [E2EE]' : ''}`,
+				text: formattedError,
+				html: `<h2>Has error when listen message in Goat Bot id: ${botID}</h2><pre style="background:#272822;color:#f8f8f2;padding:1em;"><code>${highlightCode}</code></pre>`
+			}).catch(err => log.err?.('handlerWhenListenHasError', 'Can not send mail to admin', err) || console.error(err));
 		}
 	}
 
-	/* ___ Example send a message to TELEGRAM when bot has error ___ */
-	if (configNotiWhenListenMqttError.telegram?.enable == true) {
-		const TELEBOT_TOKEN = configNotiWhenListenMqttError.telegram.botToken;
-		let highlightCode = error;
-		if (typeof error == "object" && !error.stack)
-			highlightCode = JSON.stringify(error, null, 2);
-		else if (error.stack)
-			highlightCode = error.stack;
+	/* ___ Telegram ___ */
+	if (configNoti.telegram?.enable === true && configNoti.telegram.botToken) {
+		const token = configNoti.telegram.botToken;
+		const adminIds = filterAddress(configNoti.telegram.chatId);
+		const prefix = `Has error when listen message in Goat Bot id: ${botID}${e2eeFlag ? ' [E2EE]' : ''}:\n`;
+		const maxLen = 4096;
 
-		const ADMIN_IDS_TELEGRAM = filterAddress(configNotiWhenListenMqttError.telegram.chatId);
-		for (const ADMIN_ID_TELEGRAM of ADMIN_IDS_TELEGRAM) {
-			if (!ADMIN_ID_TELEGRAM)
-				continue;
-			const MAX_LENGTH_TELEGRAM_MESSAGE = 4096; // 4096 is max length of message in telegram
-			const message = `Has error when listen message in Goat Bot id: ${botID}:\n`;
-			let messageError = `\`\`\`json\n${highlightCode}\n\`\`\``;
-
-			if (message.length + messageError.length > MAX_LENGTH_TELEGRAM_MESSAGE) {
-				const lastString = "\n\n... (Too long to show)```";
-				messageError = messageError.slice(0, MAX_LENGTH_TELEGRAM_MESSAGE - message.length - lastString.length) + lastString;
+		for (const chatId of adminIds) {
+			let body = `\`\`\`\n${formattedError}\n\`\`\``;
+			if (prefix.length + body.length > maxLen) {
+				const suffix = '\n... (Too long to show)\n```';
+				body = body.slice(0, Math.max(0, maxLen - prefix.length - suffix.length)) + suffix;
 			}
 
-			axios.post(`https://api.telegram.org/bot${TELEBOT_TOKEN}/sendMessage`, {
-				chat_id: ADMIN_ID_TELEGRAM,
-				text: message + messageError,
-				parse_mode: "Markdown"
-			})
-				.then(data => {
-					// CUSTOM YOUR CODE HERE
-				})
-				.catch(err => log.err("handlerWhenListenHasError", "Can not send message to telegram", err.response?.data));
+			axios.post(`[https://api.telegram.org/bot$](https://api.telegram.org/bot$){token}/sendMessage`, {
+				chat_id: chatId,
+				text: prefix + body,
+				parse_mode: 'Markdown'
+			}).catch(err => log.err?.('handlerWhenListenHasError', 'Can not send message to telegram', err?.response?.data || err?.message) || console.error(err));
 		}
 	}
 
-	/* ___ Example send a message to WEBHOOK DISCORD when bot has error ___ */
-	if (configNotiWhenListenMqttError.discordHook?.enable == true) {
-		let highlightCode = error;
-		const content = `**Has error when listen message in Goat Bot id: ${botID}:**\n\`\`\`json\n{highlightCode}\n\`\`\``;
-		const contentLength = content.replace("{highlightCode}").length;
-		if (typeof error == "object" && !error.stack)
-			highlightCode = JSON.stringify(error, null, 2);
-		else if (error.stack)
-			highlightCode = error.stack;
+	/* ___ Discord Webhook ___ */
+	if (configNoti.discordHook?.enable === true) {
+		const header = `**Has error when listen message in Goat Bot id: ${botID}${e2eeFlag ? ' [E2EE]' : ''}:**\n\`\`\`\n`;
+		const footer = '\n```';
+		const maxLen = 2000;
+		let body = formattedError;
 
-		const MAX_LENGTH_DISCORD_MESSAGE = 2000; // 2000 is max length of message in discord webhook
-		if (highlightCode.length + contentLength > MAX_LENGTH_DISCORD_MESSAGE) {
-			const lastString = "\n\n... (Too long to show)```";
-			highlightCode = highlightCode.slice(0, MAX_LENGTH_DISCORD_MESSAGE - contentLength - lastString.length) + lastString;
+		if (header.length + body.length + footer.length > maxLen) {
+			const cutNotice = '\n... (Too long to show)';
+			body = body.slice(0, Math.max(0, maxLen - header.length - footer.length - cutNotice.length)) + cutNotice;
 		}
 
-		const jsonHook = {
-			content: content.replace("{highlightCode}", highlightCode),
+		const payload = {
+			content: header + body + footer,
 			embeds: null,
 			attachments: []
 		};
 
-		const webhookUrls = filterAddress(configNotiWhenListenMqttError.discordHook.webhookUrl);
-		for (const WEBHOOK of webhookUrls) {
-			if (!WEBHOOK)
-				continue;
-			axios.post(WEBHOOK, jsonHook)
-				.then(data => {
-					// CUSTOM YOUR CODE HERE
-				})
-				.catch(err => log.err("handlerWhenListenHasError", "Can not send message to discord webhook", err.response?.data));
+		const webhookUrls = filterAddress(configNoti.discordHook.webhookUrl);
+		for (const webhook of webhookUrls) {
+			axios.post(webhook, payload)
+				.catch(err => log.err?.('handlerWhenListenHasError', 'Can not send message to discord webhook', err?.response?.data || err?.message) || console.error(err));
 		}
 	}
-
-	/* AND YOU CAN CUSTOM YOUR CODE HERE */
-
 };
