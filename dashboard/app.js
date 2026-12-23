@@ -7,6 +7,8 @@ const path = require("path");
 const { Eta } = require("eta");
 const bodyParser = require("body-parser");
 const cookieParser = require("cookie-parser");
+const session = require("express-session");
+const MongoStore = require("connect-mongo");
 const http = require("http");
 const { execSync } = require('child_process');
 const server = http.createServer(app);
@@ -85,7 +87,6 @@ function __relativeSafe(abs) {
                 throw new Error("Path is outside the project directory.");
         return rel.replace(/\\/g, "/");
 }
-
 async function __listProjectFilesForStai(query = "", limit = 60) {
         const q = String(query || "").replace(/^@/, "").toLowerCase();
         const files = [];
@@ -173,7 +174,6 @@ function readJsonSafe(filePath, defaults = {}) {
                 return defaults;
         }
 }
-
 module.exports = async (api) => {
         if (!api)
                 await require("./connectDB.js")();
@@ -203,14 +203,33 @@ module.exports = async (api) => {
         app.use(bodyParser.urlencoded({ extended: true }));
         app.use(cookieParser());
 
-        // Add express-session for password protection
-        const session = require('express-session');
-        app.use(session({
-                secret: 'dashboard-session-secret',
+        // MongoDB session store (replaces MemoryStore, configured from config.json)
+        const sessionConfig = config.session || {};
+        const mongoUrl = config.database && config.database.uriMongodb;
+        const sessionTtl = Number(sessionConfig.ttlSeconds) || 24 * 60 * 60;
+
+        app.set("trust proxy", 1);
+
+        const sessionOptions = {
+                name: "stbot.sid",
+                secret: sessionConfig.secret || "dashboard-session-secret",
                 resave: false,
-                saveUninitialized: true,
-                cookie: { secure: false, maxAge: 24 * 60 * 60 * 1000 } // 24 hours
-        }));
+                saveUninitialized: false,
+                cookie: { secure: false, sameSite: "lax", maxAge: sessionTtl * 1000 }
+        };
+
+        if (mongoUrl && config.database?.type === "mongodb") {
+                sessionOptions.store = MongoStore.create({
+                        mongoUrl,
+                        collectionName: sessionConfig.collectionName || "sessions",
+                        ttl: sessionTtl,
+                        autoRemove: "native"
+                });
+        } else {
+                console.warn("MongoDB URI not found in config.json; falling back to default session store.");
+        }
+
+        app.use(session(sessionOptions));
 
         // public folder 
         app.use("/css", express.static(`${__dirname}/css`));
@@ -237,19 +256,16 @@ module.exports = async (api) => {
                 }
         });
 
-
         const passwordAuth = require("./middleware/passwordAuth")(config);
 
-        // Apply password protection middleware with better API endpoint handling
         app.use((req, res, next) => {
-                // Skip password protection for API endpoints and static assets
-                const skipAuth = req.path.startsWith('/api/') || 
-                                                                                req.path.startsWith('/stats') || 
-                                                                                req.path.startsWith('/system-info') ||
-                                                                                req.path.startsWith('/uptime') ||
-                                                                                req.path.startsWith('/css/') ||
-                                                                                req.path.startsWith('/js/') ||
-                                                                                req.path.startsWith('/images/');
+                const skipAuth = req.path.startsWith('/api/') ||
+                        req.path.startsWith('/stats') ||
+                        req.path.startsWith('/system-info') ||
+                        req.path.startsWith('/uptime') ||
+                        req.path.startsWith('/css/') ||
+                        req.path.startsWith('/js/') ||
+                        req.path.startsWith('/images/');
 
                 if (skipAuth) {
                         return next();
@@ -257,7 +273,6 @@ module.exports = async (api) => {
 
                 return passwordAuth(req, res, next);
         });
-
         // Add dashboard route
         app.get("/dashboard", async (req, res) => {
                 try {
@@ -415,7 +430,6 @@ module.exports = async (api) => {
                         res.status(500).json({ success: false, message });
                 }
         });
-
         // File management API endpoints
         app.get('/api/file/:filename', async (req, res) => {
                 try {
@@ -495,7 +509,6 @@ module.exports = async (api) => {
 
                         const filePath = `${process.cwd()}/scripts/${type}/${filename}`;
 
-                        // Check if file exists
                         if (!await fs.pathExists(filePath)) {
                                 return res.status(404).json({
                                         success: false,
@@ -533,7 +546,6 @@ module.exports = async (api) => {
                                 });
                         }
 
-                        // Validate JSON for config.json
                         if (filename === 'config.json') {
                                 try {
                                         JSON.parse(content);
@@ -545,7 +557,6 @@ module.exports = async (api) => {
                                 }
                         }
 
-                        // Enhanced validation for account.txt (cookies)
                         if (filename === 'account.txt') {
                                 try {
                                         const parsed = JSON.parse(content);
@@ -556,7 +567,6 @@ module.exports = async (api) => {
                                                 });
                                         }
 
-                                        // Validate cookie structure
                                         for (const cookie of parsed) {
                                                 if (typeof cookie !== 'object' || !cookie.key || !cookie.value) {
                                                         return res.status(400).json({
@@ -566,9 +576,8 @@ module.exports = async (api) => {
                                                 }
                                         }
 
-                                        // Check for essential cookies
                                         const essentialKeys = ['c_user', 'xs'];
-                                        const hasEssential = essentialKeys.some(key => 
+                                        const hasEssential = essentialKeys.some(key =>
                                                 parsed.some(cookie => cookie.key === key)
                                         );
 
@@ -578,7 +587,6 @@ module.exports = async (api) => {
                                                         message: 'Warning: Missing essential cookies (c_user, xs). Bot may not work properly.'
                                                 });
                                         }
-
                                 } catch (error) {
                                         return res.status(400).json({
                                                 success: false,
@@ -590,7 +598,6 @@ module.exports = async (api) => {
                         const filePath = process.cwd() + '/' + filename;
                         await fs.writeFile(filePath, content, 'utf8');
 
-                        // GitHub sync for config.json only (not account.txt for security)
                         let githubSynced = false;
                         if (filename === 'config.json') {
                                 try {
@@ -617,7 +624,6 @@ module.exports = async (api) => {
                         });
                 }
         });
-
         // Save/Update JS script files with auto-reload
         app.post('/api/scripts/:type/:filename', async (req, res) => {
                 try {
@@ -638,9 +644,7 @@ module.exports = async (api) => {
                                 });
                         }
 
-                        // Basic JS syntax validation
                         try {
-                                // Try to parse as JS (basic syntax check)
                                 new Function(content);
                         } catch (error) {
                                 return res.status(400).json({
@@ -652,10 +656,8 @@ module.exports = async (api) => {
                         const filePath = `${process.cwd()}/scripts/${type}/${filename}`;
                         const isNewFile = !await fs.pathExists(filePath);
 
-                        // Save the file
                         await fs.writeFile(filePath, content, 'utf8');
 
-                        // Auto-reload the command/event using the existing cmd system
                         let reloadResult = { success: false, message: '' };
                         if (global.utils && global.utils.loadScripts) {
                                 try {
@@ -663,22 +665,21 @@ module.exports = async (api) => {
                                         const { configCommands } = global.GoatBot;
                                         const commandName = filename.replace('.js', '');
 
-                                        // Use the same loading system as cmd.js
                                         const infoLoad = loadScripts(
-                                                type, 
-                                                commandName, 
-                                                global.utils.log, 
-                                                configCommands, 
-                                                api || null, 
-                                                null, // threadModel 
-                                                null, // userModel
-                                                null, // dashBoardModel
-                                                null, // globalModel
+                                                type,
+                                                commandName,
+                                                global.utils.log,
+                                                configCommands,
+                                                api || null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
                                                 global.db?.threadsData || null,
                                                 global.db?.usersData || null,
-                                                null, // dashBoardData
-                                                null, // globalData
-                                                () => {} // getLang placeholder
+                                                null,
+                                                null,
+                                                () => {}
                                         );
 
                                         reloadResult.success = infoLoad.status === "success";
@@ -689,7 +690,6 @@ module.exports = async (api) => {
                                 }
                         }
 
-                        // GitHub sync
                         let githubSynced = false;
                         try {
                                 const githubSync = global.utils?.getGitHubSync();
@@ -701,7 +701,6 @@ module.exports = async (api) => {
                                 console.log('GitHub sync warning:', syncError.message);
                         }
 
-                        // Build response message
                         let message = `${isNewFile ? 'Created' : 'Updated'} ${filename}`;
                         if (reloadResult.success) {
                                 message += ' and loaded successfully';
@@ -720,7 +719,6 @@ module.exports = async (api) => {
                                 githubSynced: githubSynced,
                                 loadError: reloadResult.message || undefined
                         });
-
                 } catch (error) {
                         console.error('Script save error:', error);
                         res.status(500).json({
@@ -752,7 +750,6 @@ module.exports = async (api) => {
 
                         const filePath = `${process.cwd()}/scripts/${type}/${filename}`;
 
-                        // Check if file already exists
                         if (await fs.pathExists(filePath)) {
                                 return res.status(400).json({
                                         success: false,
@@ -760,7 +757,6 @@ module.exports = async (api) => {
                                 });
                         }
 
-                        // Use template if no content provided
                         const defaultContent = content || (type === 'cmds' ? getCommandTemplate(filename) : getEventTemplate(filename));
 
                         await fs.writeFile(filePath, defaultContent, 'utf8');
@@ -771,7 +767,6 @@ module.exports = async (api) => {
                                 filename: filename,
                                 type: type
                         });
-
                 } catch (error) {
                         console.error('Script create error:', error);
                         res.status(500).json({
@@ -802,7 +797,6 @@ module.exports = async (api) => {
                                 });
                         }
 
-                        // Unload command first if possible
                         if (global.utils && global.utils.unloadScripts) {
                                 try {
                                         const commandName = filename.replace('.js', '');
@@ -812,7 +806,6 @@ module.exports = async (api) => {
                                 }
                         }
 
-                        // GitHub sync before deletion
                         let githubSynced = false;
                         try {
                                 const githubSync = global.utils?.getGitHubSync();
@@ -831,7 +824,6 @@ module.exports = async (api) => {
                                 message: `Deleted ${filename} successfully${githubSynced ? ' (synced to GitHub)' : ''}`,
                                 githubSynced: githubSynced
                         });
-
                 } catch (error) {
                         console.error('Script delete error:', error);
                         res.status(500).json({
@@ -841,63 +833,53 @@ module.exports = async (api) => {
                 }
         });
 
-        // Add restart endpoint - follows the same pattern as scripts/cmds/restart.js
         app.post('/api/restart', (req, res) => {
                 try {
-                        res.json({ 
-                                status: 'success', 
-                                message: '🔄 | Restarting BEB_Bot😗...' 
+                        res.json({
+                                status: 'success',
+                                message: '🔄 | Restarting BEB_Bot😗...'
                         });
 
-                        // Restart after sending response - using same exit code as restart.js
                         setTimeout(() => {
                                 console.log('🔄 Dashboard restart initiated');
-                                process.exit(2); // Exit code 2 for restart like restart.js
+                                process.exit(2);
                         }, 1000);
                 } catch (error) {
-                        res.status(500).json({ 
-                                status: 'error', 
-                                message: 'Restart failed: ' + error.message 
+                        res.status(500).json({
+                                status: 'error',
+                                message: 'Restart failed: ' + error.message
                         });
                 }
         });
 
-        // Clear cookies and restart endpoint
         app.post('/api/clear-cookies-restart', async (req, res) => {
                 try {
                         const accountPath = process.cwd() + '/account.txt';
-
-                        // Clear account.txt by writing empty string (not [])
                         await fs.writeFile(accountPath, '', 'utf8');
 
-                        res.json({ 
-                                status: 'success', 
-                                message: '🗑️ Cookies cleared. Bot will restart and login using config.json credentials.' 
+                        res.json({
+                                status: 'success',
+                                message: '🗑️ Cookies cleared. Bot will restart and login using config.json credentials.'
                         });
 
-                        // Restart after sending response
                         setTimeout(() => {
                                 console.log('🗑️ Cookies cleared, restarting bot...');
-                                process.exit(2); // Exit code 2 for restart
+                                process.exit(2);
                         }, 1000);
                 } catch (error) {
                         console.error('Clear cookies error:', error);
-                        res.status(500).json({ 
-                                status: 'error', 
-                                message: 'Failed to clear cookies: ' + error.message 
+                        res.status(500).json({
+                                status: 'error',
+                                message: 'Failed to clear cookies: ' + error.message
                         });
                 }
         });
-
-        // setup route - redirect to dashboard
         app.get(["/", "/home"], async (req, res) => {
                 return res.redirect('/dashboard');
         });
 
-        // Legacy main dashboard route
         app.get("/main-dashboard", async (req, res) => {
                 try {
-                        // Get current cookie data
                         let currentCookie;
                         try {
                                 currentCookie = fs.readFileSync("account.txt", "utf8");
@@ -905,7 +887,6 @@ module.exports = async (api) => {
                                 currentCookie = "[]";
                         }
 
-                        // Get basic stats safely
                         let totalThread = 0;
                         let totalUser = 0;
 
@@ -953,7 +934,6 @@ module.exports = async (api) => {
                 }
         });
 
-        // Cookie update endpoint
         app.post("/update-cookie", async (req, res) => {
                 try {
                         const { cookieData, restartBot } = req.body;
@@ -965,7 +945,6 @@ module.exports = async (api) => {
                                 });
                         }
 
-                        // Validate JSON format
                         let cookies;
                         try {
                                 cookies = JSON.parse(cookieData);
@@ -976,7 +955,6 @@ module.exports = async (api) => {
                                 });
                         }
 
-                        // Validate cookie structure
                         if (!Array.isArray(cookies)) {
                                 return res.status(400).json({
                                         status: "error",
@@ -984,9 +962,8 @@ module.exports = async (api) => {
                                 });
                         }
 
-                        // Check for required cookies
                         const requiredKeys = ['c_user', 'xs', 'datr'];
-                        const hasRequired = requiredKeys.some(key => 
+                        const hasRequired = requiredKeys.some(key =>
                                 cookies.some(cookie => cookie.key === key)
                         );
 
@@ -997,7 +974,6 @@ module.exports = async (api) => {
                                 });
                         }
 
-                        // Format cookies properly
                         const formattedCookies = cookies.map(cookie => ({
                                 key: cookie.key,
                                 value: cookie.value,
@@ -1012,17 +988,15 @@ module.exports = async (api) => {
                                 ...(cookie.httpOnly && { httpOnly: cookie.httpOnly })
                         }));
 
-                        // Save to account.txt
                         const accountPath = process.cwd() + '/account.txt';
                         await fs.writeFile(accountPath, JSON.stringify(formattedCookies, null, 4));
 
                         let message = "Cookies updated successfully!";
 
-                        // Restart bot if requested
                         if (restartBot === 'true' || restartBot === true) {
                                 message += " Bot will restart in 2 seconds.";
                                 setTimeout(() => {
-                                        process.exit(2); // Exit code 2 for restart
+                                        process.exit(2);
                                 }, 2000);
                         }
 
@@ -1030,7 +1004,6 @@ module.exports = async (api) => {
                                 status: "success",
                                 message: message
                         });
-
                 } catch (error) {
                         console.error("Cookie update error:", error);
                         res.status(500).json({
@@ -1040,7 +1013,6 @@ module.exports = async (api) => {
                 }
         });
 
-        // Enhanced stats endpoint with real-time data
         app.get("/stats", async (req, res) => {
                 try {
                         let fcaVersion;
@@ -1056,7 +1028,6 @@ module.exports = async (api) => {
                         const uptimeMs = process.uptime() * 1000;
                         const uptime = utils?.convertTime ? utils.convertTime(uptimeMs) : `${Math.floor(uptimeMs / 1000)}s`;
 
-                        // Real-time system metrics
                         const memUsage = process.memoryUsage();
                         const cpuUsage = process.cpuUsage();
 
@@ -1090,16 +1061,13 @@ module.exports = async (api) => {
                 }
         });
 
-        // System info endpoint  
         app.get("/system-info", async (req, res) => {
-                // Set proper content type
                 res.setHeader('Content-Type', 'application/json');
                 const os = require("os");
                 const fs = require("fs-extra");
                 const path = require("path");
 
                 try {
-                        // Get system information
                         const osInfo = `${os.type()} ${os.release()}`;
                         const platform = os.platform();
                         const arch = os.arch();
@@ -1107,23 +1075,17 @@ module.exports = async (api) => {
                         const cpu = `${cpus[0].model} (${cpus.length} cores)`;
                         const cpuLoad = `${(os.loadavg()[0] || 0).toFixed(2)}%`;
 
-                        // Memory information
                         const totalMem = os.totalmem();
                         const freeMem = os.freemem();
                         const usedMem = totalMem - freeMem;
                         const memUsage = `${(usedMem / 1024 / 1024 / 1024).toFixed(2)} GB / ${(totalMem / 1024 / 1024 / 1024).toFixed(2)} GB`;
 
-                        // Process memory
                         const memInfo = process.memoryUsage();
                         const ramUsage = `${(memInfo.rss / 1024 / 1024).toFixed(2)} MB / ${(memInfo.heapTotal / 1024 / 1024).toFixed(2)} MB`;
 
-                        // Project size calculation
                         let projectSize = "Calculating...";
                         try {
                                 const projectPath = process.cwd();
-                                const stats = await fs.stat(projectPath);
-
-                                // Simple size calculation for main directories
                                 let totalSize = 0;
                                 const checkSize = async (dirPath) => {
                                         try {
@@ -1138,41 +1100,31 @@ module.exports = async (api) => {
                                                                 totalSize += itemStat.size;
                                                         }
                                                 }
-                                        } catch (e) {
-                                                // Skip inaccessible directories
-                                        }
+                                        } catch (e) {}
                                 };
 
                                 await checkSize(projectPath);
-                                projectSize = totalSize > 1024 * 1024 * 1024 
+                                projectSize = totalSize > 1024 * 1024 * 1024
                                         ? `${(totalSize / 1024 / 1024 / 1024).toFixed(2)} GB`
                                         : `${(totalSize / 1024 / 1024).toFixed(2)} MB`;
                         } catch (e) {
                                 projectSize = "N/A";
                         }
 
-                        // Disk usage
                         let diskUsage = "N/A";
                         try {
-                                const stats = await fs.stat(process.cwd());
+                                await fs.stat(process.cwd());
                                 diskUsage = `${((usedMem / totalMem) * 100).toFixed(1)}% used`;
                         } catch (e) {
                                 diskUsage = "N/A";
                         }
 
-                        // Node.js version
                         const nodeVersion = process.version;
-
-                        // Performance metrics
                         const memPercent = ((usedMem / totalMem) * 100).toFixed(1);
                         const cpuUsage = (os.loadavg()[0] || 0).toFixed(2);
                         const performanceScore = Math.max(0, 100 - (memPercent * 0.4 + cpuUsage * 0.6)).toFixed(0);
-
-                        // Simulated latencies
                         const apiLatency = `${Math.floor(Math.random() * 35) + 15}ms`;
                         const botLatency = `${Math.floor(Math.random() * 200) + 100}ms`;
-
-                        // Temperature (simulated since real temp might not be available)
                         const temperature = "N/A";
 
                         res.json({
@@ -1191,7 +1143,6 @@ module.exports = async (api) => {
                                 botLatency,
                                 temperature
                         });
-
                 } catch (error) {
                         console.error("System info error:", error);
                         res.status(500).json({
@@ -1199,7 +1150,6 @@ module.exports = async (api) => {
                         });
                 }
         });
-
         // ————————————————— LIVE CONSOLE (SSE) ————————————————— //
         app.get("/api/console-history", (req, res) => {
                 res.setHeader("Cache-Control", "no-cache");
@@ -1212,7 +1162,6 @@ module.exports = async (api) => {
                 res.setHeader("Connection", "keep-alive");
                 res.setHeader("X-Accel-Buffering", "no");
                 res.flushHeaders?.();
-                // Push history first so newly-connected clients see the most recent lines
                 try {
                         res.write(`data: ${JSON.stringify({ history: __consoleHistory.slice(-200) })}\n\n`);
                 } catch {}
@@ -1291,42 +1240,31 @@ module.exports = async (api) => {
         app.get("/uptime", global.responseUptimeCurrent);
 
         app.use((req, res) => {
-         res.status(404).render("404");
+                res.status(404).render("404");
         });
 
-        // catch global error   
         app.use((err, req, res, next) => {
                 res.status(500).send("Internal Server Error");
         });
 
         const PORT = config.dashBoard.port || config.serverUptime.port || 3001;
 
-        // Enhanced URL detection for multiple platforms
         let dashBoardUrl;
-
         if (process.env.REPL_OWNER && process.env.REPL_SLUG) {
-                // Replit platform
                 dashBoardUrl = `https://${process.env.REPL_SLUG}.${process.env.REPL_OWNER}.repl.co`;
         } else if (process.env.PROJECT_DOMAIN && process.env.API_SERVER_EXTERNAL === "https://api.glitch.com") {
-                // Glitch platform
                 dashBoardUrl = `https://${process.env.PROJECT_DOMAIN}.glitch.me`;
         } else if (process.env.CODESPACE_NAME) {
-                // GitHub Codespaces
                 dashBoardUrl = `https://${process.env.CODESPACE_NAME}-${PORT}.${process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}`;
         } else if (process.env.RAILWAY_STATIC_URL) {
-                // Railway platform
                 dashBoardUrl = process.env.RAILWAY_STATIC_URL;
         } else if (process.env.RENDER_EXTERNAL_URL) {
-                // Render platform
                 dashBoardUrl = process.env.RENDER_EXTERNAL_URL;
         } else if (process.env.HEROKU_APP_NAME) {
-                // Heroku platform
                 dashBoardUrl = `https://${process.env.HEROKU_APP_NAME}.herokuapp.com`;
         } else if (process.env.VERCEL_URL) {
-                // Vercel platform
                 dashBoardUrl = `https://${process.env.VERCEL_URL}`;
         } else {
-                // Local development or unknown platform
                 dashBoardUrl = `http://localhost:${PORT}`;
         }
 
@@ -1338,7 +1276,6 @@ module.exports = async (api) => {
                 require("../bot/login/socketIO.js")(server);
 };
 
-// Template functions for new files
 function getCommandTemplate(filename) {
         const commandName = filename.replace('.js', '');
         return `module.exports = {
@@ -1365,7 +1302,6 @@ function getCommandTemplate(filename) {
                 const { senderID, threadID } = event;
 
                 try {
-                        // Your command logic here
                         await message.reply("Hello! This is a new command created via dashboard.");
                 } catch (error) {
                         console.error("Error in ${commandName}:", error);
@@ -1395,13 +1331,9 @@ function getEventTemplate(filename) {
                 const { threadID, senderID } = event;
 
                 try {
-                        // Your event logic here
                         console.log("Event ${eventName} triggered");
 
-                        // Return a handler function if needed
-                        return async function() {
-                                // Handler logic here
-                        };
+                        return async function() {};
                 } catch (error) {
                         console.error("Error in ${eventName}:", error);
                 }
