@@ -1,65 +1,74 @@
 const { db, utils, GoatBot } = global;
-const { config } = GoatBot;
-const { log, getText } = utils;
-const { creatingThreadData, creatingUserData } = global.client.database;
+const config = GoatBot?.config || {};
+const log = utils?.log || console;
+const getText = utils?.getText || ((_, key, v) => v || key);
+const { creatingThreadData = [], creatingUserData = [] } = global.client?.database || {};
 
 module.exports = async function (usersData, threadsData, event) {
-        const { threadID } = event;
-        const senderID = event.senderID || event.author || event.userID;
+	if (!event) return;
 
-        // ———————————— CHECK THREAD DATA ———————————— //
-        if (threadID) {
-                // Skip E2EE JIDs — they contain '@' and are not numeric DB IDs
-                if (typeof threadID === "string" && threadID.includes("@"))
-                        return;
-                try {
-                        if (global.temp.createThreadDataError.includes(threadID))
-                                return;
+	const { threadID } = event;
+	const senderID = event.senderID || event.author || event.userID;
+	const temp = global.temp || (global.temp = {});
+	const createThreadDataError = Array.isArray(temp.createThreadDataError)
+		? temp.createThreadDataError
+		: (temp.createThreadDataError = []);
 
-                        const findInCreatingThreadData = creatingThreadData.find(t => t.threadID == threadID);
-                        if (!findInCreatingThreadData) {
-                                if (global.db.allThreadData.some(t => t.threadID == threadID))
-                                        return;
+	// ———————————— CHECK THREAD DATA ———————————— //
+	if (threadID) {
+		const isE2EEThreadID = typeof threadID === "string" && threadID.includes("@");
+		if (!isE2EEThreadID) {
+			try {
+				if (!createThreadDataError.includes(threadID)) {
+					const findInCreatingThreadData = creatingThreadData.find(t => t.threadID == threadID);
+					if (!findInCreatingThreadData) {
+						const allThreadData = global.db?.allThreadData || db?.allThreadData || [];
+						if (!allThreadData.some(t => t.threadID == threadID)) {
+							const threadData = await threadsData.create(threadID);
+							log.info("DATABASE", `New Thread: ${threadID} | ${threadData?.threadName || "Unknown"} | ${config.database?.type || "unknown"}`);
+						}
+					}
+					else if (findInCreatingThreadData.promise) {
+						await findInCreatingThreadData.promise;
+					}
+				}
+			}
+			catch (err) {
+				if (err?.name != "DATA_ALREADY_EXISTS") {
+					if (!createThreadDataError.includes(threadID))
+						createThreadDataError.push(threadID);
+					log.err("DATABASE", getText("handlerCheckData", "cantCreateThread", threadID), err);
+				}
+			}
+		}
+	}
 
-                                const threadData = await threadsData.create(threadID);
-                                log.info("DATABASE", `New Thread: ${threadID} | ${threadData.threadName} | ${config.database.type}`);
-                        }
-                        else {
-                                await findInCreatingThreadData.promise;
-                        }
-                }
-                catch (err) {
-                        if (err.name != "DATA_ALREADY_EXISTS") {
-                                global.temp.createThreadDataError.push(threadID);
-                                log.err("DATABASE", getText("handlerCheckData", "cantCreateThread", threadID), err);
-                        }
-                }
-        }
+	// ————————————— CHECK USER DATA ————————————— //
+	if (senderID) {
+		// Skip userID 0 (unreact events from Facebook API)
+		if (senderID === 0 || senderID === '0') {
+			return;
+		}
+		if (typeof senderID === "string" && senderID.includes("@")) {
+			return;
+		}
 
-
-        // ————————————— CHECK USER DATA ————————————— //
-        if (senderID) {
-                // Skip userID 0 (unreact events from Facebook API)
-                if (senderID === 0 || senderID === '0') {
-                        return;
-                }
-                
-                try {
-                        const findInCreatingUserData = creatingUserData.find(u => u.userID == senderID);
-                        if (!findInCreatingUserData) {
-                                if (db.allUserData.some(u => u.userID == senderID))
-                                        return;
-
-                                const userData = await usersData.create(senderID);
-                                log.info("DATABASE", `New User: ${senderID} | ${userData.name} | ${config.database.type}`);
-                        }
-                        else {
-                                await findInCreatingUserData.promise;
-                        }
-                }
-                catch (err) {
-                        if (err.name != "DATA_ALREADY_EXISTS")
-                                log.err("DATABASE", getText("handlerCheckData", "cantCreateUser", senderID), err);
-                }
-        }
+		try {
+			const findInCreatingUserData = creatingUserData.find(u => u.userID == senderID);
+			if (!findInCreatingUserData) {
+				const allUserData = db?.allUserData || global.db?.allUserData || [];
+				if (!allUserData.some(u => u.userID == senderID)) {
+					const userData = await usersData.create(senderID);
+					log.info("DATABASE", `New User: ${senderID} | ${userData?.name || "Unknown"} | ${config.database?.type || "unknown"}`);
+				}
+			}
+			else if (findInCreatingUserData.promise) {
+				await findInCreatingUserData.promise;
+			}
+		}
+		catch (err) {
+			if (err?.name != "DATA_ALREADY_EXISTS")
+				log.err("DATABASE", getText("handlerCheckData", "cantCreateUser", senderID), err);
+		}
+	}
 };
