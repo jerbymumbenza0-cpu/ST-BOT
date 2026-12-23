@@ -73,6 +73,11 @@
     "autoRefreshThreadInfoFirstTime": true,
     "notes": "Configuration base de données MongoDB."
   },
+  "session": {
+    "secret": "stbot-local-session-secret-change-me",
+    "collectionName": "sessions",
+    "ttlSeconds": 604800
+  },
   "timeZone": "Africa/Kinshasa",
   "dashBoard": {
     "enable": true,
