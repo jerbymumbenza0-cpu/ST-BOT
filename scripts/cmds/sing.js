@@ -1,129 +1,200 @@
-const axios = require("axios");
-const fs = require("fs-extra");
+const yts = require("yt-search");
+const ytdl = require("@distube/ytdl-core");
+const fs = require("fs");
 const path = require("path");
 
-const baseApiUrl = async () => {
-	const base = await axios.get("https://raw.githubusercontent.com/mahmudx7/HINATA/main/baseApiUrl.json");
-	return base.data.mahmud;
-};
+const REPLY_TIMEOUT_MS = 60 * 1000; // 60 secondes
+
+async function downloadAndSendAudio({ event, message, video }) {
+  const filePath = path.join(
+    __dirname,
+    "cache",
+    `sing_${event.senderID}_${Date.now()}.mp3`
+  );
+
+  // Limite de durée (10 minutes max pour éviter les erreurs de taille sur Messenger)
+  if (video.seconds > 600) {
+    message.reaction("❌", event.messageID);
+    return message.reply("La chanson est trop longue (maximum 10 minutes).");
+  }
+
+  const cacheDir = path.dirname(filePath);
+  if (!fs.existsSync(cacheDir)) {
+    fs.mkdirSync(cacheDir, { recursive: true });
+  }
+
+  const audioStream = ytdl(video.url, {
+    filter: "audioonly",
+    quality: "lowestaudio"
+  });
+
+  const writeStream = fs.createWriteStream(filePath);
+  audioStream.pipe(writeStream);
+
+  writeStream.on("finish", async () => {
+    try {
+      const stats = fs.statSync(filePath);
+      const fileSizeMB = stats.size / (1024 * 1024);
+
+      if (fileSizeMB > 24) {
+        message.reaction("❌", event.messageID);
+        return message.reply(
+          "Le fichier audio dépasse la limite de 25 Mo autorisée par Messenger."
+        );
+      }
+
+      await message.reply({
+        body:
+          `🎵 Titre : ${video.title}\n` +
+          `👤 Artiste : ${video.author}\n` +
+          `⏱️ Durée : ${video.timestamp}`,
+        attachment: fs.createReadStream(filePath)
+      });
+
+      message.reaction("✅", event.messageID);
+    } catch (sendError) {
+      console.error(sendError);
+      message.reaction("❌", event.messageID);
+      message.reply("Erreur lors de l'envoi du fichier audio.");
+    } finally {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    }
+  });
+
+  writeStream.on("error", (err) => {
+    console.error(err);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    message.reaction("❌", event.messageID);
+    message.reply("Une erreur est survenue lors du téléchargement de l'audio.");
+  });
+}
 
 module.exports = {
-	config: {
-		name: "sing",
-		version: "1.7",
-		author: "MahMUD",
-		countDown: 5,
-		role: 0,
-		description: "Télécharger des chansons / de l'audio depuis YouTube",
-		category: "music",
-		guide: "   {pn} [nom de la chanson ou lien]\n   Exemple : {pn} stay justin bieber"
-	},
+  config: {
+    name: "sing",
+    aliases: ["sing"],
+    version: "1.2",
+    author: "pedro",
+    countDown: 5,
+    role: 0,
+    shortDescription: {
+      fr: "Rechercher et envoyer une chanson depuis YouTube"
+    },
+    longDescription: {
+      fr: "Affiche les 5 meilleurs résultats YouTube avec sélection par réponse (expire après 60s), ou télécharge directement un lien."
+    },
+    category: "media",
+    guide: {
+      fr: "{pn} <nom de la chanson ou lien YouTube>"
+    }
+  },
 
-	langs: {
-		fr: {
-			error: "❌ | Une erreur est survenue : %1",
-			noResult: "⭕ | Aucun résultat trouvé pour « %1 ».",
-			choose: "Résultats de recherche :\n\n%1\nRépondez avec un numéro pour télécharger.",
-			success: "✅ | Téléchargement réussi : %1"
-		}
-	},
+  onStart: async function ({ event, args, message }) {
+    const query = args.join(" ").trim();
+    if (!query) {
+      return message.reply(
+        "Veuillez entrer le nom d'une chanson ou un lien YouTube.\nExemple : sing Dadju Reine"
+      );
+    }
 
-	onStart: async function ({ api, args, event, commandName, getLang }) {
-		const authorName = String.fromCharCode(77, 97, 104, 77, 85, 68);
-		if (this.config.author !== authorName) {
-			return api.sendMessage("Vous n'êtes pas autorisé à modifier le nom de l'auteur.", event.threadID, event.messageID);
-		}
+    message.reaction("⏳", event.messageID);
 
-		const { threadID, messageID, senderID } = event;
-		const input = args.join(" ");
+    try {
+      // Téléchargement direct si un lien YouTube est fourni
+      if (ytdl.validateURL(query)) {
+        const info = await ytdl.getInfo(query);
+        const seconds = Number(info.videoDetails.lengthSeconds || 0);
+        const video = {
+          title: info.videoDetails.title,
+          url: query,
+          seconds,
+          timestamp: `${Math.floor(seconds / 60)}:${(seconds % 60)
+            .toString()
+            .padStart(2, "0")}`,
+          author: info.videoDetails.author.name
+        };
 
-		if (!input) return api.sendMessage("• Veuillez fournir le nom d'une chanson ou envoyer un lien.", threadID, messageID);
+        return downloadAndSendAudio({ event, message, video });
+      }
 
-		const apiUrl = await baseApiUrl();
-		const checkurl = /^(?:https?:\/\/)?(?:m\.|www\.)?(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/))((\w|-){11})(?:\S+)?$/;
+      // Recherche des 5 meilleurs résultats
+      const searchResult = await yts(query);
+      const top5 = (searchResult.videos || []).slice(0, 5).map((v) => ({
+        title: v.title,
+        url: v.url,
+        seconds: Number(v.seconds || 0),
+        timestamp: v.timestamp || "N/A",
+        author: v.author?.name || "Inconnu"
+      }));
 
-		if (checkurl.test(input)) {
-			const videoID = input.match(checkurl)[1];
-			api.setMessageReaction("⌛", messageID, () => {}, true);
-			return handleDownload(api, threadID, messageID, videoID, apiUrl, getLang);
-		}
+      if (top5.length === 0) {
+        message.reaction("❌", event.messageID);
+        return message.reply("Aucun résultat trouvé pour cette recherche.");
+      }
 
-		try {
-			api.setMessageReaction("⏳", messageID, () => {}, true);
-			const res = await axios.get(`${apiUrl}/api/ytb/search?q=${encodeURIComponent(input)}`);
-			const results = res.data.results.slice(0, 6);
+      const listText = top5
+        .map(
+          (v, idx) =>
+            `${idx + 1}. ${v.title}\n   👤 ${v.author} | ⏱️ ${v.timestamp}`
+        )
+        .join("\n\n");
 
-			if (!results || results.length === 0) return api.sendMessage(getLang("noResult", input), threadID, messageID);
+      const sent = await message.reply(
+        `🔎 Top ${top5.length} résultats pour "${query}" :\n\n${listText}\n\n` +
+          `Réponds à ce message avec un chiffre (1-${top5.length}) dans les 60 secondes pour télécharger.`
+      );
 
-			let msg = "";
-			const attachments = [];
-			const cacheDir = path.join(__dirname, "cache");
-			if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
+      // Timer d'expiration automatique
+      const timeoutId = setTimeout(() => {
+        if (global.GoatBot.onReply.has(sent.messageID)) {
+          global.GoatBot.onReply.delete(sent.messageID);
+          message.unsend?.(sent.messageID).catch(() => {});
+          message.reply("⏱️ Sélection expirée (délai de 60 secondes dépassé).");
+        }
+      }, REPLY_TIMEOUT_MS);
 
-			for (let i = 0; i < results.length; i++) {
-				msg += `${i + 1}. ${results[i].title}\nDurée : ${results[i].time}\n\n`;
-				const thumbPath = path.join(cacheDir, `thumb_${senderID}_${Date.now()}_${i}.jpg`);
-				const thumbRes = await axios.get(results[i].thumbnail, { responseType: "arraybuffer" });
-				fs.writeFileSync(thumbPath, Buffer.from(thumbRes.data));
-				attachments.push(fs.createReadStream(thumbPath));
-			}
+      global.GoatBot.onReply.set(sent.messageID, {
+        commandName: this.config.name,
+        messageID: sent.messageID,
+        author: event.senderID,
+        results: top5,
+        timeoutId
+      });
 
-			return api.sendMessage({
-				body: getLang("choose", msg),
-				attachment: attachments
-			}, threadID, (err, info) => {
-				attachments.forEach(stream => { if (fs.existsSync(stream.path)) fs.unlinkSync(stream.path); });
-				global.GoatBot.onReply.set(info.messageID, {
-					commandName,
-					author: senderID,
-					results,
-					apiUrl
-				});
-			}, messageID);
+      message.reaction("✅", event.messageID);
+    } catch (error) {
+      console.error(error);
+      message.reaction("❌", event.messageID);
+      return message.reply(
+        "Impossible de récupérer les résultats. Vérifie ta requête ou réessaie plus tard."
+      );
+    }
+  },
 
-		} catch (e) {
-			return api.sendMessage(getLang("error", e.message), threadID, messageID);
-		}
-	},
+  onReply: async function ({ event, message, Reply }) {
+    // Seul l'auteur de la recherche peut choisir
+    if (event.senderID !== Reply.author) return;
 
-	onReply: async function ({ event, api, Reply, getLang }) {
-		const { results, apiUrl, author } = Reply;
-		if (event.senderID !== author) return;
+    const choice = parseInt(event.body.trim(), 10);
+    const results = Reply.results || [];
 
-		const choice = parseInt(event.body);
-		if (isNaN(choice) || choice <= 0 || choice > results.length) return;
+    if (Number.isNaN(choice) || choice < 1 || choice > results.length) {
+      return message.reply(
+        `Choix invalide. Réponds avec un numéro entre 1 et ${results.length}.`
+      );
+    }
 
-		const videoID = results[choice - 1].id;
-		api.unsendMessage(Reply.messageID);
-		api.setMessageReaction("⌛", event.messageID, () => {}, true);
+    const selectedVideo = results[choice - 1];
 
-		await handleDownload(api, event.threadID, event.messageID, videoID, apiUrl, getLang);
-	}
+    // Annule le timer et retire la session de réponse
+    if (Reply.timeoutId) {
+      clearTimeout(Reply.timeoutId);
+    }
+    global.GoatBot.onReply.delete(Reply.messageID);
+
+    message.reaction("⏳", event.messageID);
+    await downloadAndSendAudio({ event, message, video: selectedVideo });
+  }
 };
-
-async function handleDownload(api, threadID, messageID, videoID, apiUrl, getLang) {
-	const cacheDir = path.join(__dirname, "cache");
-	if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
-	const filePath = path.join(cacheDir, `music_${Date.now()}.mp3`);
-
-	try {
-		const res = await axios.get(`${apiUrl}/api/ytb/get?id=${videoID}&type=audio`);
-		const { title, downloadLink } = res.data.data;
-
-		const response = await axios({ url: downloadLink, method: "GET", responseType: "stream" });
-		const writer = fs.createWriteStream(filePath);
-		response.data.pipe(writer);
-
-		writer.on("finish", () => {
-			api.sendMessage({
-				body: getLang("success", title),
-				attachment: fs.createReadStream(filePath)
-			}, threadID, () => {
-				api.setMessageReaction("✅", messageID, () => {}, true);
-				if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-			}, messageID);
-		});
-	} catch (e) {
-		api.sendMessage(getLang("error", "Échec du téléchargement !"), threadID, messageID);
-	}
-}
