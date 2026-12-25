@@ -7,7 +7,7 @@ const { exec } = require("child_process");
 
 const SONIC_URL = "https://sonic-gpt.vercel.app/v1/chat/completions";
 const SONIC_MODEL = "sonicgpt-1";
-const API_KEY = process.env.SONICGPT_API_KEY || "Hg-sonic-vUjNkP5h8kVqLFXGEE60oJMpb9CQhj-ZoN5dQDa4Yuc";
+const API_KEY = process.env.SONICGPT_API_KEY || "hg-sonic-CAEG2K7uQn3sxvnso03mHY6uIrsbxjU3RIRLpklX1KM";
 
 const ROOT_DIR = process.cwd();
 const CMDS_DIR = path.join(ROOT_DIR, "scripts", "cmds");
