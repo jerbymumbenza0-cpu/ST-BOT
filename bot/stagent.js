@@ -10,9 +10,49 @@ const WORKDIR = process.cwd();
 const COMMANDS_DIR = path.join(WORKDIR, "scripts", "cmds");
 const EVENTS_DIR = path.join(WORKDIR, "scripts", "events");
 
+const SONIC_DEFAULT_URL = "https://sonic-gpt.vercel.app/v1/chat/completions";
+const SONIC_DEFAULT_MODEL = "sonicgpt-1";
+const SONIC_DEFAULT_KEY = "hg-sonic-D3_lmfJtI21AewA_zC6JJh72g4Gny0E7FNa9h3gWsng";
+
+const SCRIPT_MAP = {
+  a: "ᥲ", b: "ᖯ", c: "ᥴ", d: "ᑯ", e: "ᥱ", f: "𝖿", g: "ɠ", h: "һ", i: "і",
+  j: "ȷ", k: "ƙ", l: "ᥣ", m: "m", n: "ᥒ", o: "᥆", p: "⍴", q: "q", r: "r",
+  s: "s", t: "𝗍", u: "ᥙ", v: "᥎", w: "w", x: "x", y: "ᥡ", z: "z",
+  A: "ᥲ", B: "ᖯ", C: "ᥴ", D: "ᑯ", E: "ᥱ", F: "𝖿", G: "ɠ", H: "һ", I: "і",
+  J: "ȷ", K: "ƙ", L: "ᥣ", M: "m", N: "ᥒ", O: "᥆", P: "⍴", Q: "q", R: "r",
+  S: "s", T: "𝗍", U: "ᥙ", V: "᥎", W: "w", X: "x", Y: "ᥡ", Z: "z",
+  é: "ᥱ́", è: "ᥱ̀", ê: "ᥱ̂", ë: "ᥱ̈", à: "ᥲ̀", â: "ᥲ̂", ç: "ᥴ̧",
+  î: "і̂", ï: "ї", ô: "᥆̂", ù: "ᥙ̀", û: "ᥙ̂", ü: "ᥙ̈"
+};
+
+function stylizeText(text) {
+  const input = String(text ?? "");
+  if (!input) return input;
+  const trimmed = input.trim();
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    return input;
+  }
+
+  const parts = input.split(/(```[\s\S]*?```|`[^`]*`|https?:\/\/\S+)/g);
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part;
+      return [...part].map(ch => SCRIPT_MAP[ch] || ch).join("");
+    })
+    .join("");
+}
+
 const DEFAULT_CONFIG = {
   enable: true,
-  provider: "openrouter",
+  provider: "sonic",
+  stylizeMessages: true,
+  sonic: {
+    url: process.env.SONIC_URL || SONIC_DEFAULT_URL,
+    apiKey: process.env.SONICGPT_API_KEY || SONIC_DEFAULT_KEY,
+    model: process.env.SONIC_MODEL || SONIC_DEFAULT_MODEL,
+    temperature: 0.45,
+    maxTokens: 4000
+  },
   openrouter: {
     apiKey: "",
     model: "google/gemini-2.5-flash",
@@ -58,7 +98,7 @@ const DEFAULT_CONFIG = {
 function getAgentConfig() {
   const cfg = global.GoatBot?.config?.stai || {};
   const merged = { ...DEFAULT_CONFIG, ...cfg };
-  for (const provider of ["openrouter", "groq", "stfree"]) {
+  for (const provider of ["sonic", "openrouter", "groq", "stfree"]) {
     merged[provider] = { ...(DEFAULT_CONFIG[provider] || {}), ...(cfg[provider] || {}) };
   }
   return merged;
@@ -73,7 +113,6 @@ function truncate(text, max) {
 function normalizeSlash(value) {
   return String(value || "").replace(/\\/g, "/");
 }
-
 function workspacePath(input) {
   const abs = path.resolve(WORKDIR, input || ".");
   const rel = path.relative(WORKDIR, abs);
@@ -200,6 +239,7 @@ function redactSensitiveText(relPath, content) {
     return content;
   }
   let text = String(content || "");
+  text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]");
   text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]");
   text = text.replace(/("[^"]*(?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)[^"]*"\s*:\s*)"[^"]*"/gi, "$1\"[REDACTED]\"");
   text = text.replace(/((?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]");
@@ -208,12 +248,12 @@ function redactSensitiveText(relPath, content) {
 
 function sanitizeSecrets(content) {
   let text = String(content || "");
+  text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]");
   text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]");
   text = text.replace(/("[^"]*(?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)[^"]*"\s*:\s*)"[^"]*"/gi, "$1\"[REDACTED]\"");
   text = text.replace(/((?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]");
   return text;
 }
-
 function providerMessageFromResponse(data) {
   if (!data) return "";
   if (typeof data === "string") return sanitizeSecrets(data);
@@ -275,7 +315,6 @@ function formatStaiError(err) {
 }
 
 function parseJsonObject(text) {
-  // Strip <think>...</think> reasoning blocks (Groq/qwen chain-of-thought)
   let raw = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   raw = stripCodeFence(raw);
   try {
@@ -320,30 +359,52 @@ class STAgent {
   constructor(params = {}) {
     this.params = params;
     this.config = getAgentConfig();
+    this.provider = this.config.provider || "sonic";
+    this.activeProvider = this.provider;
   }
 
+  setProvider(provider) {
+    const normalized = String(provider || "sonic").trim().toLowerCase();
+    this.provider = normalized;
+    this.activeProvider = normalized;
+    if (global.GoatBot?.config?.stai) {
+      global.GoatBot.config.stai.provider = normalized;
+    }
+    this.config = getAgentConfig();
+  }
+
+  formatOut(text) {
+    if (this.config.stylizeMessages === false) return text;
+    return stylizeText(text);
+  }
   async handle(params = this.params) {
     this.params = params;
     this.config = getAgentConfig();
 
     if (this.config.enable === false) {
-      return params.message.reply("STAI is disabled in config.json.");
+      return params.message.reply(this.formatOut("STAI is disabled in config.json."));
     }
 
     const intent = this.parseIntent(params.args || [], params.event || {});
     if (intent.type === "help") return this.sendHelp();
     if (intent.type === "clear_history") return this.clearSessionHistory();
 
-    const _provider = this.config.provider || "openrouter";
+    const _provider = this.config.provider || "sonic";
     const _pc = this.getProviderConfig();
     const _hasKey = (
+      _provider === "sonic" ||
       (_provider === "openrouter" && (_pc.apiKey || this.config.apiKey || process.env.OPENROUTER_API_KEY)) ||
       (_provider === "groq" && (_pc.apiKey || process.env.GROQ_API_KEY)) ||
       (_provider === "stfree" && _pc.accountId && _pc.apiToken)
     );
     if (!_hasKey) {
-      const hints = { openrouter: "config.stai.openrouter.apiKey", groq: "config.stai.groq.apiKey", stfree: "config.stai.stfree.accountId + apiToken" };
-      return params.message.reply(`STAI ${_provider} credentials missing. Set ${hints[_provider] || "provider config"} then restart bot.`);
+      const hints = {
+        sonic: "config.stai.sonic.apiKey",
+        openrouter: "config.stai.openrouter.apiKey",
+        groq: "config.stai.groq.apiKey",
+        stfree: "config.stai.stfree.accountId + apiToken"
+      };
+      return params.message.reply(this.formatOut(`STAI ${_provider} credentials missing. Set ${hints[_provider] || "provider config"} then restart bot.`));
     }
 
     try {
@@ -418,10 +479,15 @@ class STAgent {
   }
 
   async switchProvider(provider) {
-    const valid = ["openrouter", "groq", "stfree"];
-    const labels = { openrouter: "OpenRouter (openrouter.ai)", groq: "Groq (console.groq.com)", stfree: "StFree (Cloudflare AI)" };
+    const valid = ["sonic", "openrouter", "groq", "stfree"];
+    const labels = {
+      sonic: "Sonic GPT (default)",
+      openrouter: "OpenRouter (openrouter.ai)",
+      groq: "Groq (console.groq.com)",
+      stfree: "StFree (Cloudflare AI)"
+    };
     if (!provider || !valid.includes(provider)) {
-      const current = this.config.provider || "openrouter";
+      const current = this.config.provider || "sonic";
       const pc = this.getProviderConfig();
       return {
         text: [
@@ -429,19 +495,17 @@ class STAgent {
           `Current model: ${pc.model || "(default)"}`,
           "",
           "Valid providers:",
+          "  sonic      — Sonic GPT (default)",
           "  openrouter — openrouter.ai (many models, supports gemini, gpt, claude, etc.)",
           "  groq       — console.groq.com (fast inference, qwen, llama, mixtral)",
           "  stfree     — Cloudflare Workers AI (free tier, gpt-oss-120b, llama, gemma)",
           "",
-          "Usage: !stai -provider openrouter | !stai -provider groq | !stai -provider stfree"
+          "Usage: !stai -provider sonic | !stai -provider openrouter | !stai -provider groq | !stai -provider stfree"
         ].join("\n"),
         registerReply: false
       };
     }
-    if (global.GoatBot?.config?.stai) {
-      global.GoatBot.config.stai.provider = provider;
-    }
-    this.config = getAgentConfig();
+    this.setProvider(provider);
     const pc = this.getProviderConfig();
     return {
       text: `✅ STAI provider switched to "${provider}" (${labels[provider]}).\nModel: ${pc.model || "(default)"}`,
@@ -451,9 +515,8 @@ class STAgent {
 
   async clearSessionHistory() {
     this.memoryStore().delete(this.sessionKey());
-    return this.params.message.reply("STAI memory cleared for this chat. New context started.");
+    return this.params.message.reply(this.formatOut("STAI memory cleared for this chat. New context started."));
   }
-
   parseIntent(args, event) {
     const first = (args[0] || "").toLowerCase();
     const rest = args.slice(1);
@@ -551,16 +614,13 @@ class STAgent {
 
   parseFix(rest, folder) {
     const dir = getDirForFolder(folder);
-    // Read actual dir listing once for case-insensitive matching
     let dirFiles = [];
     try { dirFiles = fs.readdirSync(dir).filter(f => f.endsWith(".js")); } catch (_) {}
     const findFile = (token) => {
       const clean = token.replace(/,$/, "").trim();
       if (!clean) return null;
-      // Try exact match
       const exact = clean.endsWith(".js") ? clean : `${clean}.js`;
       if (dirFiles.includes(exact)) return exact;
-      // Case-insensitive match
       const lower = exact.toLowerCase();
       return dirFiles.find(f => f.toLowerCase() === lower) || null;
     };
@@ -593,15 +653,16 @@ class STAgent {
       `${prefix}stai -read path/to/file.js`,
       `${prefix}stai -sh <shell command>`,
       `${prefix}stai -clear`,
-      `${prefix}stai -provider <openrouter|groq|stfree>`,
+      `${prefix}stai -provider <sonic|openrouter|groq|stfree>`,
       "",
       "Reply to an STAI answer to continue the same chat. Reply to an image or send an image with your prompt for vision."
     ].join("\n");
-    return this.params.message.reply(text);
+    return this.params.message.reply(this.formatOut(text));
   }
 
   async sendText(text, registerReply = false, history = null) {
-    const chunks = splitMessage(text, this.config.replyChunkSize);
+    const formatted = this.formatOut(text);
+    const chunks = splitMessage(formatted, this.config.replyChunkSize);
     let firstInfo = null;
     for (let i = 0; i < chunks.length; i++) {
       if (i === 0) {
@@ -622,17 +683,54 @@ class STAgent {
     }
     return firstInfo;
   }
-
   getProviderConfig() {
-    const provider = this.config.provider || "openrouter";
+    const provider = this.config.provider || "sonic";
     return this.config[provider] || {};
   }
 
   async callProvider(messages, options = {}) {
-    const provider = this.config.provider || "openrouter";
+    const provider = this.config.provider || "sonic";
+    if (provider === "sonic") return this.callSonic(messages, options);
     if (provider === "groq") return this.callGroq(messages, options);
     if (provider === "stfree") return this.callStFree(messages, options);
     return this.callOpenRouter(messages, options);
+  }
+
+  async callSonic(messages, options = {}) {
+    const pc = this.config.sonic || {};
+    const url = pc.url || process.env.SONIC_URL || SONIC_DEFAULT_URL;
+    const apiKey = pc.apiKey || process.env.SONICGPT_API_KEY || SONIC_DEFAULT_KEY;
+    const model = options.model || pc.model || process.env.SONIC_MODEL || SONIC_DEFAULT_MODEL;
+    const safeMessages = messages.map(m => ({
+      role: m.role,
+      content: typeof m.content === "string" ? m.content : JSON.stringify(m.content)
+    }));
+
+    const response = await axios.post(
+      url,
+      {
+        model,
+        messages: safeMessages,
+        temperature: options.temperature ?? pc.temperature ?? 0.45,
+        max_tokens: options.maxTokens || pc.maxTokens || 4000,
+        stream: false
+      },
+      {
+        timeout: options.timeout || 120000,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        }
+      }
+    );
+
+    const content =
+      response.data?.choices?.[0]?.message?.content ??
+      response.data?.choices?.[0]?.delta?.content ??
+      response.data?.output_text ??
+      "";
+    if (!String(content).trim()) throw new Error("Sonic returned an empty response");
+    return String(content);
   }
 
   async callOpenRouter(messages, options = {}) {
@@ -748,7 +846,6 @@ class STAgent {
     if (!text) throw new Error("StFree returned an empty response");
     return text;
   }
-
   baseSystemPrompt() {
     const event = this.params.event || {};
     const senderID = String(event.senderID || event.userID || "");
@@ -868,7 +965,6 @@ class STAgent {
     lines.push(`Relevant source excerpts:\n${snippets.join("\n\n")}`);
     return truncate(lines.join("\n\n"), ctxLimit);
   }
-
   async listProjectFiles(limit = 500) {
     const output = [];
     const skip = new Set([".git", "node_modules", "database/data"]);
@@ -1000,7 +1096,6 @@ class STAgent {
     }
     return [...exact, ...contains, ...segments].slice(0, limit);
   }
-
   async buildUserContent(prompt) {
     const refs = extractPathRefs(prompt);
     const text = [
@@ -1207,7 +1302,6 @@ class STAgent {
       history
     };
   }
-
   normalizeHistory(history) {
     if (!Array.isArray(history)) return [];
     return history
@@ -1273,11 +1367,11 @@ class STAgent {
           return { ok: true, output: truncate(out, 3000) };
         }
         case "reply_to_thread":
-          await this.params.message.reply(action.text || "");
+          await this.params.message.reply(this.formatOut(action.text || ""));
           return { ok: true, output: "Message sent." };
         case "send_message": {
           const tid = action.threadID ? String(action.threadID) : null;
-          const text = String(action.text || action.body || "");
+          const text = this.formatOut(String(action.text || action.body || ""));
           if (!text) return { ok: false, error: "text required" };
           if (tid && tid !== String(this.params.event?.threadID)) {
             await this.params.api.sendMessage(text, tid);
@@ -1323,7 +1417,7 @@ class STAgent {
           const abs = workspacePath(filePath);
           if (!await fs.pathExists(abs)) throw new Error(`File not found: ${action.path}`);
           await this.params.message.reply({
-            body: action.text || "",
+            body: this.formatOut(action.text || ""),
             attachment: fs.createReadStream(abs)
           });
           return { ok: true, output: `Sent ${relativePath(abs)}.` };
@@ -1335,7 +1429,6 @@ class STAgent {
       return { ok: false, error: err.message || String(err) };
     }
   }
-
   async readFile(relPath) {
     if (!this.config.allowFileRead) throw new Error("File read is disabled in config.stai.");
     const resolved = await this.resolveProjectReference(relPath);
@@ -1496,9 +1589,7 @@ class STAgent {
     const url = `https://duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
     const res = await axios.get(url, {
       timeout: 30000,
-      headers: {
-        "User-Agent": "Mozilla/5.0 STAI/1.0"
-      }
+      headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" }
     });
     const $ = cheerio.load(res.data);
     const results = [];
@@ -1530,15 +1621,13 @@ class STAgent {
       } catch (_) {}
     }
 
-    // Bing fallback if still no results
     if (!results.length) {
       try {
         const bRes = await axios.get(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, {
           timeout: 20000,
           headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 STAI/1.0" }
         });
-        const $b = cheerio.load(bRes.data);
-        $b(".b_algo").each((_, el) => {
+        const $b = cheerio.load(bRes.data);$b(".b_algo").each((_, el) => {
           if (results.length >= 8) return false;
           const title = $b(el).find("h2 a").text().replace(/\s+/g, " ").trim();
           const url = $b(el).find("h2 a").attr("href") || "";
@@ -1557,23 +1646,19 @@ class STAgent {
     const res = await axios.get(url, {
       timeout: 30000,
       maxContentLength: 1024 * 1024 * 4,
-      headers: {
-        "User-Agent": "Mozilla/5.0 STAI/1.0"
-      }
+      headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" }
     });
     const type = String(res.headers["content-type"] || "");
     if (/text|json|xml|html/i.test(type)) {
       let text = typeof res.data === "string" ? res.data : JSON.stringify(res.data, null, 2);
       if (/html/i.test(type)) {
-        const $ = cheerio.load(text);
-        $("script,style,noscript").remove();
+        const $= cheerio.load(text);$("script,style,noscript").remove();
         text = $("body").text().replace(/\s+/g, " ").trim();
       }
       return truncate(text, 12000);
     }
     return `Fetched ${url} (${type || "unknown content-type"}, ${String(res.data || "").length} bytes).`;
   }
-
   runShell(command) {
     if (!this.config.allowShell) throw new Error("Shell is disabled in config.stai.");
     if (!command || !command.trim()) return "No shell command provided.";
@@ -1649,7 +1734,6 @@ class STAgent {
 
     const results = [];
     for (const fileName of intent.files.slice(0, 8)) {
-      // Use actual filename as-is (already validated from disk listing in parseFix)
       const rawBase = fileName.replace(/\.js$/i, "");
       const abs = path.join(getDirForFolder(folder), `${rawBase}.js`);
       const original = await fs.readFile(abs, "utf8");
@@ -1768,7 +1852,6 @@ class STAgent {
   }
 
   async writeAndLoad(folder, baseName, code, meta) {
-    // Use baseName as-is (no safeBaseName truncation here — caller is responsible)
     const rawBase = String(baseName).replace(/\.js$/i, "");
     const fileName = `${rawBase}.js`;
     const abs = path.join(getDirForFolder(folder), fileName);
@@ -1795,7 +1878,6 @@ class STAgent {
           src
         );
       }
-      // Direct-require fallback if loadScripts is unavailable
       try {
         fs.writeFileSync(abs, src);
         delete require.cache[require.resolve(abs)];
@@ -1921,6 +2003,7 @@ async function handleReply(params) {
 
 module.exports = {
   STAgent,
+  stylizeText,
   formatStaiError,
   handleCommand,
   handleReply
