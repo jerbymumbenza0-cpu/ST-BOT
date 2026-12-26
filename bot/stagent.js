@@ -33,6 +33,7 @@ function toFancyKeyboard(text) {
     })
     .join("");
 }
+
 function wantsCodeReveal(prompt = "", replyBody = "") {
   const hay = `${prompt}\n${replyBody}`.toLowerCase();
   return (
@@ -99,7 +100,6 @@ function buildRealImagePrompt(folder, name, prompt) {
   }
   return rules.join("\n");
 }
-
 const DEFAULT_CONFIG = {
   enable: true,
   provider: "sonic",
@@ -157,6 +157,7 @@ const DEFAULT_CONFIG = {
   allowMatureLanguage: true,
   saveChatHistory: true
 };
+
 function getAgentConfig() {
   const cfg = global.GoatBot?.config?.stai || {};
   const merged = { ...DEFAULT_CONFIG, ...cfg, provider: "sonic" };
@@ -209,7 +210,6 @@ async function searchPinImages(query, limit = 10) {
   const pins = Array.isArray(data?.pins) ? data.pins : [];
   return pins.filter(p => p && typeof p.image === "string" && p.image.startsWith("http")).slice(0, safeLimit);
 }
-
 function extractPathRefs(text) {
   const refs = [];
   const re = /@(?:"([^"]+)"|'([^']+)'|([^\s,;]+))/g;
@@ -794,7 +794,6 @@ class STAgent {
 
     return { text: finalText, history, revealCode, pendingAction };
   }
-
   async executeTool(action) {
     try {
       const api = this.params.api;
@@ -826,6 +825,7 @@ class STAgent {
       return { ok: false, error: err.message || String(err) };
     }
   }
+
   async readFile(relPath) {
     if (!this.config.allowFileRead) throw new Error("File read is disabled in config.stai.");
     const abs = workspacePath(await this.resolveProjectReference(relPath));
@@ -908,7 +908,6 @@ class STAgent {
       resolve(truncate([stdout && `stdout:\n${stdout}`, stderr && `stderr:\n${stderr}`, err && `error:\n${err.message}`].filter(Boolean).join("\n\n") || "OK", 12000));
     }));
   }
-
   async createItem(folder, intent) {
     if (!this.config.allowFileWrite) throw new Error("File write is disabled in config.stai.");
     const results = [];
@@ -931,6 +930,7 @@ class STAgent {
     }
     return { registerReply: true, text: results.join("\n") };
   }
+
   availableName(folder, requested) {
     const map = folder === "events" ? global.GoatBot?.eventCommands : global.GoatBot?.commands;
     const dir = getDirForFolder(folder);
