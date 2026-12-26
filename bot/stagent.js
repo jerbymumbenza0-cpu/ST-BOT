@@ -9,7 +9,8 @@ const { exec } = require("child_process");
 const WORKDIR = process.cwd();
 const COMMANDS_DIR = path.join(WORKDIR, "scripts", "cmds");
 const EVENTS_DIR = path.join(WORKDIR, "scripts", "events");
-const PROVIDERS = ["gemini", "openrouter", "groq", "stfree", "sonic"];
+const PROVIDERS = ["sonic", "gemini", "openrouter", "groq", "stfree"];
+const DEFAULT_SONIC_KEY = "hg-sonic-CAEG2K7uQn3sxvnso03mHY6uIrsbxjU3RIRLpklX1KM";
 
 const DEFAULT_CONFIG = {
   enable: true,
@@ -68,15 +69,15 @@ const DEFAULT_CONFIG = {
   allowMatureLanguage: true,
   saveChatHistory: true
 };
-
 function getAgentConfig() {
   const cfg = global.GoatBot?.config?.stai || {};
-  const merged = { ...DEFAULT_CONFIG, ...cfg };
+  const merged = { ...DEFAULT_CONFIG, ...cfg, provider: "sonic" };
   for (const provider of PROVIDERS) {
     merged[provider] = { ...(DEFAULT_CONFIG[provider] || {}), ...(cfg[provider] || {}) };
   }
   return merged;
 }
+
 function isE2EEThread(event = {}) {
   const tid = String(event.threadID || "");
   return Boolean(event.isE2EE || event.threadIsE2EE || tid.includes("@"));
@@ -124,7 +125,6 @@ async function callGeminiProvider(geminiCfg, messages, systemPrompt = "") {
   if (!text) throw new Error("Gemini returned an empty response");
   return text;
 }
-
 function truncate(text, max) {
   text = String(text || "");
   return text.length <= max ? text : `${text.slice(0, max)}\n...[truncated ${text.length - max} chars]`;
@@ -166,6 +166,7 @@ function extractReactionEmoji(text) {
   if (/\bangry\b/i.test(cleaned)) return "😡";
   return "👍";
 }
+
 function stripCodeFence(text) {
   text = String(text || "").trim();
   const fence = text.match(/```(?:javascript|js)?\s*([\s\S]*?)```/i);
@@ -178,70 +179,9 @@ function isTextFile(filePath) {
 }
 
 function safeBaseName(name, fallback = "stai_item") {
-  let base = String(name || "").replace(/\.js$/i, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 16);
+  let base = String(name || "").replace(/\.js$/i, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+\vert{}_+$/g, "").slice(0, 16);
   if (!base) base = fallback;
-  if (/^\d/.test(base)) base = `st${base}`;
-  return base;
-}
-
-function slugFromPrompt(prompt, fallback) {
-  const stop = new Set(["make", "create", "build", "add", "new", "command", "cmd", "event", "for", "with", "using", "use", "a", "an", "the", "to", "in", "on", "bot", "user", "group", "chat", "message", "msg", "reply", "send", "get", "show"]);
-  const words = String(prompt || "").toLowerCase().match(/[a-z0-9]+/g) || [];
-  const useful = words.filter(w => w.length > 2 && !stop.has(w)).slice(0, 2);
-  return safeBaseName(useful.join("_") || fallback || "stai_cmd", fallback);
-}
-
-function splitMessage(text, size) {
-  text = String(text || "");
-  if (text.length <= size) return [text || "No response."];
-  const chunks = [];
-  let rest = text;
-  while (rest.length > size) {
-    let cut = rest.lastIndexOf("\n", size);
-    if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size);
-    if (cut < size * 0.45) cut = size;
-    chunks.push(rest.slice(0, cut).trim());
-    rest = rest.slice(cut).trim();
-  }
-  if (rest) chunks.push(rest);
-  return chunks;
-}
-
-function redactSecrets(value, depth = 0) {
-  if (depth > 5) return "[MaxDepth]";
-  if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1));
-  if (!value || typeof value !== "object") return value;
-  const out = {};
-  for (const [key, val] of Object.entries(value)) {
-    const k = key.toLowerCase();
-    out[key] = (k.includes("key") || k.includes("token") || k.includes("secret") || k.includes("password") || k.includes("cookie") || k.includes("appstate"))
-      ? (val ? "[REDACTED]" : val)
-      : redactSecrets(val, depth + 1);
-  }
-  return out;
-}
-
-function sanitizeSecrets(content, relPath = "") {
-  let text = String(content || "");
-  if (relPath && !/(config|account|cookie|fbstate|state|session|token|secret|password|credential)/i.test(relPath)) return text;
-  text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]");
-  text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]");
-  text = text.replace(/("[^"]*(?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)[^"]*"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"');
-  text = text.replace(/((?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]");
-  return text;
-}
-
-function providerMessageFromResponse(data) {
-  if (!data) return "";
-  if (typeof data === "string") return sanitizeSecrets(data);
-  const message = data.error?.message || data.message || data.error;
-  return typeof message === "string" ? sanitizeSecrets(message) : sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600));
-}
-
-function formatStaiError(err) {
-  if (err?.response) {
-    const status = err.response.status;
-    const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
+  if (/^\d/.test(base)) base = `st${base}`; return base; }  function slugFromPrompt(prompt, fallback) { const stop = new Set(["make", "create", "build", "add", "new", "command", "cmd", "event", "for", "with", "using", "use", "a", "an", "the", "to", "in", "on", "bot", "user", "group", "chat", "message", "msg", "reply", "send", "get", "show"]); const words = String(prompt \vert{}\vert{} "").toLowerCase().match(/[a-z0-9]+/g) \vert{}\vert{} []; const useful = words.filter(w => w.length > 2 && !stop.has(w)).slice(0, 2); return safeBaseName(useful.join("_") \vert{}\vert{} fallback \vert{}\vert{} "stai_cmd", fallback); }  function splitMessage(text, size) { text = String(text \vert{}\vert{} ""); if (text.length <= size) return [text \vert{}\vert{} "No response."]; const chunks = []; let rest = text; while (rest.length > size) { let cut = rest.lastIndexOf("\n", size); if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size); if (cut < size * 0.45) cut = size; chunks.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim(); } if (rest) chunks.push(rest); return chunks; }  function redactSecrets(value, depth = 0) { if (depth > 5) return "[MaxDepth]"; if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1)); if (!value \vert{}\vert{} typeof value !== "object") return value; const out = {}; for (const [key, val] of Object.entries(value)) { const k = key.toLowerCase(); out[key] = (k.includes("key") \vert{}\vert{} k.includes("token") \vert{}\vert{} k.includes("secret") \vert{}\vert{} k.includes("password") \vert{}\vert{} k.includes("cookie") \vert{}\vert{} k.includes("appstate")) ? (val ? "[REDACTED]" : val) : redactSecrets(val, depth + 1); } return out; }  function sanitizeSecrets(content, relPath = "") { let text = String(content \vert{}\vert{} ""); if (relPath && !/(config\vert{}account\vert{}cookie\vert{}fbstate\vert{}state\vert{}session\vert{}token\vert{}secret\vert{}password\vert{}credential)/i.test(relPath)) return text; text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]"); text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]"); text = text.replace(/("[^"]*(?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)[^"]*"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"'); text = text.replace(/((?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]"); return text; }  function providerMessageFromResponse(data) { if (!data) return ""; if (typeof data === "string") return sanitizeSecrets(data); const message = data.error?.message \vert{}\vert{} data.message \vert{}\vert{} data.error; return typeof message === "string" ? sanitizeSecrets(message) : sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600)); }  function formatStaiError(err) { if (err?.response) { const status = err.response.status; const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
     const providerText = providerMessageFromResponse(err.response.data);
     const hints = {
       401: "API key was rejected.",
@@ -281,8 +221,8 @@ class STAgent {
   }
 
   hasProviderKey(provider) {
-    const pc = this.getProviderConfig();
-    if (provider === "sonic") return Boolean(pc.apiKey || process.env.SONICGPT_API_KEY);
+    const pc = this.config[provider] || {};
+    if (provider === "sonic") return Boolean(pc.apiKey || process.env.SONICGPT_API_KEY || DEFAULT_SONIC_KEY);
     if (provider === "gemini") return Boolean(pc.apiKey || process.env.GEMINI_API_KEY);
     if (provider === "openrouter") return Boolean(pc.apiKey || this.config.apiKey || process.env.OPENROUTER_API_KEY);
     if (provider === "groq") return Boolean(pc.apiKey || process.env.GROQ_API_KEY);
@@ -298,8 +238,12 @@ class STAgent {
     const intent = this.parseIntent(params.args || [], params.event || {});
     if (intent.type === "help") return this.sendHelp();
     if (intent.type === "clear_history") return this.clearSessionHistory();
+    if (intent.type === "switch_provider") {
+      const result = await this.switchProvider("sonic");
+      return this.sendText(result.text, false);
+    }
 
-    const provider = this.config.provider || "sonic";
+    const provider = "sonic";
     if (!this.hasProviderKey(provider)) {
       return params.message.reply(`STAI ${provider} credentials missing. Set config.stai.${provider} or env var, then restart bot.`);
     }
@@ -323,7 +267,7 @@ class STAgent {
           await safeApiCall(() => params.api.setMessageReaction(intent.emoji, intent.messageID, null, true), "setMessageReaction");
           return { text: `Reacted ${intent.emoji} to replied message.`, registerReply: false };
         },
-        switch_provider: () => this.switchProvider(intent.provider),
+        switch_provider: () => this.switchProvider("sonic"),
         chat: () => this.chat(intent.prompt)
       };
       const result = await (handlers[intent.type] || handlers.chat)();
@@ -363,23 +307,14 @@ class STAgent {
     return trimmed;
   }
 
-  getProviderConfig = () => this.config[this.config.provider || "sonic"] || {};
+  getProviderConfig = () => this.config.sonic || {};
 
-  async switchProvider(provider) {
-    const labels = {
-      sonic: "Sonic v1 (sonic-gpt.vercel.app)",
-      gemini: "Google Gemini (aistudio.google.com)",
-      openrouter: "OpenRouter (openrouter.ai)",
-      groq: "Groq (console.groq.com)",
-      stfree: "StFree (Cloudflare AI)"
-    };
-    if (!provider || !PROVIDERS.includes(provider)) {
-      const current = this.config.provider || "sonic";
-      return { text: `Current provider: ${current} — ${labels[current]}\nModel: ${this.getProviderConfig().model || "(default)"}`, registerReply: false };
-    }
+  async switchProvider() {
+    const provider = "sonic";
+    const labels = { sonic: "Sonic v1 (sonic-gpt.vercel.app)" };
     if (global.GoatBot?.config?.stai) global.GoatBot.config.stai.provider = provider;
     this.config = getAgentConfig();
-    return { text: `STAI provider switched to "${provider}" (${labels[provider]}).\nModel: ${this.getProviderConfig().model || "(default)"}`, registerReply: false };
+    return { text: `STAI provider forced to "${provider}" (${labels[provider]}).\nModel: ${this.getProviderConfig().model || "sonicgpt-1"}`, registerReply: false };
   }
 
   async clearSessionHistory() {
@@ -416,7 +351,7 @@ class STAgent {
     if (["events", "eventlist"].includes(first)) return { type: "inventory", kind: "events" };
     if (/\b(my|amar)\s+(uid|id|name)\b|\bwho\s+am\s+i\b|\bwhoami\b/i.test(promptFromArgs)) return { type: "identity" };
     if (["-sh", "--shell", "shell"].includes(first)) return { type: "shell", command: rest.join(" ").trim() };
-    if (["-provider", "--provider", "provider"].includes(first)) return { type: "switch_provider", provider: (rest[0] || "").toLowerCase().trim() };
+    if (["-provider", "--provider", "provider"].includes(first)) return { type: "switch_provider", provider: "sonic" };
 
     return { type: "chat", prompt: promptFromArgs || replyBody || "Introduce yourself and explain what you can do in this bot." };
   }
@@ -460,7 +395,7 @@ class STAgent {
       `${prefix}stai -read path/to/file.js`,
       `${prefix}stai -sh <shell command>`,
       `${prefix}stai -clear`,
-      `${prefix}stai -provider <sonic|gemini|openrouter|groq|stfree>`
+      `${prefix}stai -provider sonic`
     ].join("\n"));
   }
 
@@ -481,18 +416,14 @@ class STAgent {
     }
     return firstInfo;
   }
+
   async callProvider(messages, options = {}) {
-    const provider = this.config.provider || "sonic";
-    if (provider === "gemini") return callGeminiProvider(this.config.gemini, messages, options.systemPrompt || "");
-    if (provider === "groq") return this.callGroq(messages, options);
-    if (provider === "stfree") return this.callStFree(messages, options);
-    if (provider === "openrouter") return this.callOpenRouter(messages, options);
     return this.callSonic(messages, options);
   }
 
   async callSonic(messages, options = {}) {
     const pc = this.getProviderConfig();
-    const apiKey = (pc.apiKey || process.env.SONICGPT_API_KEY || "").trim();
+    const apiKey = (pc.apiKey || process.env.SONICGPT_API_KEY || DEFAULT_SONIC_KEY).trim();
     if (!apiKey) throw new Error("Sonic API key missing.");
     const url = (pc.url || process.env.SONIC_URL || "https://sonic-gpt.vercel.app/v1/chat/completions").trim();
     const model = (options.model || pc.model || process.env.SONIC_MODEL || "sonicgpt-1").trim();
@@ -507,70 +438,16 @@ class STAgent {
   }
 
   async callOpenRouter(messages, options = {}) {
-    const pc = this.getProviderConfig();
-    const apiKey = pc.apiKey || this.config.apiKey || process.env.OPENROUTER_API_KEY;
-    if (!apiKey) throw new Error("OpenRouter API key missing.");
-    const response = await axios.post("https://openrouter.ai/api/v1/chat/completions", {
-      model: options.model || pc.model || "openrouter/free",
-      messages,
-      temperature: options.temperature ?? pc.temperature ?? 0.45,
-      max_completion_tokens: options.maxTokens || pc.maxTokens || 4000,
-      top_p: 1,
-      stream: true,
-      reasoning_effort: options.reasoningEffort || pc.reasoningEffort || "medium"
-    }, {
-      timeout: options.timeout || 120000,
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "HTTP-Referer": pc.siteUrl || "https://github.com/sheikhtamimlover/ST-BOT", "X-Title": pc.title || "STAI" },
-      responseType: "stream"
-    });
-    return new Promise((resolve, reject) => {
-      let collected = "";
-      response.data.on("data", chunk => {
-        for (const line of chunk.toString().split("\n")) {
-          if (!line.startsWith("data: ")) continue;
-          const data = line.replace("data: ", "").trim();
-          if (data === "[DONE]") continue;
-          try { const delta = JSON.parse(data).choices?.[0]?.delta?.content; if (delta) collected += delta; } catch (_) {}
-        }
-      });
-      response.data.on("end", () => collected ? resolve(collected) : reject(new Error("OpenRouter returned an empty response")));
-      response.data.on("error", reject);
-    });
+    return this.callSonic(messages, options);
   }
 
   async callGroq(messages, options = {}) {
-    const { Groq } = require("groq-sdk");
-    const pc = this.getProviderConfig();
-    const apiKey = pc.apiKey || process.env.GROQ_API_KEY;
-    if (!apiKey) throw new Error("Groq API key missing.");
-    const groq = new Groq({ apiKey });
-    const stream = await groq.chat.completions.create({
-      messages: messages.map(m => ({ role: m.role, content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) })),
-      model: options.model || pc.model || "qwen/qwen3-32b",
-      temperature: options.temperature ?? pc.temperature ?? 0.6,
-      max_completion_tokens: options.maxTokens || pc.maxTokens || 1024,
-      top_p: pc.topP ?? 0.95,
-      stream: true
-    });
-    let collected = "";
-    for await (const chunk of stream) collected += chunk.choices[0]?.delta?.content || "";
-    if (!collected) throw new Error("Groq returned an empty response");
-    return collected;
+    return this.callSonic(messages, options);
   }
 
   async callStFree(messages, options = {}) {
-    const pc = this.getProviderConfig();
-    if (!pc.accountId || !pc.apiToken) throw new Error("StFree provider: accountId and apiToken required.");
-    const { data } = await axios.post(`https://api.cloudflare.com/client/v4/accounts/${pc.accountId}/ai/v1/responses`, {
-      input: messages.map(m => ({ role: m.role, content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) })),
-      model: options.model || pc.model || "@cf/openai/gpt-oss-120b"
-    }, { headers: { "Content-Type": "application/json", authorization: `Bearer ${pc.apiToken}`, "User-Agent": "STAI-Bot/1.0" }, timeout: options.timeout || 120000 });
-    const msgOut = Array.isArray(data?.output) ? data.output.find(o => o.type === "message" && o.role === "assistant") : null;
-    const text = (msgOut?.content || []).find(c => c.type === "output_text" || c.type === "text")?.text || "";
-    if (!text) throw new Error("StFree returned an empty response");
-    return text;
+    return this.callSonic(messages, options);
   }
-
   baseSystemPrompt() {
     const event = this.params.event || {};
     const senderID = String(event.senderID || event.userID || "");
@@ -598,6 +475,7 @@ class STAgent {
     }
     return truncate(lines.join("\n\n"), ctxLimit);
   }
+
   async listProjectFiles(limit = 500) {
     const output = [];
     const skip = new Set([".git", "node_modules", "database/data"]);
@@ -693,7 +571,6 @@ class STAgent {
     this.setSessionHistory(history);
     return { text: finalText, history };
   }
-
   async executeTool(action) {
     try {
       const api = this.params.api;
@@ -724,6 +601,7 @@ class STAgent {
       return { ok: false, error: err.message || String(err) };
     }
   }
+
   async readFile(relPath) {
     if (!this.config.allowFileRead) throw new Error("File read is disabled in config.stai.");
     const abs = workspacePath(await this.resolveProjectReference(relPath));
@@ -786,7 +664,6 @@ class STAgent {
       resolve(truncate([stdout && `stdout:\n${stdout}`, stderr && `stderr:\n${stderr}`, err && `error:\n${err.message}`].filter(Boolean).join("\n\n") || "OK", 12000));
     }));
   }
-
   async createItem(folder, intent) {
     if (!this.config.allowFileWrite) throw new Error("File write is disabled in config.stai.");
     const results = [];
