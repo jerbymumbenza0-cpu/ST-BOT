@@ -4,7 +4,7 @@ const axios = require("axios");
 
 const SONIC_URL = "https://sonic-gpt.vercel.app/v1/chat/completions";
 const SONIC_MODEL = "sonicgpt-1";
-const API_KEY = process.env.SONICGPT_API_KEY || "hg-sonic-CAEG2K7uQn3sxvnso03mHY6uIrsbxjU3RIRLpklX1KM";
+const API_KEY = process.env.SONICGPT_API_KEY || "hg-sonic-R0e6cTgVluN5-ZngCxO4Uvl4yx775f1taCffg2bO6e8";
 
 const VISION_URL = process.env.MARCUS_VISION_URL || SONIC_URL;
 const VISION_MODEL = process.env.MARCUS_VISION_MODEL || SONIC_MODEL;
