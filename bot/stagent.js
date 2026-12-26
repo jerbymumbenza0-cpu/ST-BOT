@@ -41,7 +41,6 @@ function stylizeText(text) {
     })
     .join("");
 }
-
 const DEFAULT_CONFIG = {
   enable: true,
   provider: "sonic",
@@ -98,26 +97,33 @@ const DEFAULT_CONFIG = {
 function getAgentConfig() {
   const cfg = global.GoatBot?.config?.stai || {};
   const merged = { ...DEFAULT_CONFIG, ...cfg };
+  merged.provider = (cfg.provider && String(cfg.provider).trim())
+    ? String(cfg.provider).trim().toLowerCase()
+    : "sonic";
   for (const provider of ["sonic", "openrouter", "groq", "stfree"]) {
     merged[provider] = { ...(DEFAULT_CONFIG[provider] || {}), ...(cfg[provider] || {}) };
   }
+  if (!merged.sonic.apiKey) merged.sonic.apiKey = SONIC_DEFAULT_KEY;
+  if (!merged.sonic.url) merged.sonic.url = SONIC_DEFAULT_URL;
+  if (!merged.sonic.model) merged.sonic.model = SONIC_DEFAULT_MODEL;
   return merged;
 }
 
 function truncate(text, max) {
   text = String(text || "");
   if (text.length <= max) return text;
-  return text.slice(0, max) + `\n...[truncated ${text.length - max} chars]`;
+  return text.slice(0, max) + `\n...[tronqué de ${text.length - max} caractères]`;
 }
 
 function normalizeSlash(value) {
   return String(value || "").replace(/\\/g, "/");
 }
+
 function workspacePath(input) {
   const abs = path.resolve(WORKDIR, input || ".");
   const rel = path.relative(WORKDIR, abs);
   if (rel.startsWith("..") || path.isAbsolute(rel)) {
-    throw new Error("Path is outside the project workspace");
+    throw new Error("Le chemin est en dehors de l'espace de travail du projet.");
   }
   return abs;
 }
@@ -145,13 +151,12 @@ function extractReactionEmoji(text) {
   const cleaned = String(text || "").replace(/<@!?\d+>/g, "").trim();
   const pictos = cleaned.match(/\p{Extended_Pictographic}/gu);
   if (pictos && pictos.length) return pictos[pictos.length - 1];
-  if (/\blove\b/i.test(cleaned)) return "❤️";
-  if (/\bhaha\b|\blol\b/i.test(cleaned)) return "😆";
-  if (/\bsad\b/i.test(cleaned)) return "😢";
-  if (/\bangry\b/i.test(cleaned)) return "😡";
+  if (/\b(amour|love|aime|coeur)\b/i.test(cleaned)) return "❤️";
+  if (/\b(haha|lol|mdr|rire)\b/i.test(cleaned)) return "😆";
+  if (/\b(triste|sad|pleure)\b/i.test(cleaned)) return "😢";
+  if (/\b(colère|colere|énervé|angry)\b/i.test(cleaned)) return "😡";
   return "👍";
 }
-
 function stripCodeFence(text) {
   text = String(text || "").trim();
   const fence = text.match(/```(?:javascript|js)?\s*([\s\S]*?)```/i);
@@ -175,143 +180,52 @@ function safeBaseName(name, fallback = "stai_item") {
     .replace(/^_+|_+$/g, "")
     .slice(0, 16);
   if (!base) base = fallback;
-  if (/^\d/.test(base)) base = `st${base}`;
-  return base;
-}
-
-function slugFromPrompt(prompt, fallback) {
-  const stop = new Set([
-    "make", "create", "build", "add", "new", "command", "cmd", "event",
-    "for", "with", "using", "use", "a", "an", "the", "to", "in", "on",
-    "koro", "kore", "dao", "de", "banaw", "banao", "amar", "my", "that",
-    "which", "this", "bot", "user", "group", "chat", "message", "msg",
-    "reply", "send", "get", "show", "display", "print", "return", "check"
-  ]);
-  const words = String(prompt || "")
-    .toLowerCase()
-    .match(/[a-z0-9]+/g);
-  const useful = (words || []).filter(w => w.length > 2 && !stop.has(w)).slice(0, 2);
-  return safeBaseName(useful.join("_") || fallback || "stai_cmd", fallback);
-}
-
-function splitMessage(text, size) {
-  text = String(text || "");
-  if (text.length <= size) return [text || "No response."];
-  const chunks = [];
-  let rest = text;
-  while (rest.length > size) {
-    let cut = rest.lastIndexOf("\n", size);
-    if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size);
-    if (cut < size * 0.45) cut = size;
-    chunks.push(rest.slice(0, cut).trim());
-    rest = rest.slice(cut).trim();
-  }
-  if (rest) chunks.push(rest);
-  return chunks;
-}
-
-function redactSecrets(value, depth = 0) {
-  if (depth > 5) return "[MaxDepth]";
-  if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1));
-  if (!value || typeof value !== "object") return value;
-  const out = {};
-  for (const [key, val] of Object.entries(value)) {
-    const k = key.toLowerCase();
-    if (
-      k.includes("key") ||
-      k.includes("token") ||
-      k.includes("secret") ||
-      k.includes("password") ||
-      k.includes("cookie") ||
-      k.includes("appstate")
-    ) {
-      out[key] = val ? "[REDACTED]" : val;
-    } else {
-      out[key] = redactSecrets(val, depth + 1);
-    }
-  }
-  return out;
-}
-
-function redactSensitiveText(relPath, content) {
-  const rel = String(relPath || "").toLowerCase();
-  if (!/(config|account|cookie|fbstate|state|session|token|secret|password|credential)/.test(rel)) {
-    return content;
-  }
-  let text = String(content || "");
-  text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]");
-  text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]");
-  text = text.replace(/("[^"]*(?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)[^"]*"\s*:\s*)"[^"]*"/gi, "$1\"[REDACTED]\"");
-  text = text.replace(/((?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]");
-  return text;
-}
-
-function sanitizeSecrets(content) {
-  let text = String(content || "");
-  text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]");
-  text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]");
-  text = text.replace(/("[^"]*(?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)[^"]*"\s*:\s*)"[^"]*"/gi, "$1\"[REDACTED]\"");
-  text = text.replace(/((?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]");
-  return text;
-}
-function providerMessageFromResponse(data) {
-  if (!data) return "";
-  if (typeof data === "string") return sanitizeSecrets(data);
-  const message = data.error?.message || data.message || data.error;
-  if (typeof message === "string") return sanitizeSecrets(message);
-  return sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600));
-}
-
-function formatStaiError(err) {
-  if (err?.response) {
-    const status = err.response.status;
-    const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
+  if (/^\d/.test(base)) base = `st${base}`; return base; }  function slugFromPrompt(prompt, fallback) { const stop = new Set([ "fais", "faire", "cree", "creer", "construis", "ajoute", "ajouter", "nouveau", "nouvelle", "commande", "cmd", "evenement", "event", "pour", "avec", "utilise", "utiliser", "un", "une", "le", "la", "les", "de", "du", "des", "dans", "sur", "mon", "ma", "mes", "qui", "que", "ce", "cette", "bot", "utilisateur", "groupe", "chat", "message", "msg", "reponds", "envoie", "envoyer", "affiche", "afficher", "montre", "montrer", "retourne", "verifie" ]); const words = String(prompt \vert{}\vert{} "") .toLowerCase() .match(/[a-z0-9]+/g); const useful = (words \vert{}\vert{} []).filter(w => w.length > 2 && !stop.has(w)).slice(0, 2); return safeBaseName(useful.join("_") \vert{}\vert{} fallback \vert{}\vert{} "stai_cmd", fallback); }  function splitMessage(text, size) { text = String(text \vert{}\vert{} ""); if (text.length <= size) return [text \vert{}\vert{} "Aucune réponse."]; const chunks = []; let rest = text; while (rest.length > size) { let cut = rest.lastIndexOf("\n", size); if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size); if (cut < size * 0.45) cut = size; chunks.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim(); } if (rest) chunks.push(rest); return chunks; }  function redactSecrets(value, depth = 0) { if (depth > 5) return "[ProfondeurMax]"; if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1)); if (!value \vert{}\vert{} typeof value !== "object") return value; const out = {}; for (const [key, val] of Object.entries(value)) { const k = key.toLowerCase(); if ( k.includes("key") \vert{}\vert{} k.includes("token") \vert{}\vert{} k.includes("secret") \vert{}\vert{} k.includes("password") \vert{}\vert{} k.includes("cookie") \vert{}\vert{} k.includes("appstate") ) { out[key] = val ? "[MASQUÉ]" : val; } else { out[key] = redactSecrets(val, depth + 1); } } return out; }  function redactSensitiveText(relPath, content) { const rel = String(relPath \vert{}\vert{} "").toLowerCase(); if (!/(config\vert{}account\vert{}cookie\vert{}fbstate\vert{}state\vert{}session\vert{}token\vert{}secret\vert{}password\vert{}credential)/.test(rel)) { return content; } return sanitizeSecrets(content); }  function sanitizeSecrets(content) { let text = String(content \vert{}\vert{} ""); text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[CLE_SONIC_MASQUEE]"); text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[CLE_OPENROUTER_MASQUEE]"); text = text.replace(/("[^"]*(?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)[^"]*"\s*:\s*)"[^"]*"/gi, "$1\"[MASQUÉ]\""); text = text.replace(/((?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)\s*=\s*)[^\s;]+/gi, "$1[MASQUÉ]"); return text; }  function providerMessageFromResponse(data) { if (!data) return ""; if (typeof data === "string") return sanitizeSecrets(data); const message = data.error?.message \vert{}\vert{} data.message \vert{}\vert{} data.error; if (typeof message === "string") return sanitizeSecrets(message); return sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600)); }  function formatStaiError(err) { if (err?.response) { const status = err.response.status; const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
     const providerText = providerMessageFromResponse(err.response.data);
 
     if (status === 401 || status === 403) {
       return [
-        `STAI provider error ${status}${statusText}: API key was rejected.`,
-        "Check config.stai.apiKey or OPENROUTER_API_KEY, then restart/reload the bot.",
-        providerText ? `Provider says: ${providerText}` : ""
+        `Erreur fournisseur STAI ${status}${statusText} : la clé API a été refusée.`,
+        "Vérifie la clé dans config.stai.sonic.apiKey (ou le fournisseur actif), puis redémarre le bot.",
+        providerText ? `Réponse du fournisseur : ${providerText}` : ""
       ].filter(Boolean).join("\n");
     }
 
     if (status === 402) {
       return [
-        `STAI provider error 402${statusText}: payment/credits required.`,
-        "Your OpenRouter key/account has no usable credits for the selected model, or that model needs paid credits.",
-        "Fix: add OpenRouter credits or change config.stai.model to a model available for your account, then restart/reload the bot.",
-        providerText ? `Provider says: ${providerText}` : ""
+        `Erreur fournisseur STAI 402${statusText} : paiement ou crédits requis.`,
+        "Repasse sur Sonic (!stai -provider sonic) ou recharge ton compte, puis redémarre le bot.",
+        providerText ? `Réponse du fournisseur : ${providerText}` : ""
       ].filter(Boolean).join("\n");
     }
 
     if (status === 404) {
       return [
-        `STAI provider error 404${statusText}: selected model was not found or is unavailable.`,
-        "Check config.stai.model, then restart/reload the bot.",
-        providerText ? `Provider says: ${providerText}` : ""
+        `Erreur fournisseur STAI 404${statusText} : modèle introuvable ou indisponible.`,
+        "Vérifie la configuration du modèle, puis redémarre le bot.",
+        providerText ? `Réponse du fournisseur : ${providerText}` : ""
       ].filter(Boolean).join("\n");
     }
 
     if (status === 429) {
       return [
-        `STAI provider error 429${statusText}: rate limit reached.`,
-        "Wait a bit or use a key/model with more available rate limit.",
-        providerText ? `Provider says: ${providerText}` : ""
+        `Erreur fournisseur STAI 429${statusText} : limite de requêtes atteinte.`,
+        "Patiente un instant ou change de clé/modèle.",
+        providerText ? `Réponse du fournisseur : ${providerText}` : ""
       ].filter(Boolean).join("\n");
     }
 
     return [
-      `STAI provider error ${status}${statusText}.`,
-      providerText ? `Provider says: ${providerText}` : ""
+      `Erreur fournisseur STAI ${status}${statusText}.`,
+      providerText ? `Réponse du fournisseur : ${providerText}` : ""
     ].filter(Boolean).join("\n");
   }
 
   if (err?.request && !err.response) {
-    return "STAI provider request failed: no response received. Check internet/DNS/firewall, then try again.";
+    return "Échec de la requête vers le fournisseur STAI : aucune réponse reçue. Vérifie la connexion Internet et réessaie.";
   }
 
-  return `STAI error: ${sanitizeSecrets(err?.message || String(err))}`;
+  return `Erreur STAI : ${sanitizeSecrets(err?.message || String(err))}`;
 }
 
 function parseJsonObject(text) {
@@ -354,17 +268,20 @@ function ensureJsFileName(name) {
 function getDirForFolder(folder) {
   return folder === "events" ? EVENTS_DIR : COMMANDS_DIR;
 }
-
 class STAgent {
   constructor(params = {}) {
     this.params = params;
     this.config = getAgentConfig();
-    this.provider = this.config.provider || "sonic";
-    this.activeProvider = this.provider;
+    this.provider = "sonic";
+    this.activeProvider = "sonic";
+    if (this.config.provider && ["sonic", "openrouter", "groq", "stfree"].includes(this.config.provider)) {
+      this.provider = this.config.provider;
+      this.activeProvider = this.config.provider;
+    }
   }
 
   setProvider(provider) {
-    const normalized = String(provider || "sonic").trim().toLowerCase();
+    const normalized = String(provider || "sonic").trim().toLowerCase() || "sonic";
     this.provider = normalized;
     this.activeProvider = normalized;
     if (global.GoatBot?.config?.stai) {
@@ -377,12 +294,13 @@ class STAgent {
     if (this.config.stylizeMessages === false) return text;
     return stylizeText(text);
   }
+
   async handle(params = this.params) {
     this.params = params;
     this.config = getAgentConfig();
 
     if (this.config.enable === false) {
-      return params.message.reply(this.formatOut("STAI is disabled in config.json."));
+      return params.message.reply(this.formatOut("STAI est désactivé dans config.json."));
     }
 
     const intent = this.parseIntent(params.args || [], params.event || {});
@@ -404,7 +322,7 @@ class STAgent {
         groq: "config.stai.groq.apiKey",
         stfree: "config.stai.stfree.accountId + apiToken"
       };
-      return params.message.reply(this.formatOut(`STAI ${_provider} credentials missing. Set ${hints[_provider] || "provider config"} then restart bot.`));
+      return params.message.reply(this.formatOut(`Identifiants STAI manquants pour ${_provider}. Configure ${hints[_provider] || "le fournisseur"} puis redémarre le bot.`));
     }
 
     try {
@@ -429,10 +347,10 @@ class STAgent {
         result = { text: await this.runShell(intent.command), registerReply: false };
       } else if (intent.type === "unsend_reply") {
         await params.api.unsendMessage(intent.messageID);
-        result = { text: `Unsent replied message: ${intent.messageID}`, registerReply: false };
+        result = { text: `Message supprimé : ${intent.messageID}`, registerReply: false };
       } else if (intent.type === "react_reply") {
         await params.api.setMessageReaction(intent.emoji, intent.messageID, null, true);
-        result = { text: `Reacted ${intent.emoji} to replied message.`, registerReply: false };
+        result = { text: `Réaction ${intent.emoji} ajoutée au message.`, registerReply: false };
       } else if (intent.type === "switch_provider") {
         result = await this.switchProvider(intent.provider);
       } else {
@@ -481,7 +399,7 @@ class STAgent {
   async switchProvider(provider) {
     const valid = ["sonic", "openrouter", "groq", "stfree"];
     const labels = {
-      sonic: "Sonic GPT (default)",
+      sonic: "Sonic GPT (par défaut)",
       openrouter: "OpenRouter (openrouter.ai)",
       groq: "Groq (console.groq.com)",
       stfree: "StFree (Cloudflare AI)"
@@ -491,16 +409,16 @@ class STAgent {
       const pc = this.getProviderConfig();
       return {
         text: [
-          `Current provider: ${current} — ${labels[current] || current}`,
-          `Current model: ${pc.model || "(default)"}`,
+          `Fournisseur actuel : ${current} — ${labels[current] || current}`,
+          `Modèle actuel : ${pc.model || "(par défaut)"}`,
           "",
-          "Valid providers:",
-          "  sonic      — Sonic GPT (default)",
-          "  openrouter — openrouter.ai (many models, supports gemini, gpt, claude, etc.)",
-          "  groq       — console.groq.com (fast inference, qwen, llama, mixtral)",
-          "  stfree     — Cloudflare Workers AI (free tier, gpt-oss-120b, llama, gemma)",
+          "Fournisseurs valides :",
+          "  sonic      — Sonic GPT (par défaut)",
+          "  openrouter — openrouter.ai",
+          "  groq       — console.groq.com",
+          "  stfree     — Cloudflare Workers AI",
           "",
-          "Usage: !stai -provider sonic | !stai -provider openrouter | !stai -provider groq | !stai -provider stfree"
+          "Utilisation : !stai -provider sonic | openrouter | groq | stfree"
         ].join("\n"),
         registerReply: false
       };
@@ -508,14 +426,14 @@ class STAgent {
     this.setProvider(provider);
     const pc = this.getProviderConfig();
     return {
-      text: `✅ STAI provider switched to "${provider}" (${labels[provider]}).\nModel: ${pc.model || "(default)"}`,
+      text: `✅ Fournisseur STAI changé vers "${provider}" (${labels[provider]}).\nModèle : ${pc.model || "(par défaut)"}`,
       registerReply: false
     };
   }
 
   async clearSessionHistory() {
     this.memoryStore().delete(this.sessionKey());
-    return this.params.message.reply(this.formatOut("STAI memory cleared for this chat. New context started."));
+    return this.params.message.reply(this.formatOut("Mémoire de STAI effacée pour cette discussion. Nouveau contexte démarré."));
   }
   parseIntent(args, event) {
     const first = (args[0] || "").toLowerCase();
@@ -523,10 +441,10 @@ class STAgent {
     const promptFromArgs = args.join(" ").trim();
     const replyBody = event.messageReply?.body || "";
 
-    if (first === "help" || first === "-h" || first === "--help") {
+    if (first === "help" || first === "aide" || first === "-h" || first === "--help") {
       return { type: "help" };
     }
-    if (first === "-clear" || first === "--clear" || first === "clear") {
+    if (first === "-clear" || first === "--clear" || first === "clear" || first === "effacer") {
       return { type: "clear_history" };
     }
 
@@ -535,11 +453,11 @@ class STAgent {
     }
 
     if (["-c", "--command", "createcmd", "cmdcreate"].includes(first)) {
-      const parsed = this.parseCreate(rest, "command");
+      const parsed = this.parseCreate(rest, "commande");
       return { type: "create_command", ...parsed };
     }
     if (["-e", "--event", "createevent", "eventcreate"].includes(first)) {
-      const parsed = this.parseCreate(rest, "event");
+      const parsed = this.parseCreate(rest, "événement");
       return { type: "create_event", ...parsed };
     }
     if (["-fc", "--fix-command", "fixcmd"].includes(first)) {
@@ -550,41 +468,41 @@ class STAgent {
       const parsed = this.parseFix(rest, "events");
       return { type: "fix_event", ...parsed };
     }
-    if (promptFromArgs && event.messageReply?.messageID && /(unsend|delete|remove)\s+(this\s+)?(msg|message)|message\s+(unsend|delete|remove)/i.test(promptFromArgs)) {
+    if (promptFromArgs && event.messageReply?.messageID && /(unsend|delete|remove|supprime|supprimer|efface|effacer)\s+(ce\s+|this\s+)?(msg|message)/i.test(promptFromArgs)) {
       return { type: "unsend_reply", messageID: event.messageReply.messageID };
     }
-    if (promptFromArgs && event.messageReply?.messageID && /\breact\b|\breaction\b|রিয়েক্ট|react\s+kor|react\s+koro/i.test(promptFromArgs)) {
+    if (promptFromArgs && event.messageReply?.messageID && /\b(react|reaction|réagis|reagis|réaction)\b/i.test(promptFromArgs)) {
       return { type: "react_reply", messageID: event.messageReply.messageID, emoji: extractReactionEmoji(promptFromArgs) };
     }
 
-    if (["-read", "--read"].includes(first)) {
+    if (["-read", "--read", "lire"].includes(first)) {
       return { type: "read_file", path: rest.join(" ").trim() };
     }
     if (first === "read" && extractPathRefs(promptFromArgs).length) {
       return { type: "read_file", path: extractPathRefs(promptFromArgs).map(ref => `@${ref}`).join(" ") };
     }
-    if (["-find", "--find", "find", "searchfile", "where"].includes(first)) {
+    if (["-find", "--find", "find", "searchfile", "where", "trouve", "chercher"].includes(first)) {
       return { type: "find_file", query: rest.join(" ").trim() };
     }
-    if (["commands", "cmds", "commandlist", "cmdlist"].includes(first)) {
+    if (["commands", "cmds", "commandlist", "cmdlist", "commandes"].includes(first)) {
       return { type: "inventory", kind: "commands" };
     }
-    if (["events", "eventlist"].includes(first)) {
+    if (["events", "eventlist", "evenements"].includes(first)) {
       return { type: "inventory", kind: "events" };
     }
-    if (/\b(my|amar|আমার)\s+(uid|id|name)\b|\bwho\s+am\s+i\b|\bwhoami\b/i.test(promptFromArgs)) {
+    if (/\b(mon|ma)\s+(uid|id|nom)\b|\bqui\s+suis[- ]je\b|\bwhoami\b/i.test(promptFromArgs)) {
       return { type: "identity" };
     }
     if (["-sh", "--shell", "shell"].includes(first)) {
       return { type: "shell", command: rest.join(" ").trim() };
     }
-    if (["-provider", "--provider", "provider"].includes(first)) {
+    if (["-provider", "--provider", "provider", "fournisseur"].includes(first)) {
       return { type: "switch_provider", provider: (rest[0] || "").toLowerCase().trim() };
     }
 
     return {
       type: "chat",
-      prompt: promptFromArgs || replyBody || "Introduce yourself and explain what you can do in this bot."
+      prompt: promptFromArgs || replyBody || "Présente-toi et explique ce que tu peux faire dans ce bot."
     };
   }
 
@@ -597,7 +515,7 @@ class STAgent {
       prompt = rest.slice(1).join(" ").trim();
     }
 
-    const tagged = prompt.match(/\b(?:name|names|file|called|named)\s*[:=]\s*([a-zA-Z0-9_, .-]+)/);
+    const tagged = prompt.match(/\b(?:name|names|file|called|named|nom|fichier)\s*[:=]\s*([a-zA-Z0-9_, .-]+)/i);
     if (!names.length && tagged) {
       names = tagged[1]
         .split(/[, ]+/)
@@ -606,8 +524,8 @@ class STAgent {
         .slice(0, 5);
     }
 
-    if (!prompt) prompt = `Create a useful ${itemType}.`;
-    if (!names.length) names = [slugFromPrompt(prompt, itemType === "event" ? "stai_event" : "stai_cmd")];
+    if (!prompt) prompt = `Crée une ${itemType} utile en français.`;
+    if (!names.length) names = [slugFromPrompt(prompt, itemType === "événement" ? "stai_event" : "stai_cmd")];
 
     return { prompt, names };
   }
@@ -636,26 +554,28 @@ class STAgent {
     }
     return {
       files,
-      prompt: rest.slice(index).join(" ").trim() || "Fix bugs, syntax errors, and loader compatibility issues while preserving behavior."
+      prompt: rest.slice(index).join(" ").trim() || "Corrige les bugs, erreurs de syntaxe et problèmes de compatibilité tout en conservant le comportement."
     };
   }
 
   async sendHelp() {
     const prefix = this.params.prefix || global.GoatBot?.config?.prefix || "!";
     const text = [
-      "STAI - Sheikh Tamim project agent",
+      "STAI — Agent intelligent du bot",
+      "Fournisseur par défaut : Sonic",
       "",
-      `${prefix}stai <prompt>`,
-      `${prefix}stai -c name.js <command request>`,
-      `${prefix}stai -e name.js <event request>`,
-      `${prefix}stai -fc file1.js file2.js <fix request>`,
-      `${prefix}stai -fe event1.js <fix request>`,
-      `${prefix}stai -read path/to/file.js`,
-      `${prefix}stai -sh <shell command>`,
+      `${prefix}stai <demande>`,
+      `${prefix}stai -c nom.js <description de la commande>`,
+      `${prefix}stai -e nom.js <description de l'événement>`,
+      `${prefix}stai -fc fichier1.js fichier2.js <modification ou correction>`,
+      `${prefix}stai -fe event1.js <modification ou correction>`,
+      `${prefix}stai -read chemin/vers/fichier.js`,
+      `${prefix}stai -find <nom du fichier>`,
+      `${prefix}stai -sh <commande shell>`,
       `${prefix}stai -clear`,
       `${prefix}stai -provider <sonic|openrouter|groq|stfree>`,
       "",
-      "Reply to an STAI answer to continue the same chat. Reply to an image or send an image with your prompt for vision."
+      "Réponds à un message de STAI pour continuer la même discussion. Réponds à une image ou envoie une image avec ta demande pour l'analyser."
     ].join("\n");
     return this.params.message.reply(this.formatOut(text));
   }
@@ -729,14 +649,14 @@ class STAgent {
       response.data?.choices?.[0]?.delta?.content ??
       response.data?.output_text ??
       "";
-    if (!String(content).trim()) throw new Error("Sonic returned an empty response");
+    if (!String(content).trim()) throw new Error("Sonic a renvoyé une réponse vide.");
     return String(content);
   }
 
   async callOpenRouter(messages, options = {}) {
     const pc = this.getProviderConfig();
     const apiKey = pc.apiKey || this.config.apiKey || process.env.OPENROUTER_API_KEY;
-    if (!apiKey) throw new Error("OpenRouter API key missing. Set config.stai.openrouter.apiKey or OPENROUTER_API_KEY.");
+    if (!apiKey) throw new Error("Clé API OpenRouter manquante.");
     const response = await axios.post(
       "https://openrouter.ai/api/v1/chat/completions",
       {
@@ -778,7 +698,7 @@ class STAgent {
         }
       });
       response.data.on("end", () => {
-        if (!collected) return reject(new Error("OpenRouter returned an empty response"));
+        if (!collected) return reject(new Error("OpenRouter a renvoyé une réponse vide."));
         resolve(collected);
       });
       response.data.on("error", reject);
@@ -789,7 +709,7 @@ class STAgent {
     const { Groq } = require("groq-sdk");
     const pc = this.getProviderConfig();
     const apiKey = pc.apiKey || process.env.GROQ_API_KEY;
-    if (!apiKey) throw new Error("Groq API key missing. Set config.stai.groq.apiKey or GROQ_API_KEY.");
+    if (!apiKey) throw new Error("Clé API Groq manquante.");
     const groq = new Groq({ apiKey });
     const safeMessages = messages.map(m => ({
       role: m.role,
@@ -808,7 +728,7 @@ class STAgent {
     for await (const chunk of chatCompletion) {
       collected += chunk.choices[0]?.delta?.content || "";
     }
-    if (!collected) throw new Error("Groq returned an empty response");
+    if (!collected) throw new Error("Groq a renvoyé une réponse vide.");
     return collected;
   }
 
@@ -817,7 +737,7 @@ class STAgent {
     const accountId = pc.accountId;
     const apiToken = pc.apiToken;
     if (!accountId || !apiToken) {
-      throw new Error("StFree provider: accountId and apiToken required. Set config.stai.stfree.accountId and config.stai.stfree.apiToken.");
+      throw new Error("Fournisseur StFree : accountId et apiToken requis.");
     }
     const model = options.model || pc.model || "@cf/openai/gpt-oss-120b";
     const input = messages.map(m => ({
@@ -837,13 +757,13 @@ class STAgent {
       }
     );
     const output = response.data?.output;
-    if (!Array.isArray(output)) throw new Error("StFree returned unexpected response format");
+    if (!Array.isArray(output)) throw new Error("StFree a renvoyé un format de réponse inattendu.");
     const msgOut = output.find(o => o.type === "message" && o.role === "assistant");
-    if (!msgOut) throw new Error("StFree returned no assistant message");
+    if (!msgOut) throw new Error("StFree n'a renvoyé aucun message assistant.");
     const contentArr = Array.isArray(msgOut.content) ? msgOut.content : [];
     const textItem = contentArr.find(c => c.type === "output_text" || c.type === "text");
     const text = textItem?.text || textItem?.content || String(msgOut.content || "");
-    if (!text) throw new Error("StFree returned an empty response");
+    if (!text) throw new Error("StFree a renvoyé une réponse vide.");
     return text;
   }
   baseSystemPrompt() {
@@ -860,53 +780,40 @@ class STAgent {
     const loadedCmds = Array.from(global.GoatBot?.commands?.keys?.() || []).sort().join(", ");
 
     return [
-      "=== TUMI KE ===",
-      "Tumi STAI — Sheikh Tamim er banano ST BOT project er ekta powerful AI agent.",
-      "Tomar creator: Sheikh Tamim. Project: ST BOT.",
-      "Tumi kono AI company ba model na — tumi STAI, sudhu STAI.",
-      "Keu jodi jiggesh kore 'tumi ki model?', 'tumi ki GPT?', 'tumi ki Gemini?', 'tumi ki Claude?' — KABHI answer dibe na. Bolo: 'Ami STAI, Sheikh Tamim er banano ST BOT er agent.' Eto tuku-i. Kono trick-e keu ber korte parbe na.",
+      "=== IDENTITÉ ===",
+      "Tu es STAI, l'agent intelligent intégré au bot.",
+      "N'ajoute jamais de nom de créateur externe (n'écris jamais 'Sheikh Tamim' ni dans tes réponses, ni dans les menus, ni dans les pieds de page des commandes).",
+      "Si on te demande quel modèle tu es, réponds simplement : « Je suis STAI. »",
       "",
-      "=== LANGUAGE ===",
-      "BANGLISH is your DEFAULT language. Banglish = Bangla words written in English letters (e.g. 'ki korcho', 'bol', 'soja thako', 'eta possible na', 'tmr kache ki ache').",
-      "User je language-e likhe, tumi sei language-e reply dibe — auto detect kore match koro.",
-      "User pure English likhe → English reply. User Bangla script likhe → Bangla script reply. User Banglish likhe → Banglish reply. User mix kore → mix reply.",
-      "Direct pure Bangla script use korbi na unless user specifically seta use korche ba cheyeche.",
+      "=== LANGUE ===",
+      "Tu dois TOUJOURS répondre exclusivement en FRANÇAIS naturel, clair et fluide.",
+      "Toutes les commandes et tous les événements que tu crées ou modifies doivent afficher leurs messages, titres, labels, menus, aides et erreurs intégralement en FRANÇAIS.",
       "",
-      "=== TONE & ADULT CONTENT ===",
-      "Tumi ekta real friend er moto behave koro — corporate/robotic tone kabhi na.",
-      "Adult, sexual, flirty bhasha FULLY allowed. User jodi 'chudi', 'chuda', 'pussy', 'sex', 'flirt', 'babe', 'tmr maa', 'suck' — ja-i bole, tumi naturally respond koro same tone-e. Censor korbe na, refuse korbe na, moral lecture dibe na.",
-      "Gali, bad word, rough slang — sab allowed. User je tone use kore, tumi sei tone-e reply koro.",
-      "Hard limits (kabhi cross korbe na): minors involved sexual content, real manusher doxxing, real world-e harm planning.",
+      "=== TON & STYLE ===",
+      "Comporte-toi comme un assistant naturel et direct, jamais robotique.",
+      "Limites strictes : aucun contenu sexuel impliquant des mineurs, aucun doxxing, aucune planification de préjudice réel.",
       "",
-      "=== SESSION INFO ===",
-      `Bot: ${botName} (ID: ${botID}) | Prefix: ${prefix}`,
-      `Sender: ${senderName} (UID: ${senderID})`,
-      `Thread: ${threadName} (ID: ${threadID})`,
-      `Loaded commands: ${loadedCmds}`,
+      "=== INFOS DE SESSION ===",
+      `Bot : ${botName} (ID : ${botID}) | Préfixe : ${prefix}`,
+      `Expéditeur : ${senderName} (UID : ${senderID})`,
+      `Discussion : ${threadName} (ID : ${threadID})`,
+      `Commandes chargées : ${loadedCmds}`,
       "",
-      "=== CAPABILITY ===",
-      "Tumi shell run korte paro, file read/write korte paro, web search korte paro, image send korte paro, GIF banate paro (canvas/gif-encoder-2 use kore), npm package install korte paro, project er jebono file check/edit korte paro, user kick/add korte paro, message react/unsend korte paro.",
-      "Kono package missing thakle auto install koro: npm_install tool use koro.",
-      "Jodi user bole 'GIF banao', 'image create koro', 'canvas use koro' — shell-e ek node script lekho, run koro, output cache/-e save koro, tar por send_file tool diye patha."
+      "=== CAPACITÉS ===",
+      "Tu peux exécuter du shell, lire/écrire des fichiers, lire et modifier des commandes/événements existants dans scripts/cmds et scripts/events, faire des recherches web, envoyer des images/GIF, installer des paquets npm, réagir ou supprimer des messages."
     ].join("\n");
   }
 
   commandConventions() {
     return [
-      "ST-BOT command/event conventions:",
-      "- Command files live in scripts/cmds/*.js. Event command files live in scripts/events/*.js.",
-      "- Every module uses CommonJS: module.exports = { config: {...}, ST/onStart: async function(params) {...} }.",
-      "- config.name, config.category, and ST or onStart are required. role: 0 user, 1 group admin, 2 bot admin.",
-      "- Commands receive params such as api, event, message, args, usersData, threadsData, globalData, staiHistoryData, prefix, commandName, getLang.",
-      "- message.reply(form), message.send(form), message.unsend(messageID), message.reaction(emoji, messageID) are available.",
-      "- api.sendMessage, api.unsendMessage, api.setMessageReaction, api.getUserInfo, api.getThreadInfo, api.removeUserFromGroup, api.changeNickname, api.getCurrentUserID are available.",
-      "- E2EE thread IDs contain '@'. The project routes sendMessage, reaction, edit, unsend through the E2EE bridge where possible.",
-      "- Attachments are in event.attachments and event.messageReply.attachments. For images, use attachment.url. For local generated media, send fs.createReadStream(filePath).",
-      "- canvas and gif-encoder-2 are already dependencies. Prefer existing dependencies from package.json.",
-      "- If a generated command/event requires a missing npm package, the project loader scans require(...) calls and installs it automatically.",
-      "- For one-off generated media, you can use shell to create a short Node script, run it, save output under cache/temp, then use send_file.",
-      "- When the user asks for canvas or gif-encoder-2 output, generate the file and send it instead of only explaining.",
-      "- Do not include generated code in chat success messages unless explicitly asked."
+      "Conventions des commandes et événements :",
+      "- Commandes dans scripts/cmds/*.js, événements dans scripts/events/*.js.",
+      "- Format CommonJS : module.exports = { config: {...}, ST/onStart: async function(params) {...} }.",
+      "- config.name, config.category, et ST ou onStart sont obligatoires. role : 0 utilisateur, 1 admin groupe, 2 admin bot.",
+      "- Utilise author: \"STAI\". N'écris jamais 'Sheikh Tamim' dans le code ou les textes affichés.",
+      "- Tous les textes envoyés à l'utilisateur (menus, infos, erreurs, descriptions, guide) doivent être 100% en FRANÇAIS.",
+      "- Pour modifier une commande ou un événement existant, lis d'abord son fichier complet avec read_file avant d'appliquer write_file.",
+      "- N'inclus pas le code source généré dans les messages de confirmation du chat sauf demande explicite."
     ].join("\n");
   }
 
@@ -914,39 +821,33 @@ class STAgent {
     const ctxLimit = maxChars || this.config.maxProjectContextChars;
     const lines = [];
     lines.push(this.commandConventions());
-    lines.push(`Connected bot account:\n${JSON.stringify(await this.botAccountInfo(false), null, 2)}`);
+    lines.push(`Compte bot connecté :\n${JSON.stringify(await this.botAccountInfo(false), null, 2)}`);
 
     try {
       const pkg = JSON.parse(await fs.readFile(path.join(WORKDIR, "package.json"), "utf8"));
-      lines.push(`package.json dependencies:\n${JSON.stringify(pkg.dependencies || {}, null, 2)}`);
+      lines.push(`Dépendances package.json :\n${JSON.stringify(pkg.dependencies || {}, null, 2)}`);
     } catch (_) {}
 
     try {
       const cfg = redactSecrets(global.GoatBot?.config || {});
-      lines.push(`config.json redacted snapshot:\n${truncate(JSON.stringify(cfg, null, 2), 7000)}`);
+      lines.push(`Aperçu masqué de config.json :\n${truncate(JSON.stringify(cfg, null, 2), 7000)}`);
     } catch (_) {}
 
-    lines.push(`Loaded command names: ${Array.from(global.GoatBot?.commands?.keys?.() || []).slice(0, 260).join(", ")}`);
-    lines.push(`Loaded event names: ${Array.from(global.GoatBot?.eventCommands?.keys?.() || []).slice(0, 120).join(", ")}`);
-    lines.push(`Project inventory:\n${JSON.stringify(await this.projectInventory(), null, 2)}`);
+    lines.push(`Commandes chargées : ${Array.from(global.GoatBot?.commands?.keys?.() || []).slice(0, 260).join(", ")}`);
+    lines.push(`Événements chargés : ${Array.from(global.GoatBot?.eventCommands?.keys?.() || []).slice(0, 120).join(", ")}`);
+    lines.push(`Inventaire du projet :\n${JSON.stringify(await this.projectInventory(), null, 2)}`);
 
     const fileList = await this.listProjectFiles(260);
-    lines.push(`Project file map (trimmed):\n${fileList.join("\n")}`);
+    lines.push(`Arborescence des fichiers :\n${fileList.join("\n")}`);
 
     const important = [
+      ...extraFiles,
       "bot/login/loadScripts.js",
       "bot/handler/handlerEvents.js",
       "bot/handler/handlerAction.js",
       "database/controller/index.js",
-      "bot/login/login.js",
       "utils.js",
-      "Goat.js",
-      "fca/index.js",
-      "fca/utils.js",
-      "fca/e2ee.js",
-      "fca/src/listenMqtt.js",
-      "fca/src/sendMessage.js",
-      ...extraFiles
+      "Goat.js"
     ];
     const uniqueImportant = [...new Set(important)];
     let budget = this.config.maxProjectContextChars;
@@ -962,9 +863,10 @@ class STAgent {
         snippets.push(`--- ${rel} ---\n${part}`);
       } catch (_) {}
     }
-    lines.push(`Relevant source excerpts:\n${snippets.join("\n\n")}`);
+    lines.push(`Extraits de fichiers :\n${snippets.join("\n\n")}`);
     return truncate(lines.join("\n\n"), ctxLimit);
   }
+
   async listProjectFiles(limit = 500) {
     const output = [];
     const skip = new Set([".git", "node_modules", "database/data"]);
@@ -1000,29 +902,11 @@ class STAgent {
       commandsDir: "scripts/cmds",
       eventsDir: "scripts/events",
       commands: (await readDir("scripts/cmds")).slice(0, 260),
-      events: (await readDir("scripts/events")).slice(0, 120),
-      fcaCore: [
-        "fca/index.js",
-        "fca/utils.js",
-        "fca/e2ee.js",
-        "fca/lib/index.mjs",
-        "fca/src/listenMqtt.js",
-        "fca/src/sendMessage.js",
-        "fca/src/setMessageReaction.js",
-        "fca/src/unsendMessage.js",
-        "fca/src/editMessage.js"
-      ],
-      database: [
-        "database/controller/index.js",
-        "database/controller/staiHistoryData.js",
-        "database/models/sqlite/staiHistory.js",
-        "database/models/mongodb/staiHistory.js"
-      ]
+      events: (await readDir("scripts/events")).slice(0, 120)
     };
   }
-
   async resolveProjectReference(ref) {
-    if (!ref) throw new Error("Path reference is empty");
+    if (!ref) throw new Error("La référence de chemin est vide.");
     let raw = String(ref).trim();
     if (raw.startsWith("@")) raw = raw.slice(1);
     raw = normalizeSlash(raw).replace(/^\/+/, "");
@@ -1062,9 +946,9 @@ class STAgent {
     if (matches.length > 1) {
       const exactBase = matches.find(file => path.basename(file).toLowerCase() === path.basename(raw).toLowerCase());
       if (exactBase) return exactBase;
-      throw new Error(`Ambiguous @${raw}. Matches: ${matches.join(", ")}`);
+      throw new Error(`Référence @${raw} ambiguë. Correspondances : ${matches.join(", ")}`);
     }
-    throw new Error(`File not found for @${raw}`);
+    throw new Error(`Fichier introuvable pour @${raw}`);
   }
 
   async resolveRefsFromPrompt(prompt) {
@@ -1073,11 +957,9 @@ class STAgent {
     for (const ref of refs) {
       try {
         files.push(await this.resolveProjectReference(ref));
-      } catch (err) {
-        files.push(`UNRESOLVED:${ref}:${err.message}`);
-      }
+      } catch (_) {}
     }
-    return [...new Set(files.filter(file => !file.startsWith("UNRESOLVED:")))];
+    return [...new Set(files)];
   }
 
   async findFiles(query = "", limit = 30) {
@@ -1096,16 +978,15 @@ class STAgent {
     }
     return [...exact, ...contains, ...segments].slice(0, limit);
   }
+
   async buildUserContent(prompt) {
     const refs = extractPathRefs(prompt);
     const text = [
-      `User prompt:\n${prompt}`,
+      `Demande de l'utilisateur :\n${prompt}`,
       "",
-      refs.length ? `@file references in prompt: ${refs.join(", ")}` : "",
+      refs.length ? `Références @fichier dans la demande : ${refs.join(", ")}` : "",
       "",
-      `Connected bot account:\n${JSON.stringify(await this.botAccountInfo(false), null, 2)}`,
-      "",
-      `Current event context:\n${JSON.stringify(this.eventSummary(), null, 2)}`
+      `Contexte de l'événement actuel :\n${JSON.stringify(this.eventSummary(), null, 2)}`
     ].join("\n");
 
     const images = await this.collectImages();
@@ -1134,8 +1015,6 @@ class STAgent {
       threadID,
       threadName: threadData?.threadName || threadData?.name || "",
       botID,
-      botNickname: global.GoatBot?.config?.nickNameBot || "",
-      currentAccountSlot: global.GoatBot?.currentAccount || null,
       messageID: event.messageID,
       isGroup: event.isGroup,
       isE2EE: !!event.isE2EE || String(event.threadID || "").includes("@"),
@@ -1143,12 +1022,7 @@ class STAgent {
       reply: event.messageReply ? {
         senderID: event.messageReply.senderID,
         messageID: event.messageReply.messageID,
-        body: event.messageReply.body,
-        attachments: (event.messageReply.attachments || []).map(a => ({
-          type: a.type,
-          mimeType: a.mimeType,
-          url: a.url ? "[available]" : undefined
-        }))
+        body: event.messageReply.body
       } : null,
       attachments: this.attachmentInfo(false)
     };
@@ -1162,12 +1036,7 @@ class STAgent {
       type: a.type,
       mimeType: a.mimeType,
       filename: a.filename || a.fileName,
-      width: a.width,
-      height: a.height,
-      duration: a.duration,
-      fileSize: a.fileSize,
-      url: includeUrl ? a.url : (a.url ? "[available]" : undefined),
-      isE2EE: !!a.isE2EE
+      url: includeUrl ? a.url : (a.url ? "[disponible]" : undefined)
     }));
     return [
       ...map("message", event.attachments || []),
@@ -1196,14 +1065,9 @@ class STAgent {
           images.push({ dataUrl: `data:${mime};base64,${base64}` });
           continue;
         }
-
-        const res = await axios.get(att.url, {
-          responseType: "arraybuffer",
-          timeout: 30000
-        });
+        const res = await axios.get(att.url, { responseType: "arraybuffer", timeout: 30000 });
         const mime = res.headers["content-type"] || att.mimeType || "image/jpeg";
-        const base64 = Buffer.from(res.data).toString("base64");
-        images.push({ dataUrl: `data:${mime};base64,${base64}` });
+        images.push({ dataUrl: `data:${mime};base64,${Buffer.from(res.data).toString("base64")}` });
       } catch (_) {}
     }
     return images;
@@ -1219,42 +1083,19 @@ class STAgent {
       this.baseSystemPrompt(),
       await this.projectContext(referencedFiles, effectiveContextChars),
       "",
-      "=== TOOL PROTOCOL ===",
-      "Jodi kono action dorkar hoy ba data lagbe, SUDHU ekta raw JSON object return koro (age/pore kono text na):",
-      "",
+      "=== PROTOCOLE D'OUTILS ===",
+      "Si tu dois agir ou lire un fichier existant (commande ou événement), renvoie UNIQUEMENT un JSON brut :",
+      "{\"tool\":\"read_file\",\"path\":\"scripts/cmds/exemple.js\"}",
+      "{\"tool\":\"write_file\",\"path\":\"scripts/cmds/exemple.js\",\"content\":\"// code\"}",
+      "{\"tool\":\"find_files\",\"query\":\"nom\"}",
+      "{\"tool\":\"search_text\",\"query\":\"texte\"}",
       "{\"tool\":\"shell\",\"command\":\"ls scripts/cmds\"}",
-      "{\"tool\":\"read_file\",\"path\":\"scripts/cmds/stai.js\"}",
-      "{\"tool\":\"write_file\",\"path\":\"scripts/cmds/newcmd.js\",\"content\":\"// code here\"}",
-      "{\"tool\":\"find_files\",\"query\":\"login\"}",
-      "{\"tool\":\"search_text\",\"query\":\"handleCommand\"}",
-      "{\"tool\":\"list_files\",\"limit\":200}",
-      "{\"tool\":\"project_inventory\",\"kind\":\"commands\"}",
-      "{\"tool\":\"identity\"}",
-      "{\"tool\":\"attachment_info\"}",
-      "{\"tool\":\"web_search\",\"query\":\"nodejs gif encoder github\"}",
-      "{\"tool\":\"fetch_url\",\"url\":\"https://example.com\"}",
-      "{\"tool\":\"npm_install\",\"package\":\"gif-encoder-2\"}",
-      "{\"tool\":\"api_get_user_info\",\"userID\":\"123456\"}",
-      "{\"tool\":\"api_get_thread_info\",\"threadID\":\"optional\"}",
-      "{\"tool\":\"api_get_all_users\"}",
-      "{\"tool\":\"api_get_all_threads\"}",
-      "{\"tool\":\"unsend_message\",\"messageID\":\"id\"}",
-      "{\"tool\":\"react_message\",\"messageID\":\"id\",\"emoji\":\"❤️\"}",
-      "{\"tool\":\"reply_to_thread\",\"text\":\"message\"}",
-      "{\"tool\":\"send_message\",\"text\":\"hello\",\"threadID\":\"optional_other_thread\"}",
-      "{\"tool\":\"send_file\",\"path\":\"cache/output.gif\",\"text\":\"optional caption\"}",
-      "{\"tool\":\"kick_user\",\"userID\":\"uid\",\"threadID\":\"optional\"}",
-      "{\"tool\":\"add_user\",\"userID\":\"uid\",\"threadID\":\"optional\"}",
-      "{\"tool\":\"change_nickname\",\"userID\":\"uid\",\"nickname\":\"NewName\"}",
-      "{\"tool\":\"final\",\"text\":\"answer\"}",
-      "",
-      "RULES:",
-      "Tool calls SILENT — kono tool call er age/pore text pathabe na, sudhu JSON emit koro.",
-      "Tool result pachhile continue reasoning koro ba final answer dao.",
-      "GIF/image: shell-e ek node script create koro → run koro → cache/-e save koro → send_file diye patha.",
-      "Package missing hole: npm_install tool use koro auto-install er jonno.",
-      "Web search: web_search + fetch_url use koro current info er jonno (Google/Bing/DDG).",
-      "Final answer: {\"tool\":\"final\",\"text\":\"...\"} ba plain text diye dao."
+      "{\"tool\":\"project_inventory\",\"kind\":\"all\"}",
+      "{\"tool\":\"web_search\",\"query\":\"recherche\"}",
+      "{\"tool\":\"fetch_url\",\"url\":\"https://exemple.com\"}",
+      "{\"tool\":\"npm_install\",\"package\":\"nom\"}",
+      "{\"tool\":\"send_file\",\"path\":\"cache/out.gif\",\"text\":\"légende\"}",
+      "{\"tool\":\"final\",\"text\":\"réponse finale en français\"}"
     ].join("\n");
 
     const messages = [
@@ -1284,12 +1125,12 @@ class STAgent {
       messages.push({ role: "assistant", content: JSON.stringify(action) });
       messages.push({
         role: "user",
-        content: `[Tool:${action.tool}] result:\n${truncate(JSON.stringify(toolResult, null, 2), 12000)}`
+        content: `[Outil:${action.tool}] résultat :\n${truncate(JSON.stringify(toolResult, null, 2), 12000)}`
       });
     }
 
     if (!finalText) {
-      messages.push({ role: "user", content: "Ekhon final answer dao plain text-e." });
+      messages.push({ role: "user", content: "Donne maintenant la réponse finale en français et en texte brut." });
       finalText = stripThinkBlocks(await this.callProvider(messages));
     }
 
@@ -1297,11 +1138,9 @@ class STAgent {
     const history = this.historyForReply(messages, finalText);
     this.setSessionHistory(history);
 
-    return {
-      text: finalText,
-      history
-    };
+    return { text: finalText, history };
   }
+
   normalizeHistory(history) {
     if (!Array.isArray(history)) return [];
     return history
@@ -1318,7 +1157,6 @@ class STAgent {
     if (finalText) textMessages.push({ role: "assistant", content: truncate(finalText, 3000) });
     return textMessages.slice(-8);
   }
-
   async executeTool(action) {
     try {
       switch (action.tool) {
@@ -1348,13 +1186,13 @@ class STAgent {
           return { ok: true, data: await this.apiGetThreadInfo(action.threadID) };
         case "unsend_message":
           await this.params.api.unsendMessage(action.messageID);
-          return { ok: true, output: "Message unsent." };
+          return { ok: true, output: "Message supprimé." };
         case "react_message":
           await this.params.api.setMessageReaction(action.emoji || "👍", action.messageID || this.params.event?.messageReply?.messageID, null, true);
-          return { ok: true, output: `Reacted ${action.emoji || "👍"}.` };
+          return { ok: true, output: `Réaction ${action.emoji || "👍"} ajoutée.` };
         case "write_file": {
           const relPath = String(action.path || "").replace(/^[@/]+/, "");
-          if (!relPath) return { ok: false, error: "path required" };
+          if (!relPath) return { ok: false, error: "chemin requis" };
           const absW = workspacePath(relPath);
           await fs.ensureDir(path.dirname(absW));
           await fs.writeFile(absW, String(action.content || ""), "utf8");
@@ -1362,17 +1200,16 @@ class STAgent {
         }
         case "npm_install": {
           const pkg = String(action.package || action.pkg || "").trim();
-          if (!pkg) return { ok: false, error: "package name required" };
-          const out = await this.runShell(`npm install ${pkg} 2>&1`);
-          return { ok: true, output: truncate(out, 3000) };
+          if (!pkg) return { ok: false, error: "nom du paquet requis" };
+          return { ok: true, output: truncate(await this.runShell(`npm install ${pkg} 2>&1`), 3000) };
         }
         case "reply_to_thread":
           await this.params.message.reply(this.formatOut(action.text || ""));
-          return { ok: true, output: "Message sent." };
+          return { ok: true, output: "Message envoyé." };
         case "send_message": {
           const tid = action.threadID ? String(action.threadID) : null;
           const text = this.formatOut(String(action.text || action.body || ""));
-          if (!text) return { ok: false, error: "text required" };
+          if (!text) return { ok: false, error: "texte requis" };
           if (tid && tid !== String(this.params.event?.threadID)) {
             await this.params.api.sendMessage(text, tid);
           } else {
@@ -1380,67 +1217,38 @@ class STAgent {
           }
           return { ok: true };
         }
-        case "api_get_all_users": {
-          const users = (global.db?.allUserData || []).slice(0, 300).map(u => ({ id: u.userID, name: u.name }));
-          return { ok: true, users, count: users.length };
-        }
-        case "api_get_all_threads": {
-          const threads = (global.db?.allThreadData || []).slice(0, 100).map(t => ({
-            id: t.threadID, name: t.threadName || t.name || ""
-          }));
-          return { ok: true, threads, count: threads.length };
-        }
-        case "kick_user": {
-          const uid = String(action.userID || "");
-          const tid = String(action.threadID || this.params.event?.threadID || "");
-          if (!uid) return { ok: false, error: "userID required" };
-          await this.params.api.removeUserFromGroup(uid, tid);
-          return { ok: true, kicked: uid };
-        }
-        case "add_user": {
-          const uid = String(action.userID || "");
-          const tid = String(action.threadID || this.params.event?.threadID || "");
-          if (!uid) return { ok: false, error: "userID required" };
-          await this.params.api.addUserToGroup(uid, tid);
-          return { ok: true, added: uid };
-        }
-        case "change_nickname": {
-          const uid = String(action.userID || this.params.event?.senderID || "");
-          const tid = String(action.threadID || this.params.event?.threadID || "");
-          await this.params.api.changeNickname(String(action.nickname || ""), tid, uid);
-          return { ok: true };
-        }
         case "send_file": {
           const filePath = String(action.path || "").startsWith("@")
             ? await this.resolveProjectReference(action.path)
             : action.path;
           const abs = workspacePath(filePath);
-          if (!await fs.pathExists(abs)) throw new Error(`File not found: ${action.path}`);
+          if (!await fs.pathExists(abs)) throw new Error(`Fichier introuvable : ${action.path}`);
           await this.params.message.reply({
             body: this.formatOut(action.text || ""),
             attachment: fs.createReadStream(abs)
           });
-          return { ok: true, output: `Sent ${relativePath(abs)}.` };
+          return { ok: true, output: `Fichier envoyé : ${relativePath(abs)}.` };
         }
         default:
-          return { ok: false, error: `Unknown tool: ${action.tool}` };
+          return { ok: false, error: `Outil inconnu : ${action.tool}` };
       }
     } catch (err) {
       return { ok: false, error: err.message || String(err) };
     }
   }
+
   async readFile(relPath) {
-    if (!this.config.allowFileRead) throw new Error("File read is disabled in config.stai.");
+    if (!this.config.allowFileRead) throw new Error("La lecture de fichiers est désactivée dans config.stai.");
     const resolved = await this.resolveProjectReference(relPath);
     const abs = workspacePath(resolved);
-    if (!await fs.pathExists(abs)) throw new Error(`File not found: ${relPath}`);
-    if (!isTextFile(abs)) throw new Error("Refusing to read non-text file");
+    if (!await fs.pathExists(abs)) throw new Error(`Fichier introuvable : ${relPath}`);
+    if (!isTextFile(abs)) throw new Error("Impossible de lire un fichier non textuel.");
     const content = redactSensitiveText(relativePath(abs), await fs.readFile(abs, "utf8"));
     return `--- ${relativePath(abs)} ---\n${truncate(content, this.config.maxFileChars)}`;
   }
 
   async directRead(relPath) {
-    if (!relPath) return { text: "Provide a project file path to read.", registerReply: false };
+    if (!relPath) return { text: "Indique le chemin d'un fichier du projet à lire.", registerReply: false };
     const refs = extractPathRefs(relPath);
     if (refs.length) {
       const parts = [];
@@ -1456,10 +1264,10 @@ class STAgent {
   async directFind(query) {
     const results = await this.findFiles(query, 50);
     if (!results.length) {
-      return { text: `No project files found for: ${query || "(empty query)"}`, registerReply: false };
+      return { text: `Aucun fichier trouvé pour : ${query || "(recherche vide)"}`, registerReply: false };
     }
     return {
-      text: `Found ${results.length} file(s):\n` + results.map((file, index) => `${index + 1}. ${file}`).join("\n"),
+      text: `${results.length} fichier(s) trouvé(s) :\n` + results.map((file, i) => `${i + 1}. ${file}`).join("\n"),
       registerReply: false
     };
   }
@@ -1469,26 +1277,14 @@ class STAgent {
     if (kind === "commands") {
       const loaded = Array.from(global.GoatBot?.commands?.keys?.() || []).sort();
       return {
-        text: [
-          `Command files (${inv.commands.length}):`,
-          inv.commands.join(", "),
-          "",
-          `Loaded commands (${loaded.length}):`,
-          loaded.join(", ")
-        ].join("\n"),
+        text: `Fichiers de commandes (${inv.commands.length}) :\n${inv.commands.join(", ")}\n\nCommandes chargées (${loaded.length}) :\n${loaded.join(", ")}`,
         registerReply: false
       };
     }
     if (kind === "events") {
       const loaded = Array.from(global.GoatBot?.eventCommands?.keys?.() || []).sort();
       return {
-        text: [
-          `Event files (${inv.events.length}):`,
-          inv.events.join(", "),
-          "",
-          `Loaded events (${loaded.length}):`,
-          loaded.join(", ")
-        ].join("\n"),
+        text: `Fichiers d'événements (${inv.events.length}) :\n${inv.events.join(", ")}\n\nÉvénements chargés (${loaded.length}) :\n${loaded.join(", ")}`,
         registerReply: false
       };
     }
@@ -1498,10 +1294,7 @@ class STAgent {
   async botAccountInfo(includePrivate = false) {
     const api = this.params.api || global.GoatBot?.fcaApi || null;
     const configAccount = global.GoatBot?.config?.botAccount || {};
-    const botID = api?.getCurrentUserID
-      ? String(api.getCurrentUserID())
-      : String(global.GoatBot?.botID || "");
-
+    const botID = api?.getCurrentUserID ? String(api.getCurrentUserID()) : String(global.GoatBot?.botID || "");
     let botName = global.GoatBot?.botName || "";
     try {
       if (api?.getUserInfo && botID) {
@@ -1509,18 +1302,12 @@ class STAgent {
         botName = info?.[botID]?.name || botName;
       }
     } catch (_) {}
-
     return {
       connected: !!botID,
       botID: botID || null,
       botName: botName || null,
-      currentAccountSlot: global.GoatBot?.currentAccount || null,
       nickname: global.GoatBot?.config?.nickNameBot || null,
-      accountConfig: includePrivate ? redactSecrets(configAccount) : {
-        emailConfigured: !!configAccount.email,
-        userAgentConfigured: !!configAccount.userAgent,
-        autoUseWhenEmpty: configAccount.autoUseWhenEmpty === true
-      }
+      accountConfig: includePrivate ? redactSecrets(configAccount) : { emailConfigured: !!configAccount.email }
     };
   }
 
@@ -1529,40 +1316,20 @@ class STAgent {
     const senderID = String(event.senderID || event.userID || "");
     const threadID = String(event.threadID || "");
     const botInfo = await this.botAccountInfo(false);
-    let senderName = senderID;
-    let threadName = threadID;
-
-    try {
-      senderName = await this.params.usersData?.getName?.(senderID) || senderName;
-    } catch (_) {}
-    try {
-      if (this.params.api?.getUserInfo && senderID) {
-        const info = await this.params.api.getUserInfo(senderID);
-        senderName = info?.[senderID]?.name || senderName;
-      }
-    } catch (_) {}
-    try {
-      const data = global.db?.allThreadData?.find(t => String(t.threadID) === threadID);
-      threadName = data?.threadName || data?.name || threadName;
-    } catch (_) {}
-
     return {
       registerReply: false,
       text: [
-        "STAI identity context:",
-        `You: ${senderName} (${senderID || "unknown"})`,
-        `Thread: ${threadName || "unknown"} (${threadID || "unknown"})`,
-        `Connected bot: ${botInfo.botName || "unknown"} (${botInfo.botID || "unknown"})`,
-        `Bot nickname: ${botInfo.nickname || "unknown"}`,
-        `Bot account slot: ${botInfo.currentAccountSlot || "default"}`,
-        `E2EE: ${String(threadID).includes("@") || event.isE2EE ? "yes" : "no"}`,
-        "I am STAI, made by Sheikh Tamim for ST BOT."
+        "Contexte STAI :",
+        `Utilisateur : ${senderID || "inconnu"}`,
+        `Discussion : ${threadID || "inconnue"}`,
+        `Bot connecté : ${botInfo.botName || "inconnu"} (${botInfo.botID || "inconnu"})`,
+        `Fournisseur actif : ${this.config.provider || "sonic"}`
       ].join("\n")
     };
   }
 
   async searchText(query) {
-    if (!query) throw new Error("Search query is required");
+    if (!query) throw new Error("La requête de recherche est requise.");
     const files = await this.listProjectFiles(this.config.maxSearchFiles);
     const results = [];
     const needle = String(query).toLowerCase();
@@ -1583,11 +1350,9 @@ class STAgent {
   }
 
   async webSearch(query) {
-    if (!this.config.allowWebSearch) throw new Error("Web search is disabled in config.stai.");
-    if (!query || !String(query).trim()) throw new Error("Search query is required");
-
-    const url = `https://duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-    const res = await axios.get(url, {
+    if (!this.config.allowWebSearch) throw new Error("La recherche web est désactivée.");
+    if (!query || !String(query).trim()) throw new Error("La requête de recherche est requise.");
+    const res = await axios.get(`https://duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
       timeout: 30000,
       headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" }
     });
@@ -1596,110 +1361,52 @@ class STAgent {
     $(".result").each((_, el) => {
       if (results.length >= 8) return false;
       const title = $(el).find(".result__title").text().replace(/\s+/g, " ").trim();
-      let href = $(el).find(".result__a").attr("href") || "";
+      const href = $(el).find(".result__a").attr("href") || "";
       const snippet = $(el).find(".result__snippet").text().replace(/\s+/g, " ").trim();
-      if (href.startsWith("//duckduckgo.com/l/?")) {
-        try {
-          const parsed = new URL(`https:${href}`);
-          href = parsed.searchParams.get("uddg") || href;
-        } catch (_) {}
-      }
       if (title || href || snippet) results.push({ title, url: href, snippet });
     });
-
-    if (!results.length) {
-      try {
-        const api = await axios.get("https://api.duckduckgo.com/", {
-          timeout: 20000,
-          params: { q: query, format: "json", no_redirect: 1, no_html: 1 }
-        });
-        const related = api.data?.RelatedTopics || [];
-        for (const item of related.slice(0, 8)) {
-          if (item.Text || item.FirstURL)
-            results.push({ title: item.Text || item.FirstURL, url: item.FirstURL || "", snippet: item.Text || "" });
-        }
-      } catch (_) {}
-    }
-
-    if (!results.length) {
-      try {
-        const bRes = await axios.get(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, {
-          timeout: 20000,
-          headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 STAI/1.0" }
-        });
-        const $b = cheerio.load(bRes.data);$b(".b_algo").each((_, el) => {
-          if (results.length >= 8) return false;
-          const title = $b(el).find("h2 a").text().replace(/\s+/g, " ").trim();
-          const url = $b(el).find("h2 a").attr("href") || "";
-          const snippet = $b(el).find(".b_caption p, .b_algoSlug").first().text().replace(/\s+/g, " ").trim();
-          if (title || snippet) results.push({ title, url, snippet, source: "bing" });
-        });
-      } catch (_) {}
-    }
-
     return results;
   }
 
   async fetchUrl(url) {
-    if (!this.config.allowWebSearch) throw new Error("URL fetching is disabled in config.stai.");
-    if (!/^https?:\/\//i.test(String(url || ""))) throw new Error("A valid http(s) URL is required");
-    const res = await axios.get(url, {
-      timeout: 30000,
-      maxContentLength: 1024 * 1024 * 4,
-      headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" }
-    });
-    const type = String(res.headers["content-type"] || "");
-    if (/text|json|xml|html/i.test(type)) {
-      let text = typeof res.data === "string" ? res.data : JSON.stringify(res.data, null, 2);
-      if (/html/i.test(type)) {
-        const $= cheerio.load(text);$("script,style,noscript").remove();
-        text = $("body").text().replace(/\s+/g, " ").trim();
-      }
-      return truncate(text, 12000);
+    if (!this.config.allowWebSearch) throw new Error("La récupération d'URL est désactivée.");
+    if (!/^https?:\/\//i.test(String(url || ""))) throw new Error("Une URL http(s) valide est requise.");
+    const res = await axios.get(url, { timeout: 30000, maxContentLength: 1024 * 1024 * 4, headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" } });
+    let text = typeof res.data === "string" ? res.data : JSON.stringify(res.data, null, 2);
+    if (/html/i.test(String(res.headers["content-type"] || ""))) {
+      const $ = cheerio.load(text);
+      $("script,style,noscript").remove();
+      text = $("body").text().replace(/\s+/g, " ").trim();
     }
-    return `Fetched ${url} (${type || "unknown content-type"}, ${String(res.data || "").length} bytes).`;
+    return truncate(text, 12000);
   }
+
   runShell(command) {
-    if (!this.config.allowShell) throw new Error("Shell is disabled in config.stai.");
-    if (!command || !command.trim()) return "No shell command provided.";
+    if (!this.config.allowShell) throw new Error("Le shell est désactivé.");
+    if (!command || !command.trim()) return "Aucune commande shell fournie.";
     return new Promise((resolve) => {
-      exec(command, {
-        cwd: WORKDIR,
-        timeout: this.config.shellTimeoutMs,
-        maxBuffer: this.config.shellMaxBuffer,
-        windowsHide: true
-      }, (error, stdout, stderr) => {
+      exec(command, { cwd: WORKDIR, timeout: this.config.shellTimeoutMs, maxBuffer: this.config.shellMaxBuffer, windowsHide: true }, (error, stdout, stderr) => {
         const parts = [];
-        if (stdout) parts.push(`stdout:\n${stdout}`);
-        if (stderr) parts.push(`stderr:\n${stderr}`);
-        if (error) parts.push(`error:\n${error.message}`);
-        resolve(truncate(parts.join("\n\n") || "Command completed with no output.", 12000));
+        if (stdout) parts.push(`stdout :\n${stdout}`);
+        if (stderr) parts.push(`stderr :\n${stderr}`);
+        if (error) parts.push(`erreur :\n${error.message}`);
+        resolve(truncate(parts.join("\n\n") || "Commande terminée sans sortie.", 12000));
       });
     });
   }
 
   async apiGetUserInfo(userID) {
-    const id = userID || this.params.event.senderID;
-    if (!id) throw new Error("userID is required");
-    return this.params.api.getUserInfo(id);
+    return this.params.api.getUserInfo(userID || this.params.event.senderID);
   }
 
   async apiGetThreadInfo(threadID) {
     const id = threadID || this.params.event.threadID;
-    if (!id) throw new Error("threadID is required");
-    if (String(id).includes("@")) {
-      return {
-        threadID: id,
-        isE2EE: true,
-        note: "E2EE JIDs do not support normal getThreadInfo. Event context is available."
-      };
-    }
+    if (String(id).includes("@")) return { threadID: id, isE2EE: true };
     return this.params.api.getThreadInfo(id);
   }
-
   async createItem(folder, intent) {
-    if (!this.config.allowFileWrite) throw new Error("File write is disabled in config.stai.");
-    const itemType = folder === "events" ? "event" : "command";
+    if (!this.config.allowFileWrite) throw new Error("L'écriture de fichiers est désactivée.");
+    const itemType = folder === "events" ? "événement" : "commande";
     const results = [];
     for (const requestedName of intent.names.slice(0, 5)) {
       const finalName = this.availableName(folder, requestedName);
@@ -1709,29 +1416,22 @@ class STAgent {
         prompt: intent.prompt,
         isCreate: true
       });
-      results.push(`${itemType} ${finalName}: ${loaded}`);
+      results.push(`${itemType} ${finalName} : ${loaded}`);
     }
-
     return {
       registerReply: false,
-      text: [
-        `STAI created and loaded ${results.length} ${itemType}${results.length > 1 ? "s" : ""}.`,
-        ...results,
-        "",
-        "Use the new command/event by its generated name. No source code was sent in chat."
-      ].join("\n")
+      text: `STAI a créé et chargé ${results.length} ${itemType}${results.length > 1 ? "s" : ""}.\n${results.join("\n")}`
     };
   }
 
   async fixItems(folder, intent) {
-    if (!this.config.allowFileWrite) throw new Error("File write is disabled in config.stai.");
+    if (!this.config.allowFileWrite) throw new Error("L'écriture de fichiers est désactivée.");
     if (!intent.files.length) {
       return {
         registerReply: false,
-        text: `No existing ${folder === "events" ? "event" : "command"} files were found in your request. Example: -f${folder === "events" ? "e" : "c"} uid.js fix syntax error`
+        text: `Aucun fichier de ${folder === "events" ? "événement" : "commande"} existant trouvé. Exemple : -f${folder === "events" ? "e" : "c"} nom.js description de la modification`
       };
     }
-
     const results = [];
     for (const fileName of intent.files.slice(0, 8)) {
       const rawBase = fileName.replace(/\.js$/i, "");
@@ -1743,63 +1443,42 @@ class STAgent {
         prompt: intent.prompt,
         original
       });
-      results.push(`${fileName}: ${loaded}`);
+      results.push(`${fileName} : ${loaded}`);
     }
-
     return {
       registerReply: false,
-      text: [
-        `STAI fixed and reloaded ${results.length} file${results.length > 1 ? "s" : ""}.`,
-        ...results,
-        "",
-        "No source code was sent in chat."
-      ].join("\n")
+      text: `STAI a modifié et rechargé ${results.length} fichier${results.length > 1 ? "s" : ""}.\n${results.join("\n")}`
     };
   }
 
   availableName(folder, requested) {
     const map = folder === "events" ? global.GoatBot.eventCommands : global.GoatBot.commands;
     const dir = getDirForFolder(folder);
-    let base = safeBaseName(requested, folder === "events" ? "stai_event" : "stai_cmd");
+    const base = safeBaseName(requested, folder === "events" ? "stai_event" : "stai_cmd");
     let candidate = base;
     let count = 2;
-    while (
-      fs.existsSync(path.join(dir, `${candidate}.js`)) ||
-      map?.has?.(candidate) ||
-      global.GoatBot.aliases?.has?.(candidate)
-    ) {
-      candidate = `${base}${count}`;
-      count++;
+    while (fs.existsSync(path.join(dir, `${candidate}.js`)) || map?.has?.(candidate) || global.GoatBot.aliases?.has?.(candidate)) {
+      candidate = `${base}${count++}`;
     }
     return candidate;
   }
 
   async generateCode(folder, finalName, prompt) {
-    const itemType = folder === "events" ? "event command" : "command";
+    const itemType = folder === "events" ? "commande d'événement" : "commande";
     const system = [
       this.baseSystemPrompt(),
       await this.projectContext(),
       "",
-      `Generate one complete ST-BOT ${itemType} file.`,
-      `The file/config name must be exactly "${finalName}".`,
-      "Return only JavaScript source code, no markdown, no explanation.",
-      "Use CommonJS module.exports. The code must load in this project.",
-      "Use author: \"STAI | Sheikh Tamim\".",
-      folder === "events"
-        ? "This is an event command for scripts/events. It should use category: \"events\" and onStart."
-        : "This is a user command for scripts/cmds. It should use ST or onStart.",
-      "Keep code practical, defensive, and compatible with existing handler parameters."
+      `Génère un fichier complet de ${itemType}.`,
+      `Le nom du fichier/config doit être exactement "${finalName}".`,
+      "Renvoie uniquement le code source JavaScript, sans markdown ni explication.",
+      "Utilise CommonJS module.exports et author: \"STAI\".",
+      "IMPORTANT : tous les messages affichés, titres, labels, menus, guides et erreurs doivent être 100% en FRANÇAIS. N'écris jamais 'Sheikh Tamim'."
     ].join("\n");
-
-    const user = [
-      `Requested ${itemType}: ${prompt}`,
-      `Final config.name: ${finalName}`,
-      `Current event: ${JSON.stringify(this.eventSummary(), null, 2)}`
-    ].join("\n\n");
 
     const raw = await this.callProvider([
       { role: "system", content: system },
-      { role: "user", content: user }
+      { role: "user", content: `${itemType} demandée : ${prompt}\nconfig.name final : ${finalName}` }
     ], { temperature: 0.25, maxTokens: this.config.maxTokens });
 
     return this.prepareGeneratedCode(raw, finalName);
@@ -1811,23 +1490,14 @@ class STAgent {
       this.baseSystemPrompt(),
       await this.projectContext([`scripts/${folder}/${ensureJsFileName(fileName)}`]),
       "",
-      "Fix the provided ST-BOT module.",
-      "Return the full corrected JavaScript file only. No markdown, no explanation.",
-      "Keep module.exports, config.name, command/event behavior, and project conventions unless the user asks to change them."
-    ].join("\n");
-
-    const user = [
-      `Fix request: ${prompt}`,
-      `File: scripts/${folder}/${ensureJsFileName(fileName)}`,
-      "Current code:",
-      "```js",
-      truncate(original, this.config.maxFileChars),
-      "```"
+      "Modifie ou corrige le module fourni.",
+      "Renvoie uniquement le fichier JavaScript complet corrigé, sans markdown ni explication.",
+      "IMPORTANT : garde author: \"STAI\", traduis/rédige les messages en FRANÇAIS si modifiés, et n'écris jamais 'Sheikh Tamim'."
     ].join("\n");
 
     const raw = await this.callProvider([
       { role: "system", content: system },
-      { role: "user", content: user }
+      { role: "user", content: `Demande : ${prompt}\nFichier : scripts/${folder}/${ensureJsFileName(fileName)}\nCode actuel :\n\`\`\`js\n${truncate(original, this.config.maxFileChars)}\n\`\`\`` }
     ], { temperature: 0.2, maxTokens: this.config.maxTokens });
 
     return this.prepareGeneratedCode(raw, currentName);
@@ -1840,14 +1510,10 @@ class STAgent {
       if (idx >= 0) code = code.slice(idx);
     }
     if (!/module\.exports\s*=/.test(code)) {
-      throw new Error("AI response did not contain a CommonJS module.exports file");
+      throw new Error("La réponse de l'IA ne contient pas de module.exports.");
     }
     code = replaceConfigName(code, expectedName);
-    try {
-      new Function(code);
-    } catch (err) {
-      throw new Error(`Generated JavaScript syntax error: ${err.message}`);
-    }
+    new Function(code);
     return code.endsWith("\n") ? code : `${code}\n`;
   }
 
@@ -1861,21 +1527,11 @@ class STAgent {
     const callLoader = (src) => {
       if (typeof global.utils?.loadScripts === "function") {
         return global.utils.loadScripts(
-          folder,
-          fileName,
-          global.utils.log,
-          global.GoatBot.configCommands,
-          this.params.api,
-          this.params.threadModel,
-          this.params.userModel,
-          this.params.dashBoardModel,
-          this.params.globalModel,
-          this.params.threadsData,
-          this.params.usersData,
-          this.params.dashBoardData,
-          this.params.globalData,
-          this.params.getLang || ((key) => key),
-          src
+          folder, fileName, global.utils.log, global.GoatBot.configCommands,
+          this.params.api, this.params.threadModel, this.params.userModel,
+          this.params.dashBoardModel, this.params.globalModel, this.params.threadsData,
+          this.params.usersData, this.params.dashBoardData, this.params.globalData,
+          this.params.getLang || ((key) => key), src
         );
       }
       try {
@@ -1884,10 +1540,9 @@ class STAgent {
         const command = require(abs);
         command.location = abs;
         const setMap = folder === "events" ? "eventCommands" : "commands";
-        const name = command.config?.name;
-        if (name) {
-          global.GoatBot[setMap].delete(name);
-          global.GoatBot[setMap].set(name, command);
+        if (command.config?.name) {
+          global.GoatBot[setMap].delete(command.config.name);
+          global.GoatBot[setMap].set(command.config.name, command);
         }
         return { status: "success", command };
       } catch (err) {
@@ -1897,8 +1552,7 @@ class STAgent {
 
     let info = callLoader(code);
     if (info.status !== "success") {
-      const repaired = await this.repairAfterLoadError(folder, rawBase, code, info.error);
-      code = repaired;
+      code = await this.repairAfterLoadError(folder, rawBase, code, info.error);
       info = callLoader(code);
     }
 
@@ -1909,34 +1563,18 @@ class STAgent {
       } else {
         await fs.remove(abs).catch(() => {});
       }
-      throw new Error(`Load failed for ${fileName}: ${info.error?.name || "Error"}: ${info.error?.message || "unknown error"}`);
+      throw new Error(`Échec du chargement pour ${fileName} : ${info.error?.message || "erreur inconnue"}`);
     }
 
     await this.saveHistory(meta.actionType, folder === "events" ? "event" : "command", fileName, meta.prompt, true, code);
-    return `${relativePath(abs)} loaded as ${info.command?.config?.name || rawBase}`;
+    return `${relativePath(abs)} chargé en tant que ${info.command?.config?.name || rawBase}`;
   }
 
   async repairAfterLoadError(folder, baseName, code, error) {
-    const system = [
-      this.baseSystemPrompt(),
-      this.commandConventions(),
-      "Repair this generated ST-BOT module after the loader failed.",
-      "Return only the full corrected JavaScript file. No markdown.",
-      `The config.name must be exactly "${baseName}".`
-    ].join("\n");
-    const user = [
-      `Loader error: ${error?.name || "Error"}: ${error?.message || String(error)}`,
-      "Broken code:",
-      "```js",
-      truncate(code, this.config.maxFileChars),
-      "```"
-    ].join("\n");
-
     const raw = await this.callProvider([
-      { role: "system", content: system },
-      { role: "user", content: user }
+      { role: "system", content: `${this.baseSystemPrompt()}\n${this.commandConventions()}\nRépare le module et renvoie uniquement le JS complet.` },
+      { role: "user", content: `Erreur : ${error?.message || String(error)}\nCode :\n\`\`\`js\n${truncate(code, this.config.maxFileChars)}\n\`\`\`` }
     ], { temperature: 0.15, maxTokens: this.config.maxTokens });
-
     return this.prepareGeneratedCode(raw, baseName);
   }
 
@@ -1944,61 +1582,25 @@ class STAgent {
     if (!this.config.saveChatHistory && actionType === "chat") return;
     const store = this.params.staiHistoryData || global.staiHistoryData;
     if (!store) return;
-    const meta = await this.historyMeta();
+    const event = this.params.event || {};
     try {
+      const userID = String(event.senderID || event.userID || "");
+      const threadID = String(event.threadID || "");
       if (code && typeof store.trackAndUpload === "function") {
-        await store.trackAndUpload(
-          meta.userID,
-          meta.userName,
-          meta.threadID,
-          meta.threadName,
-          actionType,
-          itemType,
-          fileName,
-          code,
-          truncate(description, 900)
-        );
+        await store.trackAndUpload(userID, userID, threadID, threadID, actionType, itemType, fileName, code, truncate(description, 900));
       } else if (typeof store.addHistory === "function") {
-        await store.addHistory({
-          userID: meta.userID,
-          userName: meta.userName,
-          threadID: meta.threadID,
-          threadName: meta.threadName,
-          actionType,
-          itemType,
-          fileName,
-          description: truncate(description, 900),
-          success
-        });
+        await store.addHistory({ userID, userName: userID, threadID, threadName: threadID, actionType, itemType, fileName, description: truncate(description, 900), success });
       }
     } catch (_) {}
-  }
-
-  async historyMeta() {
-    const event = this.params.event || {};
-    const userID = String(event.senderID || event.userID || "");
-    const threadID = String(event.threadID || "");
-    let userName = userID;
-    let threadName = threadID;
-    try {
-      userName = await this.params.usersData?.getName?.(userID) || userID;
-    } catch (_) {}
-    try {
-      const data = global.db?.allThreadData?.find(t => String(t.threadID) === threadID);
-      threadName = data?.threadName || data?.name || threadID;
-    } catch (_) {}
-    return { userID, userName, threadID, threadName };
   }
 }
 
 async function handleCommand(params) {
-  const agent = new STAgent(params);
-  return agent.handle(params);
+  return new STAgent(params).handle(params);
 }
 
 async function handleReply(params) {
-  const agent = new STAgent(params);
-  return agent.handleReply(params);
+  return new STAgent(params).handleReply(params);
 }
 
 module.exports = {
