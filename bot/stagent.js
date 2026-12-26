@@ -14,6 +14,8 @@ const SONIC_DEFAULT_URL = "https://sonic-gpt.vercel.app/v1/chat/completions";
 const SONIC_DEFAULT_MODEL = "sonicgpt-1";
 const SONIC_DEFAULT_KEY = "hg-sonic-_vayWAGjhXzWscAgqXriT8nhm74HBPq30px0hUoEm_c";
 
+const INSTALL_EMOJIS = new Set(["👍", "✅", "❤️", "❤", "🔥", "👌"]);
+
 const SCRIPT_MAP = {
   a: "ᥲ", b: "ᖯ", c: "ᥴ", d: "ᑯ", e: "ᥱ", f: "𝖿", g: "ɠ", h: "һ", i: "і",
   j: "ȷ", k: "ƙ", l: "ᥣ", m: "m", n: "ᥒ", o: "᥆", p: "⍴", q: "q", r: "r",
@@ -157,6 +159,7 @@ function extractReactionEmoji(text) {
   if (/\b(colère|colere|énervé|angry)\b/i.test(cleaned)) return "😡";
   return "👍";
 }
+
 function stripCodeFence(text) {
   text = String(text || "").trim();
   const fence = text.match(/```(?:javascript|js)?\s*([\s\S]*?)```/i);
@@ -171,7 +174,6 @@ function isTextFile(filePath) {
     ".html", ".yml", ".yaml", ".nix", ".env", ".ts", ".tsx", ".jsx"
   ].includes(ext);
 }
-
 function safeBaseName(name, fallback = "stai_item") {
   let base = String(name || "")
     .replace(/\.js$/i, "")
@@ -180,7 +182,91 @@ function safeBaseName(name, fallback = "stai_item") {
     .replace(/^_+|_+$/g, "")
     .slice(0, 16);
   if (!base) base = fallback;
-  if (/^\d/.test(base)) base = `st${base}`; return base; }  function slugFromPrompt(prompt, fallback) { const stop = new Set([ "fais", "faire", "cree", "creer", "construis", "ajoute", "ajouter", "nouveau", "nouvelle", "commande", "cmd", "evenement", "event", "pour", "avec", "utilise", "utiliser", "un", "une", "le", "la", "les", "de", "du", "des", "dans", "sur", "mon", "ma", "mes", "qui", "que", "ce", "cette", "bot", "utilisateur", "groupe", "chat", "message", "msg", "reponds", "envoie", "envoyer", "affiche", "afficher", "montre", "montrer", "retourne", "verifie" ]); const words = String(prompt \vert{}\vert{} "") .toLowerCase() .match(/[a-z0-9]+/g); const useful = (words \vert{}\vert{} []).filter(w => w.length > 2 && !stop.has(w)).slice(0, 2); return safeBaseName(useful.join("_") \vert{}\vert{} fallback \vert{}\vert{} "stai_cmd", fallback); }  function splitMessage(text, size) { text = String(text \vert{}\vert{} ""); if (text.length <= size) return [text \vert{}\vert{} "Aucune réponse."]; const chunks = []; let rest = text; while (rest.length > size) { let cut = rest.lastIndexOf("\n", size); if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size); if (cut < size * 0.45) cut = size; chunks.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim(); } if (rest) chunks.push(rest); return chunks; }  function redactSecrets(value, depth = 0) { if (depth > 5) return "[ProfondeurMax]"; if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1)); if (!value \vert{}\vert{} typeof value !== "object") return value; const out = {}; for (const [key, val] of Object.entries(value)) { const k = key.toLowerCase(); if ( k.includes("key") \vert{}\vert{} k.includes("token") \vert{}\vert{} k.includes("secret") \vert{}\vert{} k.includes("password") \vert{}\vert{} k.includes("cookie") \vert{}\vert{} k.includes("appstate") ) { out[key] = val ? "[MASQUÉ]" : val; } else { out[key] = redactSecrets(val, depth + 1); } } return out; }  function redactSensitiveText(relPath, content) { const rel = String(relPath \vert{}\vert{} "").toLowerCase(); if (!/(config\vert{}account\vert{}cookie\vert{}fbstate\vert{}state\vert{}session\vert{}token\vert{}secret\vert{}password\vert{}credential)/.test(rel)) { return content; } return sanitizeSecrets(content); }  function sanitizeSecrets(content) { let text = String(content \vert{}\vert{} ""); text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[CLE_SONIC_MASQUEE]"); text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[CLE_OPENROUTER_MASQUEE]"); text = text.replace(/("[^"]*(?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)[^"]*"\s*:\s*)"[^"]*"/gi, "$1\"[MASQUÉ]\""); text = text.replace(/((?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)\s*=\s*)[^\s;]+/gi, "$1[MASQUÉ]"); return text; }  function providerMessageFromResponse(data) { if (!data) return ""; if (typeof data === "string") return sanitizeSecrets(data); const message = data.error?.message \vert{}\vert{} data.message \vert{}\vert{} data.error; if (typeof message === "string") return sanitizeSecrets(message); return sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600)); }  function formatStaiError(err) { if (err?.response) { const status = err.response.status; const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
+  if (/^\d/.test(base)) base = `st${base}`;
+  return base;
+}
+
+function slugFromPrompt(prompt, fallback) {
+  const stop = new Set([
+    "fais", "faire", "cree", "creer", "construis", "ajoute", "ajouter",
+    "nouveau", "nouvelle", "commande", "cmd", "evenement", "event", "pour",
+    "avec", "utilise", "utiliser", "un", "une", "le", "la", "les", "de",
+    "du", "des", "dans", "sur", "mon", "ma", "mes", "qui", "que", "ce",
+    "cette", "bot", "utilisateur", "groupe", "chat", "message", "msg",
+    "reponds", "envoie", "envoyer", "affiche", "afficher", "montre",
+    "montrer", "retourne", "verifie"
+  ]);
+  const words = String(prompt || "")
+    .toLowerCase()
+    .match(/[a-z0-9]+/g);
+  const useful = (words || []).filter(w => w.length > 2 && !stop.has(w)).slice(0, 2);
+  return safeBaseName(useful.join("_") || fallback || "stai_cmd", fallback);
+}
+
+function splitMessage(text, size) {
+  text = String(text || "");
+  if (text.length <= size) return [text || "Aucune réponse."];
+  const chunks = [];
+  let rest = text;
+  while (rest.length > size) {
+    let cut = rest.lastIndexOf("\n", size);
+    if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size);
+    if (cut < size * 0.45) cut = size;
+    chunks.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+function redactSecrets(value, depth = 0) {
+  if (depth > 5) return "[ProfondeurMax]";
+  if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1));
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, val] of Object.entries(value)) {
+    const k = key.toLowerCase();
+    if (
+      k.includes("key") || k.includes("token") || k.includes("secret") ||
+      k.includes("password") || k.includes("cookie") || k.includes("appstate")
+    ) {
+      out[key] = val ? "[MASQUÉ]" : val;
+    } else {
+      out[key] = redactSecrets(val, depth + 1);
+    }
+  }
+  return out;
+}
+
+function redactSensitiveText(relPath, content) {
+  const rel = String(relPath || "").toLowerCase();
+  if (!/(config|account|cookie|fbstate|state|session|token|secret|password|credential)/.test(rel)) {
+    return content;
+  }
+  return sanitizeSecrets(content);
+}
+
+function sanitizeSecrets(content) {
+  let text = String(content || "");
+  text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[CLE_SONIC_MASQUEE]");
+  text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[CLE_OPENROUTER_MASQUEE]");
+  text = text.replace(/("[^"]*(?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)[^"]*"\s*:\s*)"[^"]*"/gi, '$1"[MASQUÉ]"');
+  text = text.replace(/((?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)\s*=\s*)[^\s;]+/gi, "$1[MASQUÉ]");
+  return text;
+}
+
+function providerMessageFromResponse(data) {
+  if (!data) return "";
+  if (typeof data === "string") return sanitizeSecrets(data);
+  const message = data.error?.message || data.message || data.error;
+  if (typeof message === "string") return sanitizeSecrets(message);
+  return sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600));
+}
+
+function formatStaiError(err) {
+  if (err?.response) {
+    const status = err.response.status;
+    const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
     const providerText = providerMessageFromResponse(err.response.data);
 
     if (status === 401 || status === 403) {
@@ -261,6 +347,14 @@ function replaceConfigName(code, name) {
   return code.replace(/\bname\s*:\s*["'`][^"'`]+["'`]/, `name: "${name}"`);
 }
 
+function extractConfigSummary(code) {
+  const text = String(code || "");
+  const category = (text.match(/\bcategory\s*:\s*["'`]([^"'`]+)["'`]/) || [])[1] || "général";
+  const role = (text.match(/\brole\s*:\s*(\d+)/) || [])[1] || "0";
+  const cooldown = (text.match(/\bcountDown\s*:\s*(\d+)/) || [])[1] || "3";
+  return { category, role, cooldown };
+}
+
 function ensureJsFileName(name) {
   return `${safeBaseName(name)}.js`;
 }
@@ -293,6 +387,11 @@ class STAgent {
   formatOut(text) {
     if (this.config.stylizeMessages === false) return text;
     return stylizeText(text);
+  }
+
+  pendingStore() {
+    if (!global.GoatBot.staiPending) global.GoatBot.staiPending = new Map();
+    return global.GoatBot.staiPending;
   }
 
   async handle(params = this.params) {
@@ -328,13 +427,13 @@ class STAgent {
     try {
       let result;
       if (intent.type === "create_command") {
-        result = await this.createItem("cmds", intent);
+        result = await this.stageCreateItem("cmds", intent);
       } else if (intent.type === "create_event") {
-        result = await this.createItem("events", intent);
+        result = await this.stageCreateItem("events", intent);
       } else if (intent.type === "fix_command") {
-        result = await this.fixItems("cmds", intent);
+        result = await this.stageFixItems("cmds", intent);
       } else if (intent.type === "fix_event") {
-        result = await this.fixItems("events", intent);
+        result = await this.stageFixItems("events", intent);
       } else if (intent.type === "read_file") {
         result = await this.directRead(intent.path);
       } else if (intent.type === "find_file") {
@@ -357,7 +456,12 @@ class STAgent {
         result = await this.chat(intent.prompt);
       }
 
-      return this.sendText(result.text || result, result.registerReply !== false, result.history || null);
+      return this.sendText(
+        result.text || result,
+        result.registerReply !== false,
+        result.history || null,
+        result.pendingDraft || null
+      );
     } catch (err) {
       return this.sendText(formatStaiError(err), false);
     }
@@ -368,11 +472,37 @@ class STAgent {
     this.config = getAgentConfig();
     const prompt = params.event?.body || "";
     if (!prompt.trim()) return;
+
+    const replyData = params.Reply || {};
+    if (replyData.type === "pending_draft" && replyData.draftId) {
+      return this.handleDraftReply(replyData.draftId, prompt.trim());
+    }
+
     try {
-      const reply = await this.chat(prompt, params.Reply?.history || []);
+      const reply = await this.chat(prompt, replyData.history || []);
       return this.sendText(reply.text, true, reply.history);
     } catch (err) {
       return this.sendText(formatStaiError(err), false);
+    }
+  }
+
+  async handleReaction(params = this.params) {
+    this.params = params;
+    this.config = getAgentConfig();
+    const event = params.event || {};
+    const reaction = String(event.reaction || "").trim();
+    const messageID = event.messageID;
+    if (!messageID) return;
+
+    const pending = this.pendingStore().get(messageID);
+    if (!pending) return;
+
+    if (pending.author && String(event.userID) !== String(pending.author)) {
+      return;
+    }
+
+    if (INSTALL_EMOJIS.has(reaction)) {
+      return this.installDraft(messageID, pending);
     }
   }
 
@@ -580,7 +710,7 @@ class STAgent {
     return this.params.message.reply(this.formatOut(text));
   }
 
-  async sendText(text, registerReply = false, history = null) {
+  async sendText(text, registerReply = false, history = null, pendingDraft = null) {
     const formatted = this.formatOut(text);
     const chunks = splitMessage(formatted, this.config.replyChunkSize);
     let firstInfo = null;
@@ -592,10 +722,20 @@ class STAgent {
       }
     }
 
-    if (registerReply && firstInfo?.messageID) {
-      global.GoatBot.onReply.set(firstInfo.messageID, {
+    const msgID = firstInfo?.messageID;
+    if (pendingDraft && msgID) {
+      this.pendingStore().set(msgID, pendingDraft);
+      global.GoatBot.onReply.set(msgID, {
         commandName: "stai",
-        messageID: firstInfo.messageID,
+        messageID: msgID,
+        author: this.params.event.senderID,
+        type: "pending_draft",
+        draftId: msgID
+      });
+    } else if (registerReply && msgID) {
+      global.GoatBot.onReply.set(msgID, {
+        commandName: "stai",
+        messageID: msgID,
         author: this.params.event.senderID,
         type: "chat",
         history: history || []
@@ -905,6 +1045,7 @@ class STAgent {
       events: (await readDir("scripts/events")).slice(0, 120)
     };
   }
+
   async resolveProjectReference(ref) {
     if (!ref) throw new Error("La référence de chemin est vide.");
     let raw = String(ref).trim();
@@ -978,7 +1119,6 @@ class STAgent {
     }
     return [...exact, ...contains, ...segments].slice(0, limit);
   }
-
   async buildUserContent(prompt) {
     const refs = extractPathRefs(prompt);
     const text = [
@@ -1404,6 +1544,129 @@ class STAgent {
     if (String(id).includes("@")) return { threadID: id, isE2EE: true };
     return this.params.api.getThreadInfo(id);
   }
+  async stageCreateItem(folder, intent) {
+    if (!this.config.allowFileWrite) throw new Error("L'écriture de fichiers est désactivée.");
+    const items = [];
+    for (const requestedName of intent.names.slice(0, 5)) {
+      const finalName = this.availableName(folder, requestedName);
+      const code = await this.generateCode(folder, finalName, intent.prompt);
+      items.push({
+        baseName: finalName,
+        fileName: `${finalName}.js`,
+        code,
+        original: "",
+        prompt: intent.prompt,
+        isCreate: true,
+        actionType: folder === "events" ? "create_event" : "create_command"
+      });
+    }
+    const draft = { folder, items, author: this.params.event?.senderID };
+    return {
+      registerReply: true,
+      pendingDraft: draft,
+      text: this.formatDraftMessage(draft)
+    };
+  }
+
+  async stageFixItems(folder, intent) {
+    if (!this.config.allowFileWrite) throw new Error("L'écriture de fichiers est désactivée.");
+    if (!intent.files.length) {
+      return {
+        registerReply: false,
+        text: `Aucun fichier de ${folder === "events" ? "événement" : "commande"} existant trouvé. Exemple : -f${folder === "events" ? "e" : "c"} nom.js description de la modification`
+      };
+    }
+    const items = [];
+    for (const fileName of intent.files.slice(0, 8)) {
+      const rawBase = fileName.replace(/\.js$/i, "");
+      const abs = path.join(getDirForFolder(folder), `${rawBase}.js`);
+      const original = await fs.readFile(abs, "utf8");
+      const code = await this.fixCode(folder, fileName, original, intent.prompt);
+      items.push({
+        baseName: rawBase,
+        fileName: `${rawBase}.js`,
+        code,
+        original,
+        prompt: intent.prompt,
+        isCreate: false,
+        actionType: folder === "events" ? "fix_event" : "fix_command"
+      });
+    }
+    const draft = { folder, items, author: this.params.event?.senderID };
+    return {
+      registerReply: true,
+      pendingDraft: draft,
+      text: this.formatDraftMessage(draft)
+    };
+  }
+
+  formatDraftMessage(draft) {
+    const kindLabel = draft.folder === "events" ? "événement" : "commande";
+    const lines = [
+      `📦 Fichier ${draft.items.map(i => i.fileName).join(", ")} prêt (${kindLabel})`,
+      ""
+    ];
+    for (const item of draft.items) {
+      const meta = extractConfigSummary(item.code);
+      lines.push(`• ${draft.folder === "events" ? "scripts/events" : "scripts/cmds"}/${item.fileName}`);
+      lines.push(`  Réglages détectés : catégorie="${meta.category}" | rôle=${meta.role} | cooldown=${meta.cooldown}s`);
+    }
+    lines.push(
+      "",
+      "👉 Réagis sur ce message (👍 / ✅ / ❤️) pour l'installer.",
+      "✏️ Ou continue à écrire en répondant à ce message pour continuer les modifications ou proposer des réglages (ex. « rôle 1, cooldown 10 »)."
+    );
+    return lines.join("\n");
+  }
+
+  async handleDraftReply(draftId, prompt) {
+    const store = this.pendingStore();
+    const draft = store.get(draftId);
+    if (!draft) {
+      return this.sendText("Ce brouillon a expiré ou a déjà été installé. Relance une commande -c / -e / -fc / -fe.", false);
+    }
+
+    if (/^(installer|install|ok|oui|valider|go)$/i.test(prompt)) {
+      return this.installDraft(draftId, draft);
+    }
+
+    if (/^(annuler|cancel|non|supprimer)$/i.test(prompt)) {
+      store.delete(draftId);
+      return this.sendText(`Brouillon ${draft.items.map(i => i.fileName).join(", ")} annulé.`, false);
+    }
+
+    for (const item of draft.items) {
+      const combinedPrompt = `${item.prompt}\nModification / réglage demandé : ${prompt}`;
+      item.code = item.isCreate
+        ? await this.generateCode(draft.folder, item.baseName, combinedPrompt)
+        : await this.fixCode(draft.folder, item.fileName, item.original || item.code, combinedPrompt);
+      item.prompt = combinedPrompt;
+    }
+
+    const sent = await this.sendText(this.formatDraftMessage(draft), true, null, draft);
+    if (sent?.messageID && sent.messageID !== draftId) {
+      store.delete(draftId);
+    }
+    return sent;
+  }
+
+  async installDraft(draftId, draft) {
+    const store = this.pendingStore();
+    const results = [];
+    for (const item of draft.items) {
+      const loaded = await this.writeAndLoad(draft.folder, item.baseName, item.code, {
+        actionType: item.actionType,
+        prompt: item.prompt,
+        original: item.original || ""
+      });
+      results.push(`${item.fileName} : ${loaded}`);
+    }
+    store.delete(draftId);
+    return this.sendText(
+      `✅ Installation terminée (${results.length} fichier${results.length > 1 ? "s" : ""}) :\n${results.join("\n")}`,
+      false
+    );
+  }
   async createItem(folder, intent) {
     if (!this.config.allowFileWrite) throw new Error("L'écriture de fichiers est désactivée.");
     const itemType = folder === "events" ? "événement" : "commande";
@@ -1516,7 +1779,6 @@ class STAgent {
     new Function(code);
     return code.endsWith("\n") ? code : `${code}\n`;
   }
-
   async writeAndLoad(folder, baseName, code, meta) {
     const rawBase = String(baseName).replace(/\.js$/i, "");
     const fileName = `${rawBase}.js`;
@@ -1603,10 +1865,15 @@ async function handleReply(params) {
   return new STAgent(params).handleReply(params);
 }
 
+async function handleReaction(params) {
+  return new STAgent(params).handleReaction(params);
+}
+
 module.exports = {
   STAgent,
   stylizeText,
   formatStaiError,
   handleCommand,
-  handleReply
+  handleReply,
+  handleReaction
 };
