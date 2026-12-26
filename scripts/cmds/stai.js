@@ -48,6 +48,7 @@ function ensureStagent() {
   if (!global.GoatBot) global.GoatBot = {};
   if (!global.GoatBot.stagent) {
     const stagentPath = resolveStagentPath();
+    delete require.cache[require.resolve(stagentPath)];
     global.GoatBot.stagent = require(stagentPath);
   }
   syncStagentProvider(global.GoatBot.stagent, "sonic");
@@ -72,32 +73,36 @@ function normalizeProviderArgs(params) {
   }
 }
 
+async function safeReact(api, messageID, emoji) {
+  if (!api?.setMessageReaction || !messageID) return;
+  try {
+    await api.setMessageReaction(emoji, messageID, null, true);
+  } catch (_) {}
+}
+
 module.exports = {
   config: {
     name: "stai",
-    aliases: ["tamimai", "codex", "stagent"],
-    version: "2.2.1",
+    aliases: ["pedro"],
+    version: "2.4.1",
     author: "国︱PEDRI ぐ條",
     countDown: 3,
     role: 2,
     description: {
-      en: "STAI — full project AI agent. Shell, files, web, GIF, auto-install, full bot API, multi-provider (default: sonic)."
+      en: "STAI — assistant unique du projet (idées, jeux, cmds, events, réactions et réponses)."
     },
     category: "ai",
     guide: {
-      en: "{pn} <prompt>\n"
-        + "{pn} read @login.js @account.txt\n"
-        + "{pn} find <filename>\n"
-        + "{pn} commands | events\n"
-        + "{pn} -c name.js <create command>\n"
-        + "{pn} -e name.js <create event>\n"
-        + "{pn} -fc file.js <fix command>\n"
-        + "{pn} -fe file.js <fix event>\n"
-        + "{pn} -sh <shell command>\n"
-        + "{pn} -read path/to/file\n"
-        + "{pn} -provider sonic|gemini|openrouter|groq|stfree\n"
-        + "{pn} -clear\n"
-        + "Reply to any STAI message to continue same chat."
+      en: "Commande unique : {pn}\n"
+        + "• {pn} <idée ou question> : propose des idées + fichier (réagis 👍 pour installer)\n"
+        + "• {pn} jeu <thème> : prépare un jeu prêt à installer par réaction\n"
+        + "• {pn} -c nom.js <cmd> / -e nom.js <evt> : crée une commande ou un event\n"
+        + "• {pn} -fc fichier.js <fix> / -fe fichier.js <fix> : corrige avec rollback auto\n"
+        + "• {pn} -read chemin/fichier.js ou {pn} read @fichier.js : lit un fichier\n"
+        + "• {pn} -find <mot> : défile dans le dépôt\n"
+        + "• {pn} -sh <commande> : exécute un shell\n"
+        + "• {pn} -clear : efface la mémoire du chat\n"
+        + "Réponds au message pour continuer, ou demande « montre le code » pour voir le JS."
     }
   },
 
@@ -110,9 +115,18 @@ module.exports = {
   },
 
   onStart: async function (params) {
-    normalizeProviderArgs(params);
-    const stagent = ensureStagent();
-    return stagent.handleCommand(params);
+    const msgID = params?.event?.messageID;
+    await safeReact(params?.api, msgID, "🔍");
+    try {
+      normalizeProviderArgs(params);
+      const stagent = ensureStagent();
+      const res = await stagent.handleCommand(params);
+      await safeReact(params?.api, msgID, "✅");
+      return res;
+    } catch (err) {
+      await safeReact(params?.api, msgID, "⚠️");
+      throw err;
+    }
   },
 
   onReply: async function (params) {
@@ -120,8 +134,40 @@ module.exports = {
     if (!Reply || Reply.commandName !== "stai") return;
     if (Reply.author && event.senderID !== Reply.author && !global.utils?.isAdmin?.(event.senderID)) return;
 
-    applySonicDefaults(true);
-    const stagent = ensureStagent();
-    return stagent.handleReply(params);
+    const msgID = event?.messageID;
+    await safeReact(params?.api, msgID, "🔍");
+    try {
+      applySonicDefaults(true);
+      const stagent = ensureStagent();
+      const res = await stagent.handleReply(params);
+      await safeReact(params?.api, msgID, "✅");
+      return res;
+    } catch (err) {
+      await safeReact(params?.api, msgID, "⚠️");
+      throw err;
+    }
+  },
+
+  onReaction: async function (params) {
+    const { Reaction, reaction, event } = params;
+    if (!Reaction || Reaction.commandName !== "stai") return;
+    if (Reaction.author && event.userID !== Reaction.author && !global.utils?.isAdmin?.(event.userID)) return;
+    if (!["👍", "✅", "💙", "❤️"].includes(reaction)) return;
+
+    const msgID = event?.messageID;
+    await safeReact(params?.api, msgID, "🔍");
+    try {
+      applySonicDefaults(true);
+      const stagent = ensureStagent();
+      if (typeof stagent.handleReaction !== "function") {
+        throw new Error("handleReaction indisponible dans bot/stagent.js");
+      }
+      const res = await stagent.handleReaction(params);
+      await safeReact(params?.api, msgID, "✅");
+      return res;
+    } catch (err) {
+      await safeReact(params?.api, msgID, "⚠️");
+      return params.message?.reply?.(`Erreur réaction : ${err.message}`);
+    }
   }
 };
