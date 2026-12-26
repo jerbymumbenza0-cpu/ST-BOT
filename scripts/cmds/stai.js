@@ -13,7 +13,7 @@ const CANDIDATE_PATHS = [
 const SONIC_DEFAULTS = {
   url: process.env.SONIC_URL || "https://sonic-gpt.vercel.app/v1/chat/completions",
   model: process.env.SONIC_MODEL || "sonicgpt-1",
-  key: process.env.SONICGPT_API_KEY || "hg-sonic-_vayWAGjhXzWscAgqXriT8nhm74HBPq30px0hUoEm_c"
+  key: process.env.SONICGPT_API_KEY || "hg-sonic-KAsSOBnW5t6EViEwZ9-pVVLseYPqD_5hJNo-qKU4nKI"
 };
 
 function applySonicDefaults(forceProvider = true) {
