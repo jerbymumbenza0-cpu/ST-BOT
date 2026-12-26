@@ -10,8 +10,25 @@ const WORKDIR = process.cwd();
 const COMMANDS_DIR = path.join(WORKDIR, "scripts", "cmds");
 const EVENTS_DIR = path.join(WORKDIR, "scripts", "events");
 const PROVIDERS = ["sonic", "gemini", "openrouter", "groq", "stfree"];
+const DEFAULT_SONIC_URL = "https://sonic-gpt.vercel.app/v1/chat/completions";
+const DEFAULT_SITE_URL = "https://github.com/sheikhtamimlover/ST-BOT";
 const DEFAULT_SONIC_KEY = process.env.SONICGPT_API_KEY || "hg-sonic-D3_lmfJtI21AewA_zC6JJh72g4Gny0E7FNa9h3gWsng";
 const PIN_API_BASE = "https://zetbot-page.onrender.com/api/pinterest";
+
+function normalizeUrl(raw, fallback = "") {
+  const s = String(raw ?? "").trim();
+  if (!s) return fallback;
+  const mdMatch = s.match(/\]\((https?:\/\/[^)\s]+)\)/i);
+  let candidate = mdMatch ? mdMatch[1] : s;
+  candidate = candidate.replace(/^[[\s(]+|[)\]\s]+$/g, "");
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 const STYLIZED_MAP = {
   a: "ᥲ", b: "ᑲ", c: "ᥴ", d: "ძ", e: "ᥱ", f: "𝖿", g: "𝗀", h: "һ",
@@ -100,12 +117,13 @@ function buildRealImagePrompt(folder, name, prompt) {
   }
   return rules.join("\n");
 }
+
 const DEFAULT_CONFIG = {
   enable: true,
   provider: "sonic",
   sonic: {
     apiKey: "",
-    url: "[https://sonic-gpt.vercel.app/v1/chat/completions](https://sonic-gpt.vercel.app/v1/chat/completions)",
+    url: DEFAULT_SONIC_URL,
     model: "sonicgpt-1",
     temperature: 0.45,
     maxTokens: 4000
@@ -113,7 +131,7 @@ const DEFAULT_CONFIG = {
   openrouter: {
     apiKey: "",
     model: "openrouter/free",
-    siteUrl: "[https://github.com/sheikhtamimlover/ST-BOT](https://github.com/sheikhtamimlover/ST-BOT)",
+    siteUrl: DEFAULT_SITE_URL,
     title: "STAI",
     temperature: 0.45,
     maxTokens: 4000,
@@ -164,6 +182,8 @@ function getAgentConfig() {
   for (const provider of PROVIDERS) {
     merged[provider] = { ...(DEFAULT_CONFIG[provider] || {}), ...(cfg[provider] || {}) };
   }
+  merged.sonic.url = normalizeUrl(merged.sonic.url, DEFAULT_SONIC_URL);
+  merged.openrouter.siteUrl = normalizeUrl(merged.openrouter.siteUrl, DEFAULT_SITE_URL);
   return merged;
 }
 
@@ -210,6 +230,7 @@ async function searchPinImages(query, limit = 10) {
   const pins = Array.isArray(data?.pins) ? data.pins : [];
   return pins.filter(p => p && typeof p.image === "string" && p.image.startsWith("http")).slice(0, safeLimit);
 }
+
 function extractPathRefs(text) {
   const refs = [];
   const re = /@(?:"([^"]+)"|'([^']+)'|([^\s,;]+))/g;
@@ -251,78 +272,7 @@ function safeBaseName(name, fallback = "stai_item") {
     .replace(/^_+|_+$/g, "")
     .slice(0, 16);
   if (!base) base = fallback;
-  if (/^\d/.test(base)) base = `st${base}`;
-  return base;
-}
-
-function slugFromPrompt(prompt, fallback) {
-  const stop = new Set([
-    "make", "create", "build", "add", "new", "command", "cmd", "event",
-    "for", "with", "using", "use", "a", "an", "the", "to", "in", "on",
-    "bot", "user", "group", "chat", "message", "msg", "reply", "send", "get", "show",
-    "jeu", "game", "idee", "idée", "propose"
-  ]);
-  const words = String(prompt || "").toLowerCase().match(/[a-z0-9]+/g) || [];
-  const useful = words.filter(w => w.length > 2 && !stop.has(w)).slice(0, 2);
-  return safeBaseName(useful.join("_") || fallback || "stai_cmd", fallback);
-}
-
-function splitMessage(text, size) {
-  text = String(text || "");
-  if (text.length <= size) return [text || "No response."];
-  const chunks = [];
-  let rest = text;
-  while (rest.length > size) {
-    let cut = rest.lastIndexOf("\n", size);
-    if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size);
-    if (cut < size * 0.45) cut = size;
-    chunks.push(rest.slice(0, cut).trim());
-    rest = rest.slice(cut).trim();
-  }
-  if (rest) chunks.push(rest);
-  return chunks;
-}
-
-function redactSecrets(value, depth = 0) {
-  if (depth > 5) return "[MaxDepth]";
-  if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1));
-  if (!value || typeof value !== "object") return value;
-  const out = {};
-  for (const [key, val] of Object.entries(value)) {
-    const k = key.toLowerCase();
-    out[key] = (
-      k.includes("key") || k.includes("token") || k.includes("secret") ||
-      k.includes("password") || k.includes("cookie") || k.includes("appstate")
-    ) ? (val ? "[REDACTED]" : val) : redactSecrets(val, depth + 1);
-  }
-  return out;
-}
-
-function sanitizeSecrets(content, relPath = "") {
-  let text = String(content || "");
-  if (relPath && !/(config|account|cookie|fbstate|state|session|token|secret|password|credential)/i.test(relPath)) {
-    return text;
-  }
-  text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]");
-  text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]");
-  text = text.replace(/("[^"]*(?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)[^"]*"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"');
-  text = text.replace(/((?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]");
-  return text;
-}
-
-function providerMessageFromResponse(data) {
-  if (!data) return "";
-  if (typeof data === "string") return sanitizeSecrets(data);
-  const message = data.error?.message || data.message || data.error;
-  return typeof message === "string"
-    ? sanitizeSecrets(message)
-    : sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600));
-}
-
-function formatStaiError(err) {
-  if (err?.response) {
-    const status = err.response.status;
-    const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
+  if (/^\d/.test(base)) base = `st${base}`; return base; }  function slugFromPrompt(prompt, fallback) { const stop = new Set([ "make", "create", "build", "add", "new", "command", "cmd", "event", "for", "with", "using", "use", "a", "an", "the", "to", "in", "on", "bot", "user", "group", "chat", "message", "msg", "reply", "send", "get", "show", "jeu", "game", "idee", "idée", "propose" ]); const words = String(prompt \vert{}\vert{} "").toLowerCase().match(/[a-z0-9]+/g) \vert{}\vert{} []; const useful = words.filter(w => w.length > 2 && !stop.has(w)).slice(0, 2); return safeBaseName(useful.join("_") \vert{}\vert{} fallback \vert{}\vert{} "stai_cmd", fallback); }  function splitMessage(text, size) { text = String(text \vert{}\vert{} ""); if (text.length <= size) return [text \vert{}\vert{} "No response."]; const chunks = []; let rest = text; while (rest.length > size) { let cut = rest.lastIndexOf("\n", size); if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size); if (cut < size * 0.45) cut = size; chunks.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim(); } if (rest) chunks.push(rest); return chunks; }  function redactSecrets(value, depth = 0) { if (depth > 5) return "[MaxDepth]"; if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1)); if (!value \vert{}\vert{} typeof value !== "object") return value; const out = {}; for (const [key, val] of Object.entries(value)) { const k = key.toLowerCase(); out[key] = ( k.includes("key") \vert{}\vert{} k.includes("token") \vert{}\vert{} k.includes("secret") \vert{}\vert{} k.includes("password") \vert{}\vert{} k.includes("cookie") \vert{}\vert{} k.includes("appstate") ) ? (val ? "[REDACTED]" : val) : redactSecrets(val, depth + 1); } return out; }  function sanitizeSecrets(content, relPath = "") { let text = String(content \vert{}\vert{} ""); if (relPath && !/(config\vert{}account\vert{}cookie\vert{}fbstate\vert{}state\vert{}session\vert{}token\vert{}secret\vert{}password\vert{}credential)/i.test(relPath)) { return text; } text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]"); text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]"); text = text.replace(/("[^"]*(?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)[^"]*"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"'); text = text.replace(/((?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]"); return text; }  function providerMessageFromResponse(data) { if (!data) return ""; if (typeof data === "string") return sanitizeSecrets(data); const message = data.error?.message \vert{}\vert{} data.message \vert{}\vert{} data.error; return typeof message === "string" ? sanitizeSecrets(message) : sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600)); }  function formatStaiError(err) { if (err?.response) { const status = err.response.status; const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
     const providerText = providerMessageFromResponse(err.response.data);
     const hints = {
       401: "Clé API rejetée.",
@@ -332,8 +282,7 @@ function formatStaiError(err) {
       429: "Limite de requêtes atteinte."
     };
     return [
-      `Erreur provider STAI ${status}${statusText}${hints[status] ? `: ${hints[status]}` : "."}`,
-      providerText ? `Détail : ${providerText}` : ""
+      `Erreur provider STAI ${status}${statusText}${hints[status] ? `: ${hints[status]}` : "."}`, providerText ? `Détail : ${providerText}` : ""
     ].filter(Boolean).join("\n");
   }
   if (err?.request && !err.response) return "Aucune réponse du provider STAI.";
@@ -355,6 +304,7 @@ const stripThinkBlocks = (text) => String(text || "").replace(/<think>[\s\S]*?<\
 const firstConfigName = (code, fallback) => safeBaseName((String(code || "").match(/\bname\s*:\s*["'`]([^"'`]+)["'`]/) || [])[1], fallback);
 const replaceConfigName = (code, name) => /\bname\s*:\s*["'`][^"'`]+["'`]/.test(code) ? code.replace(/\bname\s*:\s*["'`][^"'`]+["'`]/, `name: "${name}"`) : code;
 const getDirForFolder = (folder) => folder === "events" ? EVENTS_DIR : COMMANDS_DIR;
+
 class STAgent {
   constructor(params = {}) {
     this.params = params;
@@ -369,6 +319,7 @@ class STAgent {
     if (provider === "groq") return Boolean(pc.apiKey || process.env.GROQ_API_KEY);
     if (provider === "stfree") return Boolean(pc.accountId && pc.apiToken);
     return false;
+  }
   }
 
   async handle(params = this.params) {
@@ -494,12 +445,12 @@ class STAgent {
     this.memoryStore().delete(this.sessionKey());
     return this.sendText("Mémoire STAI effacée pour ce chat.", false);
   }
+
   parseIntent(args, event) {
     const first = (args[0] || "").toLowerCase();
     const rest = args.slice(1);
     const promptFromArgs = args.join(" ").trim();
     const replyBody = event.messageReply?.body || "";
-
     if (!first && !promptFromArgs && !replyBody) return { type: "help" };
     if (["help", "-h", "--help"].includes(first)) return { type: "help" };
     if (["-clear", "--clear", "clear"].includes(first)) return { type: "clear_history" };
@@ -647,7 +598,7 @@ class STAgent {
     const pc = this.getProviderConfig();
     const apiKey = (pc.apiKey || process.env.SONICGPT_API_KEY || DEFAULT_SONIC_KEY).trim();
     if (!apiKey) throw new Error("Sonic API key missing.");
-    const url = (pc.url || process.env.SONIC_URL || "[https://sonic-gpt.vercel.app/v1/chat/completions](https://sonic-gpt.vercel.app/v1/chat/completions)").trim();
+    const url = normalizeUrl(pc.url || process.env.SONIC_URL, DEFAULT_SONIC_URL);
     const model = (options.model || pc.model || process.env.SONIC_MODEL || "sonicgpt-1").trim();
     const formatted = (messages || []).map(m => ({ role: m.role, content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }));
     const { data } = await axios.post(url, { model, messages: formatted, temperature: options.temperature ?? pc.temperature ?? 0.45, max_tokens: options.maxTokens || pc.maxTokens || 4000 }, {
@@ -658,6 +609,7 @@ class STAgent {
     if (!text) throw new Error("Sonic returned an empty response");
     return String(text).trim();
   }
+
   baseSystemPrompt() {
     const event = this.params.event || {};
     const senderID = String(event.senderID || event.userID || "");
@@ -794,6 +746,7 @@ class STAgent {
 
     return { text: finalText, history, revealCode, pendingAction };
   }
+
   async executeTool(action) {
     try {
       const api = this.params.api;
@@ -806,7 +759,7 @@ class STAgent {
         case "search_pin_images": return { ok: true, pins: await searchPinImages(action.query, Number(action.limit) || 10) };
         case "identity": return { ok: true, text: (await this.directIdentity()).text };
         case "web_search": return { ok: true, results: await this.webSearch(action.query) };
-        case "fetch_url": return { ok: true, content: await this.fetchUrl(action.url) };
+        case "fetch_url": return { ok: true, content: await this.fetchUrl(normalizeUrl(action.url, "")) };
         case "shell": return { ok: true, output: await this.runShell(action.command) };
         case "api_get_user_info": return { ok: true, data: await safeApiCall(() => api.getUserInfo(action.userID || this.params.event.senderID), "getUserInfo") };
         case "api_get_thread_info": return { ok: true, data: tid.includes("@") ? { threadID: tid, isE2EE: true } : await safeApiCall(() => api.getThreadInfo(tid), "getThreadInfo") };
@@ -891,13 +844,16 @@ class STAgent {
           snippet: ($(el).find(".result__snippet").text() || "").replace(/\s+/g, " ").trim()
         };
       })
+      })
       .get()
       .filter(item => item.title || item.url);
   }
 
   async fetchUrl(url) {
     if (!this.config.allowWebSearch) throw new Error("URL fetching is disabled in config.stai.");
-    const res = await axios.get(url, { timeout: 30000, maxContentLength: 1024 * 1024 * 4, headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" } });
+    const cleanUrl = normalizeUrl(url, "");
+    if (!cleanUrl) throw new Error("Invalid URL");
+    const res = await axios.get(cleanUrl, { timeout: 30000, maxContentLength: 1024 * 1024 * 4, headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" } });
     return truncate(typeof res.data === "string" ? res.data : JSON.stringify(res.data), 12000);
   }
 
@@ -908,6 +864,7 @@ class STAgent {
       resolve(truncate([stdout && `stdout:\n${stdout}`, stderr && `stderr:\n${stderr}`, err && `error:\n${err.message}`].filter(Boolean).join("\n\n") || "OK", 12000));
     }));
   }
+
   async createItem(folder, intent) {
     if (!this.config.allowFileWrite) throw new Error("File write is disabled in config.stai.");
     const results = [];
