@@ -30,14 +30,14 @@ function normalizeUrl(raw, fallback = "") {
   return fallback;
 }
 const STYLIZED_MAP = {
-  a: "ᥲ", b: "ᑲ", c: "ᥴ", d: "ძ", e: "ᥱ", f: "𝖿", g: "𝗀", h: "һ",
-  i: "і", j: "ȷ", k: "k", l: "ᥣ", m: "m", n: "ᥒ", o: "᥆", p: "⍴",
-  q: "𝗊", r: "r", s: "s", t: "𝗍", u: "ᥙ", v: "᥎", w: "w", x: "x",
-  y: "ᥡ", z: "z",
-  A: "𝖠", B: "𝖡", C: "𝖢", D: "𝖣", E: "𝖤", F: "𝖥", G: "𝖦", H: "𝖧",
-  I: "𝖨", J: "𝖩", K: "𝖪", L: "𝖫", M: "𝖬", N: "𝖭", O: "𝖮", P: "𝖯",
-  Q: "𝖰", R: "𝖱", S: "𝖲", T: "𝖳", U: "𝖴", V: "𝖵", W: "𝖶", X: "𝖷",
-  Y: "𝖸", Z: "𝖹"
+  a: "a", b: "b", c: "c", d: "d", e: "e", f: "f", g: "g", h: "h",
+  i: "i", j: "j", k: "k", l: "l", m: "m", n: "n", o: "o", p: "p",
+  q: "q", r: "r", s: "s", t: "t", u: "u", v: "v", w: "w", x: "x",
+  y: "y", z: "z",
+  A: "A", B: "B", C: "C", D: "D", E: "E", F: "F", G: "G", H: "H",
+  I: "I", J: "J", K: "K", L: "L", M: "M", N: "N", O: "O", P: "P",
+  Q: "Q", R: "R", S: "S", T: "T", U: "U", V: "V", W: "W", X: "X",
+  Y: "Y", Z: "Z"
 };
 
 function toFancyKeyboard(text) {
@@ -64,11 +64,11 @@ function redactCodeForChat(text, allowRawCode = false) {
   return raw
     .replace(
       /```(?:javascript|js|typescript|ts)?\s*[\s\S]*?```/gi,
-      "[Code JS masqué pour éviter les longs messages. Demande-moi de montrer le code si tu le veux.]"
+      "[Code JS masque. Demande de montrer le code si tu le veux.]"
     )
     .replace(
       /(?:^|\n)(?:module\.exports\s*=[\s\S]*)$/m,
-      "\n[Code JS masqué. Demande « montre le code » pour l'afficher.]"
+      "\n[Code JS masque. Demande montre le code pour l'afficher.]"
     );
 }
 
@@ -82,35 +82,35 @@ function formatOutgoingText(text, { revealCode = false } = {}) {
 }
 
 function wantsImageOrCanvas(prompt = "") {
-  return /\b(image|photo|img|picture|canvas|carte|card|banni[eè]re|banner|avatar|profil|rank|affiche|rendu)\b/i.test(
+  return /\b(image|photo|img|picture|canvas|carte|card|banniere|banner|avatar|profil|rank|affiche|rendu)\b/i.test(
     String(prompt || "")
   );
 }
 
 function wantsRealCharacterImage(prompt = "") {
-  return /\b(vrai\s+visage|photo\s+r[eé]elle|image\s+r[eé]elle|illustration|artwork|wallpaper|sasuke|naruto|anime|perso)\b/i.test(
+  return /\b(vrai\s+visage|photo\s+reelle|image\s+reelle|illustration|artwork|wallpaper|sasuke|naruto|anime|perso)\b/i.test(
     String(prompt || "")
   );
 }
 
 function isIdeaPrompt(args = [], prompt = "") {
   const first = String(args[0] || "").toLowerCase();
-  if (["idee", "idees", "idée", "idées", "ideas", "idea"].includes(first)) return true;
-  return /\b(propose|donne|sugg[eè]re|trouve)\b[\s\S]{0,30}\b(id[eé]e|concept|jeu|cmd|event)\b/i.test(prompt);
+  if (["idee", "idees", "ideas", "idea"].includes(first)) return true;
+  return /\b(propose|donne|suggere|trouve)\b[\s\S]{0,30}\b(idee|concept|jeu|cmd|event)\b/i.test(prompt);
 }
 
 function buildRealImagePrompt(folder, name, prompt) {
   const wantsMedia = wantsImageOrCanvas(prompt) || wantsRealCharacterImage(prompt);
   const rules = [
-    `Crée un module ST-BOT (${folder}) nommé "${name}".`,
+    `Cree un module ST-BOT (${folder}) nomme "${name}".`,
     `Demande : ${prompt}.`,
     "Exporte obligatoirement module.exports = { config: { name, version: '1.0.0', role: 0, countDown: 3 }, onStart }.",
-    "Protège tout avec try/catch."
+    "Protege tout avec try/catch."
   ];
   if (wantsMedia) {
     rules.push(
-      `La commande DOIT envoyer une vraie image à l'exécution via ${PIN_API_BASE}?query=...&limit=10 (ou Canvas avec loadImage si nécessaire).`,
-      "Télécharge dans cache/stai_cmd_imgs/ en vérifiant content-type image/*, envoie via attachment: fs.createReadStream(filePath), puis supprime le fichier temporaire dans finally.",
+      `La commande DOIT envoyer une vraie image a l'execution via ${PIN_API_BASE}?query=...&limit=10 (ou Canvas avec loadImage si necessaire).`,
+      "Telecharge dans cache/stai_cmd_imgs/ en verifiant content-type image/*, envoie via attachment: fs.createReadStream(filePath), puis supprime le fichier temporaire dans finally.",
       "Ajoute un fallback texte propre si l'API est indisponible."
     );
   }
@@ -270,20 +270,95 @@ function safeBaseName(name, fallback = "stai_item") {
     .replace(/^_+|_+$/g, "")
     .slice(0, 16);
   if (!base) base = fallback;
-  if (/^\d/.test(base)) base = `st${base}`; return base; }  function slugFromPrompt(prompt, fallback) { const stop = new Set([ "make", "create", "build", "add", "new", "command", "cmd", "event", "for", "with", "using", "use", "a", "an", "the", "to", "in", "on", "bot", "user", "group", "chat", "message", "msg", "reply", "send", "get", "show", "jeu", "game", "idee", "idée", "propose" ]); const words = String(prompt \vert{}\vert{} "").toLowerCase().match(/[a-z0-9]+/g) \vert{}\vert{} []; const useful = words.filter(w => w.length > 2 && !stop.has(w)).slice(0, 2); return safeBaseName(useful.join("_") \vert{}\vert{} fallback \vert{}\vert{} "stai_cmd", fallback); }  function splitMessage(text, size) { text = String(text \vert{}\vert{} ""); if (text.length <= size) return [text \vert{}\vert{} "No response."]; const chunks = []; let rest = text; while (rest.length > size) { let cut = rest.lastIndexOf("\n", size); if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size); if (cut < size * 0.45) cut = size; chunks.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim(); } if (rest) chunks.push(rest); return chunks; }  function redactSecrets(value, depth = 0) { if (depth > 5) return "[MaxDepth]"; if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1)); if (!value \vert{}\vert{} typeof value !== "object") return value; const out = {}; for (const [key, val] of Object.entries(value)) { const k = key.toLowerCase(); out[key] = ( k.includes("key") \vert{}\vert{} k.includes("token") \vert{}\vert{} k.includes("secret") \vert{}\vert{} k.includes("password") \vert{}\vert{} k.includes("cookie") \vert{}\vert{} k.includes("appstate") ) ? (val ? "[REDACTED]" : val) : redactSecrets(val, depth + 1); } return out; }  function sanitizeSecrets(content, relPath = "") { let text = String(content \vert{}\vert{} ""); if (relPath && !/(config\vert{}account\vert{}cookie\vert{}fbstate\vert{}state\vert{}session\vert{}token\vert{}secret\vert{}password\vert{}credential)/i.test(relPath)) { return text; } text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]"); text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]"); text = text.replace(/("[^"]*(?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)[^"]*"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"'); text = text.replace(/((?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]"); return text; }  function providerMessageFromResponse(data) { if (!data) return ""; if (typeof data === "string") return sanitizeSecrets(data); const message = data.error?.message \vert{}\vert{} data.message \vert{}\vert{} data.error; return typeof message === "string" ? sanitizeSecrets(message) : sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600)); }  function formatStaiError(err) { if (err?.response) { const status = err.response.status; const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
+  if (/^\d/.test(base)) base = `st${base}`;
+  return base;
+}
+
+function slugFromPrompt(prompt, fallback) {
+  const stop = new Set([
+    "make", "create", "build", "add", "new", "command", "cmd", "event", "for", "with", "using", "use",
+    "a", "an", "the", "to", "in", "on", "bot", "user", "group", "chat", "message", "msg", "reply",
+    "send", "get", "show", "jeu", "game", "idee", "propose"
+  ]);
+  const words = String(prompt || "").toLowerCase().match(/[a-z0-9]+/g) || [];
+  const useful = words.filter(w => w.length > 2 && !stop.has(w)).slice(0, 2);
+  return safeBaseName(useful.join("_") || fallback || "stai_cmd", fallback);
+}
+
+function splitMessage(text, size) {
+  text = String(text || "");
+  if (text.length <= size) return [text || "No response."];
+  const chunks = [];
+  let rest = text;
+  while (rest.length > size) {
+    let cut = rest.lastIndexOf("\n", size);
+    if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size);
+    if (cut < size * 0.45) cut = size;
+    chunks.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+function redactSecrets(value, depth = 0) {
+  if (depth > 5) return "[MaxDepth]";
+  if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1));
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, val] of Object.entries(value)) {
+    const k = key.toLowerCase();
+    out[key] = (
+      k.includes("key") ||
+      k.includes("token") ||
+      k.includes("secret") ||
+      k.includes("password") ||
+      k.includes("cookie") ||
+      k.includes("appstate")
+    ) ? (val ? "[REDACTED]" : val) : redactSecrets(val, depth + 1);
+  }
+  return out;
+}
+
+function sanitizeSecrets(content, relPath = "") {
+  let text = String(content || "");
+  if (relPath && !/(config|account|cookie|fbstate|state|session|token|secret|password|credential)/i.test(relPath)) {
+    return text;
+  }
+  text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]");
+  text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]");
+  text = text.replace(/("[^"]*(?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)[^"]*"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"');
+  text = text.replace(/((?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]");
+  return text;
+}
+
+function providerMessageFromResponse(data) {
+  if (!data) return "";
+  if (typeof data === "string") return sanitizeSecrets(data);
+  const message = data.error?.message || data.message || data.error;
+  return typeof message === "string"
+    ? sanitizeSecrets(message)
+    : sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600));
+}
+
+function formatStaiError(err) {
+  if (err?.response) {
+    const status = err.response.status;
+    const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
     const providerText = providerMessageFromResponse(err.response.data);
     const hints = {
-      401: "Clé API rejetée.",
-      402: "Paiement/crédits requis.",
-      403: "Clé API rejetée.",
-      404: "Modèle introuvable.",
-      429: "Limite de requêtes atteinte."
+      401: "Cle API rejetee.",
+      402: "Paiement/credits requis.",
+      403: "Cle API rejetee.",
+      404: "Modele introuvable.",
+      429: "Limite de requetes atteinte."
     };
     return [
-      `Erreur provider STAI ${status}${statusText}${hints[status] ? `: ${hints[status]}` : "."}`, providerText ? `Détail : ${providerText}` : ""
+      `Erreur provider STAI ${status}${statusText}${hints[status] ? `: ${hints[status]}` : "."}`,
+      providerText ? `Detail : ${providerText}` : ""
     ].filter(Boolean).join("\n");
   }
-  if (err?.request && !err.response) return "Aucune réponse du provider STAI.";
+  if (err?.request && !err.response) return "Aucune reponse du provider STAI.";
   return `Erreur STAI : ${sanitizeSecrets(err?.message || String(err))}`;
 }
 
@@ -321,7 +396,7 @@ class STAgent {
   async handle(params = this.params) {
     this.params = params;
     this.config = getAgentConfig();
-    if (this.config.enable === false) return this.sendText("STAI est désactivé dans config.json.", false);
+    if (this.config.enable === false) return this.sendText("STAI est desactive dans config.json.", false);
 
     const intent = this.parseIntent(params.args || [], params.event || {});
     const revealCode = wantsCodeReveal(intent.prompt || "", params.event?.messageReply?.body || "");
@@ -334,7 +409,7 @@ class STAgent {
     }
 
     if (!this.hasProviderKey("sonic")) {
-      return this.sendText("Clé API Sonic manquante. Configure config.stai.sonic puis redémarre.", false);
+      return this.sendText("Cle API Sonic manquante. Configure config.stai.sonic puis redemarre.", false);
     }
 
     try {
@@ -352,11 +427,11 @@ class STAgent {
         shell: async () => ({ text: await this.runShell(intent.command), registerReply: false, rawText: true }),
         unsend_reply: async () => {
           await safeApiCall(() => params.api.unsendMessage(intent.messageID), "unsendMessage");
-          return { text: `Message supprimé : ${intent.messageID}`, registerReply: false };
+          return { text: `Message supprime : ${intent.messageID}`, registerReply: false };
         },
         react_reply: async () => {
           await safeApiCall(() => params.api.setMessageReaction(intent.emoji, intent.messageID, null, true), "setMessageReaction");
-          return { text: `Réaction ${intent.emoji} envoyée.`, registerReply: false };
+          return { text: `Reaction ${intent.emoji} envoyee.`, registerReply: false };
         },
         chat: () => this.chat(intent.prompt, [], revealCode)
       };
@@ -402,7 +477,7 @@ class STAgent {
 
     const folder = pending.folder === "events" ? "events" : "cmds";
     const fileName = pending.fileName || (folder === "events" ? "stai_event" : "stai_cmd");
-    const prompt = pending.prompt || "Créer un module ST-BOT propre et sans erreur.";
+    const prompt = pending.prompt || "Creer un module ST-BOT propre et sans erreur.";
 
     const res = pending.mode === "fix"
       ? await this.fixItems(folder, { files: [fileName], prompt })
@@ -438,7 +513,7 @@ class STAgent {
 
   async clearSessionHistory() {
     this.memoryStore().delete(this.sessionKey());
-    return this.sendText("Mémoire STAI effacée pour ce chat.", false);
+    return this.sendText("Memoire STAI effacee pour ce chat.", false);
   }
 
   parseIntent(args, event) {
@@ -474,7 +549,7 @@ class STAgent {
     if (["-sh", "--shell", "shell"].includes(first)) return { type: "shell", command: rest.join(" ").trim() };
     if (["-provider", "--provider", "provider"].includes(first)) return { type: "switch_provider", provider: "sonic" };
 
-    return { type: "chat", prompt: promptFromArgs || replyBody || "Présente-toi." };
+    return { type: "chat", prompt: promptFromArgs || replyBody || "Presente-toi." };
   }
 
   parseCreate(rest, itemType) {
@@ -484,7 +559,7 @@ class STAgent {
       names = rest[0].split(",").map(v => safeBaseName(v)).filter(Boolean);
       prompt = rest.slice(1).join(" ").trim();
     }
-    if (!prompt) prompt = `Créer un ${itemType} ST-BOT propre et sans erreur.`;
+    if (!prompt) prompt = `Creer un ${itemType} ST-BOT propre et sans erreur.`;
     if (!names.length) names = [slugFromPrompt(prompt, itemType === "event" ? "stai_event" : "stai_cmd")];
     return { prompt, names };
   }
@@ -508,18 +583,18 @@ class STAgent {
   async sendHelp() {
     const prefix = this.params.prefix || global.GoatBot?.config?.prefix || "!";
     const helpText = [
-      "STAI — Assistant unique",
-      `${prefix}stai <idée> : idée + fichier (réagis 👍 pour installer)`,
-      `${prefix}stai jeu <thème> : prépare un jeu prêt à installer`,
-      `${prefix}stai -c nom.js <cmd> : crée une commande`,
-      `${prefix}stai -e nom.js <evt> : crée un event`,
+      "STAI - Assistant unique",
+      `${prefix}stai <idee> : idee + fichier (reagis 👍 pour installer)`,
+      `${prefix}stai jeu <theme> : prepare un jeu pret a installer`,
+      `${prefix}stai -c nom.js <cmd> : cree une commande`,
+      `${prefix}stai -e nom.js <evt> : cree un event`,
       `${prefix}stai -fc fichier.js <fix> : corrige une commande`,
       `${prefix}stai -fe fichier.js <fix> : corrige un event`,
       `${prefix}stai -read chemin/fichier.js ou read @fichier.js : lit un fichier`,
-      `${prefix}stai -find <mot> : défile dans le dépôt`,
+      `${prefix}stai -find <mot> : cherche dans le depot`,
       `${prefix}stai -sh <cmd> : shell`,
-      `${prefix}stai -clear : efface la mémoire`,
-      "Réponds au message pour continuer, ou demande « montre le code »."
+      `${prefix}stai -clear : efface la memoire`,
+      "Reponds au message pour continuer, ou demande montre le code."
     ].join("\n");
     return this.sendText(helpText, false, null, { revealCode: false });
   }
@@ -563,9 +638,9 @@ class STAgent {
   async proposeInstall(folder, fileName, prompt, isGame = false) {
     const rel = `${folder === "events" ? "scripts/events" : "scripts/cmds"}/${fileName}.js`;
     const text = [
-      isGame ? `Jeu proposé : ${prompt}` : `Proposition : ${prompt}`,
+      isGame ? `Jeu propose : ${prompt}` : `Proposition : ${prompt}`,
       `Fichier cible : ${rel}`,
-      "Réagis 👍 ou ✅ pour installer et charger, ou réponds pour ajuster."
+      "Reagis 👍 ou ✅ pour installer et charger, ou reponds pour ajuster."
     ].join("\n");
     return { registerReply: true, text, pendingAction: { mode: "create", folder, fileName, prompt } };
   }
@@ -573,13 +648,13 @@ class STAgent {
   async proposeIdeas(prompt) {
     const raw = await this.callProvider([{
       role: "user",
-      content: `Propose 3 idées courtes et originales en français pour un bot Messenger GoatBot/ST-BOT selon : "${prompt}". Pas de code JS.`
+      content: `Propose 3 idees courtes et originales en francais pour un bot Messenger GoatBot/ST-BOT selon : "${prompt}". Pas de code JS.`
     }], { temperature: 0.6 });
     const fileName = slugFromPrompt(prompt, "stai_idee");
     const text = [
       stripThinkBlocks(raw),
-      `Fichier cible pour la 1re idée : scripts/cmds/${fileName}.js`,
-      "Réagis 👍 ou ✅ pour l'installer, ou réponds pour modifier l'idée."
+      `Fichier cible pour la 1re idee : scripts/cmds/${fileName}.js`,
+      "Reagis 👍 ou ✅ pour l'installer, ou reponds pour modifier l'idee."
     ].join("\n\n");
     return { registerReply: true, text, pendingAction: { mode: "create", folder: "cmds", fileName, prompt } };
   }
@@ -611,7 +686,7 @@ class STAgent {
     const botID = this.params.api?.getCurrentUserID ? String(this.params.api.getCurrentUserID()) : String(global.GoatBot?.botID || "");
     const threadData = global.db?.allThreadData?.find(t => String(t.threadID) === threadID);
     const userData = global.db?.allUserData?.find(u => String(u.userID) === senderID);
-    return `Tu es STAI — agent unique ST-BOT. Propose des idées, indique le fichier cible, et évite d'envoyer du code JS sauf si demandé.\nSource d'images réelles : ${PIN_API_BASE}?query=...&limit=10\nBot: ${global.GoatBot?.botName || "ST-BOT"} (${botID}) | Prefix: ${global.GoatBot?.config?.prefix || "!"}\nSender: ${userData?.name || senderID} (${senderID}) | Thread: ${threadData?.threadName || threadID} (${threadID})`;
+    return `Tu es STAI - agent unique ST-BOT. Propose des idees, indique le fichier cible, et evite d'envoyer du code JS sauf si demande.\nSource d'images reelles : ${PIN_API_BASE}?query=...&limit=10\nBot: ${global.GoatBot?.botName || "ST-BOT"} (${botID}) | Prefix: ${global.GoatBot?.config?.prefix || "!"}\nSender: ${userData?.name || senderID} (${senderID}) | Thread: ${threadData?.threadName || threadID} (${threadID})`;
   }
 
   async projectContext(extraFiles = [], maxChars = null) {
@@ -781,7 +856,7 @@ class STAgent {
   }
 
   directRead = async (relPath) => ({ text: relPath ? await this.readFile(relPath) : "Indique un chemin de fichier.", registerReply: false, rawText: true });
-  directFind = async (query) => { const r = await this.findFiles(query, 50); return { text: r.length ? r.map((f, i) => `${i + 1}. ${f}`).join("\n") : `Aucun fichier trouvé pour : ${query}`, registerReply: false, rawText: true }; };
+  directFind = async (query) => { const r = await this.findFiles(query, 50); return { text: r.length ? r.map((f, i) => `${i + 1}. ${f}`).join("\n") : `Aucun fichier trouve pour : ${query}`, registerReply: false, rawText: true }; };
   directInventory = async (kind = "all") => {
     const readDir = async (rel) => (await fs.readdir(path.join(WORKDIR, rel)).catch(() => [])).filter(n => n.endsWith(".js") && !n.endsWith(".bak")).sort();
     const inv = { commands: (await readDir("scripts/cmds")).slice(0, 260), events: (await readDir("scripts/events")).slice(0, 120) };
@@ -935,7 +1010,7 @@ class STAgent {
       global.GoatBot[mapName].set(loaded.config.name, loaded);
 
       await this.saveHistory(meta.actionType, normalizedFolder, `${rawBase}.js`, meta.prompt, true, "");
-      return `${relativePath(abs)} installé et chargé (${loaded.config.name})`;
+      return `${relativePath(abs)} installe et charge (${loaded.config.name})`;
     } catch (err) {
       try {
         if (hadOriginal) {
@@ -951,7 +1026,7 @@ class STAgent {
           await fs.remove(abs);
         }
       } catch (_) {}
-      throw new Error(`Rollback effectué sur ${normalizedFolder}/${rawBase}.js : ${err.message}`);
+      throw new Error(`Rollback effectue sur ${normalizedFolder}/${rawBase}.js : ${err.message}`);
     }
   }
 
