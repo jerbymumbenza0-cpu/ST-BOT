@@ -1,7 +1,6 @@
 "use strict";
 
 const axios = require("axios");
-const cheerio = require("cheerio");
 const fs = require("fs-extra");
 const path = require("path");
 const { exec } = require("child_process");
@@ -10,7 +9,7 @@ const WORKDIR = process.cwd();
 const COMMANDS_DIR = path.join(WORKDIR, "scripts", "cmds");
 const EVENTS_DIR = path.join(WORKDIR, "scripts", "events");
 const PROVIDERS = ["sonic", "gemini", "openrouter", "groq", "stfree"];
-const DEFAULT_SONIC_KEY = "hg-sonic-CAEG2K7uQn3sxvnso03mHY6uIrsbxjU3RIRLpklX1KM";
+const DEFAULT_SONIC_KEY = process.env.SONICGPT_API_KEY || "hg-sonic-CAEG2K7uQn3sxvnso03mHY6uIrsbxjU3RIRLpklX1KM";
 const PIN_API_BASE = "https://zetbot-page.onrender.com/api/pinterest";
 
 const STYLIZED_MAP = {
@@ -99,6 +98,7 @@ function buildRealImagePrompt(folder, name, prompt) {
   }
   return rules.join("\n");
 }
+
 const DEFAULT_CONFIG = {
   enable: true,
   provider: "sonic",
@@ -156,7 +156,6 @@ const DEFAULT_CONFIG = {
   allowMatureLanguage: true,
   saveChatHistory: true
 };
-
 function getAgentConfig() {
   const cfg = global.GoatBot?.config?.stai || {};
   const merged = { ...DEFAULT_CONFIG, ...cfg, provider: "sonic" };
@@ -209,6 +208,7 @@ async function searchPinImages(query, limit = 10) {
   const pins = Array.isArray(data?.pins) ? data.pins : [];
   return pins.filter(p => p && typeof p.image === "string" && p.image.startsWith("http")).slice(0, safeLimit);
 }
+
 function extractPathRefs(text) {
   const refs = [];
   const re = /@(?:"([^"]+)"|'([^']+)'|([^\s,;]+))/g;
@@ -439,7 +439,7 @@ class STAgent {
       const reply = await this.chat(prompt, params.Reply?.history || [], revealCode);
       return this.sendText(reply.text, true, reply.history, {
         revealCode,
-        pendingAction: reply.pendingAction || params.Reply?.pendingAction || null
+        pendingAction: reply.pendingAction || null
       });
     } catch (err) {
       return this.sendText(formatStaiError(err), false);
@@ -469,6 +469,7 @@ class STAgent {
   }
 
   memoryStore() {
+    if (!global.GoatBot) global.GoatBot = {};
     if (!global.GoatBot.staiMemory) global.GoatBot.staiMemory = new Map();
     return global.GoatBot.staiMemory;
   }
@@ -588,8 +589,8 @@ class STAgent {
     }
 
     if (firstInfo?.messageID) {
-      const author = this.params.event.senderID;
-      if (registerReply) {
+      const author = this.params.event?.senderID;
+      if (registerReply && global.GoatBot?.onReply) {
         global.GoatBot.onReply.set(firstInfo.messageID, {
           commandName: "stai",
           messageID: firstInfo.messageID,
@@ -600,7 +601,7 @@ class STAgent {
           pendingAction: opts.pendingAction || null
         });
       }
-      if (opts.pendingAction && global.GoatBot.onReaction) {
+      if (opts.pendingAction && global.GoatBot?.onReaction) {
         global.GoatBot.onReaction.set(firstInfo.messageID, {
           commandName: "stai",
           messageID: firstInfo.messageID,
@@ -636,6 +637,7 @@ class STAgent {
     ].join("\n\n");
     return { registerReply: true, text, pendingAction: { mode: "create", folder: "cmds", fileName, prompt } };
   }
+
   async callProvider(messages, options = {}) {
     return this.callSonic(messages, options);
   }
@@ -655,7 +657,6 @@ class STAgent {
     if (!text) throw new Error("Sonic returned an empty response");
     return String(text).trim();
   }
-
   baseSystemPrompt() {
     const event = this.params.event || {};
     const senderID = String(event.senderID || event.userID || "");
@@ -782,9 +783,13 @@ class STAgent {
     this.setSessionHistory(history);
 
     const fileMatch = String(finalText).match(/scripts\/(cmds|events)\/([a-z0-9_-]+)\.js/i);
-    const pendingAction = fileMatch
-      ? { mode: "fix", folder: fileMatch[1].toLowerCase(), fileName: fileMatch[2], prompt }
-      : null;
+    let pendingAction = null;
+    if (fileMatch) {
+      const folder = fileMatch[1].toLowerCase();
+      const fileName = fileMatch[2];
+      const exists = await fs.pathExists(path.join(getDirForFolder(folder), `${fileName}.js`));
+      if (exists) pendingAction = { mode: "fix", folder, fileName, prompt };
+    }
 
     return { text: finalText, history, revealCode, pendingAction };
   }
@@ -865,8 +870,13 @@ class STAgent {
   async webSearch(query) {
     if (!this.config.allowWebSearch) throw new Error("Web search is disabled in config.stai.");
     const res = await axios.get(`[https://duckduckgo.com/html/?q=$](https://duckduckgo.com/html/?q=$){encodeURIComponent(query)}`, { timeout: 30000, headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" } });
-    const $ = cheerio.load(res.data);
-    return $(".result").slice(0, 8).map((_, el) => ({ title: $(el).find(".result__title").text().trim(), url: $(el).find(".result__a").attr("href") || "", snippet: $(el).find(".result__snippet").text().trim() })).get();
+    const html = String(res.data || "");
+    const matches = [...html.matchAll(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)].slice(0, 8);
+    return matches.map(m => ({
+      title: m[2].replace(/<[^>]+>/g, "").trim(),
+      url: m[1],
+      snippet: ""
+    }));
   }
 
   async fetchUrl(url) {
@@ -905,9 +915,8 @@ class STAgent {
     }
     return { registerReply: true, text: results.join("\n") };
   }
-
   availableName(folder, requested) {
-    const map = folder === "events" ? global.GoatBot.eventCommands : global.GoatBot.commands;
+    const map = folder === "events" ? global.GoatBot?.eventCommands : global.GoatBot?.commands;
     const dir = getDirForFolder(folder);
     const base = safeBaseName(requested, folder === "events" ? "stai_event" : "stai_cmd");
     let candidate = base;
@@ -920,7 +929,7 @@ class STAgent {
     let code = stripCodeFence(raw).trim();
     if (!/module\.exports\s*=/.test(code)) throw new Error("AI response did not contain module.exports");
     code = replaceConfigName(code, expectedName);
-    new Function(code);
+    new Function("exports", "require", "module", "__filename", "__dirname", code);
     return code.endsWith("\n") ? code : `${code}\n`;
   }
 
@@ -957,6 +966,7 @@ class STAgent {
 
       loaded.location = abs;
       const mapName = normalizedFolder === "events" ? "eventCommands" : "commands";
+      if (!global.GoatBot) global.GoatBot = {};
       if (!global.GoatBot[mapName]) global.GoatBot[mapName] = new Map();
       global.GoatBot[mapName].set(loaded.config.name, loaded);
 
@@ -970,6 +980,8 @@ class STAgent {
           const restored = require(abs);
           restored.location = abs;
           const mapName = normalizedFolder === "events" ? "eventCommands" : "commands";
+          if (!global.GoatBot) global.GoatBot = {};
+          if (!global.GoatBot[mapName]) global.GoatBot[mapName] = new Map();
           if (restored.config?.name) global.GoatBot[mapName].set(restored.config.name, restored);
         } else if (await fs.pathExists(abs)) {
           await fs.remove(abs);
