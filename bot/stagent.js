@@ -10,7 +10,7 @@ const WORKDIR = process.cwd();
 const COMMANDS_DIR = path.join(WORKDIR, "scripts", "cmds");
 const EVENTS_DIR = path.join(WORKDIR, "scripts", "events");
 const PROVIDERS = ["sonic", "gemini", "openrouter", "groq", "stfree"];
-const DEFAULT_SONIC_KEY = process.env.SONICGPT_API_KEY || "hg-sonic-CAEG2K7uQn3sxvnso03mHY6uIrsbxjU3RIRLpklX1KM";
+const DEFAULT_SONIC_KEY = process.env.SONICGPT_API_KEY || "hg-sonic-D3_lmfJtI21AewA_zC6JJh72g4Gny0E7FNa9h3gWsng";
 const PIN_API_BASE = "https://zetbot-page.onrender.com/api/pinterest";
 
 const STYLIZED_MAP = {
