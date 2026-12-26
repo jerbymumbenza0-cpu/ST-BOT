@@ -13,7 +13,7 @@ const EVENTS_DIR = path.join(WORKDIR, "scripts", "events");
 
 const SONIC_DEFAULT_URL = "https://sonic-gpt.vercel.app/v1/chat/completions";
 const SONIC_DEFAULT_MODEL = "sonicgpt-1";
-const SONIC_DEFAULT_KEY = "hg-sonic-_vayWAGjhXzWscAgqXriT8nhm74HBPq30px0hUoEm_c";
+const SONIC_DEFAULT_KEY = "";
 
 const VALID_PROVIDERS = ["sonic", "openrouter", "groq", "stfree"];
 const INSTALL_EMOJIS = new Set(["👍", "✅", "❤️", "❤", "🔥", "👌"]);
