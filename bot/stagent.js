@@ -179,9 +179,90 @@ function isTextFile(filePath) {
 }
 
 function safeBaseName(name, fallback = "stai_item") {
-  let base = String(name || "").replace(/\.js$/i, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+\vert{}_+$/g, "").slice(0, 16);
+  let base = String(name || "")
+    .replace(/\.js$/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 16);
   if (!base) base = fallback;
-  if (/^\d/.test(base)) base = `st${base}`; return base; }  function slugFromPrompt(prompt, fallback) { const stop = new Set(["make", "create", "build", "add", "new", "command", "cmd", "event", "for", "with", "using", "use", "a", "an", "the", "to", "in", "on", "bot", "user", "group", "chat", "message", "msg", "reply", "send", "get", "show"]); const words = String(prompt \vert{}\vert{} "").toLowerCase().match(/[a-z0-9]+/g) \vert{}\vert{} []; const useful = words.filter(w => w.length > 2 && !stop.has(w)).slice(0, 2); return safeBaseName(useful.join("_") \vert{}\vert{} fallback \vert{}\vert{} "stai_cmd", fallback); }  function splitMessage(text, size) { text = String(text \vert{}\vert{} ""); if (text.length <= size) return [text \vert{}\vert{} "No response."]; const chunks = []; let rest = text; while (rest.length > size) { let cut = rest.lastIndexOf("\n", size); if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size); if (cut < size * 0.45) cut = size; chunks.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim(); } if (rest) chunks.push(rest); return chunks; }  function redactSecrets(value, depth = 0) { if (depth > 5) return "[MaxDepth]"; if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1)); if (!value \vert{}\vert{} typeof value !== "object") return value; const out = {}; for (const [key, val] of Object.entries(value)) { const k = key.toLowerCase(); out[key] = (k.includes("key") \vert{}\vert{} k.includes("token") \vert{}\vert{} k.includes("secret") \vert{}\vert{} k.includes("password") \vert{}\vert{} k.includes("cookie") \vert{}\vert{} k.includes("appstate")) ? (val ? "[REDACTED]" : val) : redactSecrets(val, depth + 1); } return out; }  function sanitizeSecrets(content, relPath = "") { let text = String(content \vert{}\vert{} ""); if (relPath && !/(config\vert{}account\vert{}cookie\vert{}fbstate\vert{}state\vert{}session\vert{}token\vert{}secret\vert{}password\vert{}credential)/i.test(relPath)) return text; text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]"); text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]"); text = text.replace(/("[^"]*(?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)[^"]*"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"'); text = text.replace(/((?:apiKey\vert{}token\vert{}secret\vert{}password\vert{}cookie\vert{}xs\vert{}c_user\vert{}datr\vert{}fr\vert{}sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]"); return text; }  function providerMessageFromResponse(data) { if (!data) return ""; if (typeof data === "string") return sanitizeSecrets(data); const message = data.error?.message \vert{}\vert{} data.message \vert{}\vert{} data.error; return typeof message === "string" ? sanitizeSecrets(message) : sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600)); }  function formatStaiError(err) { if (err?.response) { const status = err.response.status; const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
+  if (/^\d/.test(base)) base = `st${base}`;
+  return base;
+}
+
+function slugFromPrompt(prompt, fallback) {
+  const stop = new Set([
+    "make", "create", "build", "add", "new", "command", "cmd", "event",
+    "for", "with", "using", "use", "a", "an", "the", "to", "in", "on",
+    "bot", "user", "group", "chat", "message", "msg", "reply", "send", "get", "show"
+  ]);
+  const words = String(prompt || "").toLowerCase().match(/[a-z0-9]+/g) || [];
+  const useful = words.filter(w => w.length > 2 && !stop.has(w)).slice(0, 2);
+  return safeBaseName(useful.join("_") || fallback || "stai_cmd", fallback);
+}
+
+function splitMessage(text, size) {
+  text = String(text || "");
+  if (text.length <= size) return [text || "No response."];
+  const chunks = [];
+  let rest = text;
+  while (rest.length > size) {
+    let cut = rest.lastIndexOf("\n", size);
+    if (cut < size * 0.45) cut = rest.lastIndexOf(" ", size);
+    if (cut < size * 0.45) cut = size;
+    chunks.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+function redactSecrets(value, depth = 0) {
+  if (depth > 5) return "[MaxDepth]";
+  if (Array.isArray(value)) return value.slice(0, 30).map(v => redactSecrets(v, depth + 1));
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, val] of Object.entries(value)) {
+    const k = key.toLowerCase();
+    out[key] = (
+      k.includes("key") ||
+      k.includes("token") ||
+      k.includes("secret") ||
+      k.includes("password") ||
+      k.includes("cookie") ||
+      k.includes("appstate")
+    )
+      ? (val ? "[REDACTED]" : val)
+      : redactSecrets(val, depth + 1);
+  }
+  return out;
+}
+
+function sanitizeSecrets(content, relPath = "") {
+  let text = String(content || "");
+  if (relPath && !/(config|account|cookie|fbstate|state|session|token|secret|password|credential)/i.test(relPath)) {
+    return text;
+  }
+  text = text.replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_OPENROUTER_KEY]");
+  text = text.replace(/hg-sonic-[a-z0-9_-]+/gi, "[REDACTED_SONIC_KEY]");
+  text = text.replace(/("[^"]*(?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)[^"]*"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"');
+  text = text.replace(/((?:apiKey|token|secret|password|cookie|xs|c_user|datr|fr|sb)\s*=\s*)[^\s;]+/gi, "$1[REDACTED]");
+  return text;
+}
+
+function providerMessageFromResponse(data) {
+  if (!data) return "";
+  if (typeof data === "string") return sanitizeSecrets(data);
+  const message = data.error?.message || data.message || data.error;
+  return typeof message === "string"
+    ? sanitizeSecrets(message)
+    : sanitizeSecrets(JSON.stringify(redactSecrets(data)).slice(0, 600));
+}
+
+function formatStaiError(err) {
+  if (err?.response) {
+    const status = err.response.status;
+    const statusText = err.response.statusText ? ` ${err.response.statusText}` : "";
     const providerText = providerMessageFromResponse(err.response.data);
     const hints = {
       401: "API key was rejected.",
