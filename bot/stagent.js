@@ -1,6 +1,7 @@
 "use strict";
 
 const axios = require("axios");
+const cheerio = require("cheerio");
 const fs = require("fs-extra");
 const path = require("path");
 const { exec } = require("child_process");
@@ -869,14 +870,29 @@ class STAgent {
 
   async webSearch(query) {
     if (!this.config.allowWebSearch) throw new Error("Web search is disabled in config.stai.");
-    const res = await axios.get(`[https://duckduckgo.com/html/?q=$](https://duckduckgo.com/html/?q=$){encodeURIComponent(query)}`, { timeout: 30000, headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" } });
-    const html = String(res.data || "");
-    const matches = [...html.matchAll(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)].slice(0, 8);
-    return matches.map(m => ({
-      title: m[2].replace(/<[^>]+>/g, "").trim(),
-      url: m[1],
-      snippet: ""
-    }));
+    const cleanQuery = String(query || "").trim();
+    if (!cleanQuery) return [];
+    const url = `[https://duckduckgo.com/html/?q=$](https://duckduckgo.com/html/?q=$){encodeURIComponent(cleanQuery)}`;
+    const res = await axios.get(url, { timeout: 30000, headers: { "User-Agent": "Mozilla/5.0 STAI/1.0" } });
+    const $ = cheerio.load(String(res.data || ""));
+    return $(".result")
+      .slice(0, 8)
+      .map((_, el) => {
+        const anchor = $(el).find(".result__a").first();
+        const rawHref = anchor.attr("href") || "";
+        let finalUrl = rawHref;
+        try {
+          const parsed = new URL(rawHref, "[https://duckduckgo.com](https://duckduckgo.com)");
+          finalUrl = parsed.searchParams.get("uddg") || rawHref;
+        } catch (_) {}
+        return {
+          title: ($(el).find(".result__title").text() || anchor.text() || "").replace(/\s+/g, " ").trim(),
+          url: finalUrl,
+          snippet: ($(el).find(".result__snippet").text() || "").replace(/\s+/g, " ").trim()
+        };
+      })
+      .get()
+      .filter(item => item.title || item.url);
   }
 
   async fetchUrl(url) {
