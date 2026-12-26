@@ -29,7 +29,6 @@ function normalizeUrl(raw, fallback = "") {
   } catch (_) {}
   return fallback;
 }
-
 const STYLIZED_MAP = {
   a: "ᥲ", b: "ᑲ", c: "ᥴ", d: "ძ", e: "ᥱ", f: "𝖿", g: "𝗀", h: "һ",
   i: "і", j: "ȷ", k: "k", l: "ᥣ", m: "m", n: "ᥒ", o: "᥆", p: "⍴",
@@ -175,7 +174,6 @@ const DEFAULT_CONFIG = {
   allowMatureLanguage: true,
   saveChatHistory: true
 };
-
 function getAgentConfig() {
   const cfg = global.GoatBot?.config?.stai || {};
   const merged = { ...DEFAULT_CONFIG, ...cfg, provider: "sonic" };
@@ -304,7 +302,6 @@ const stripThinkBlocks = (text) => String(text || "").replace(/<think>[\s\S]*?<\
 const firstConfigName = (code, fallback) => safeBaseName((String(code || "").match(/\bname\s*:\s*["'`]([^"'`]+)["'`]/) || [])[1], fallback);
 const replaceConfigName = (code, name) => /\bname\s*:\s*["'`][^"'`]+["'`]/.test(code) ? code.replace(/\bname\s*:\s*["'`][^"'`]+["'`]/, `name: "${name}"`) : code;
 const getDirForFolder = (folder) => folder === "events" ? EVENTS_DIR : COMMANDS_DIR;
-
 class STAgent {
   constructor(params = {}) {
     this.params = params;
@@ -319,7 +316,6 @@ class STAgent {
     if (provider === "groq") return Boolean(pc.apiKey || process.env.GROQ_API_KEY);
     if (provider === "stfree") return Boolean(pc.accountId && pc.apiToken);
     return false;
-  }
   }
 
   async handle(params = this.params) {
@@ -414,7 +410,6 @@ class STAgent {
 
     return this.sendText(res.text || res, true, params.Reaction?.history || [], { revealCode: false });
   }
-
   sessionKey() {
     const e = this.params.event || {};
     return `${e.threadID || "unknown"}:${e.senderID || e.userID || "unknown"}`;
@@ -565,7 +560,6 @@ class STAgent {
     }
     return firstInfo;
   }
-
   async proposeInstall(folder, fileName, prompt, isGame = false) {
     const rel = `${folder === "events" ? "scripts/events" : "scripts/cmds"}/${fileName}.js`;
     const text = [
@@ -746,7 +740,6 @@ class STAgent {
 
     return { text: finalText, history, revealCode, pendingAction };
   }
-
   async executeTool(action) {
     try {
       const api = this.params.api;
@@ -844,7 +837,6 @@ class STAgent {
           snippet: ($(el).find(".result__snippet").text() || "").replace(/\s+/g, " ").trim()
         };
       })
-      })
       .get()
       .filter(item => item.title || item.url);
   }
@@ -864,7 +856,6 @@ class STAgent {
       resolve(truncate([stdout && `stdout:\n${stdout}`, stderr && `stderr:\n${stderr}`, err && `error:\n${err.message}`].filter(Boolean).join("\n\n") || "OK", 12000));
     }));
   }
-
   async createItem(folder, intent) {
     if (!this.config.allowFileWrite) throw new Error("File write is disabled in config.stai.");
     const results = [];
