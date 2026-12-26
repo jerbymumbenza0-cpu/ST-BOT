@@ -13,6 +13,108 @@ const VISION_KEY = process.env.MARCUS_VISION_KEY || API_KEY;
 const sessions = new Map();
 const handledMessages = new Set();
 
+// Clavier exact : a -> z
+const STYLIZED_MAP = {
+  a: "ᥲ",
+  b: "ᑲ",
+  c: "ᥴ",
+  d: "ძ",
+  e: "ᥱ",
+  f: "𝖿",
+  g: "g",
+  h: "һ",
+  i: "і",
+  j: "ȷ",
+  k: "k",
+  l: "ᥣ",
+  m: "m",
+  n: "ᥒ",
+  o: "᥆",
+  p: "⍴",
+  q: "𝗊",
+  r: "r",
+  s: "s",
+  t: "𝗍",
+  u: "ᥙ",
+  v: "᥎",
+  w: "ᥕ",
+  x: "᥊",
+  y: "ᥡ",
+  z: "z",
+  A: "ᥲ",
+  B: "ᑲ",
+  C: "ᥴ",
+  D: "ძ",
+  E: "ᥱ",
+  F: "𝖿",
+  G: "g",
+  H: "һ",
+  I: "і",
+  J: "ȷ",
+  K: "k",
+  L: "ᥣ",
+  M: "m",
+  N: "ᥒ",
+  O: "᥆",
+  P: "⍴",
+  Q: "𝗊",
+  R: "r",
+  S: "s",
+  T: "𝗍",
+  U: "ᥙ",
+  V: "᥎",
+  W: "ᥕ",
+  X: "᥊",
+  Y: "ᥡ",
+  Z: "z"
+};
+
+function stylizeText(text) {
+  const input = String(text || "");
+  let result = "";
+  let inCodeBlock = false;
+  let inInlineCode = false;
+  let inUrl = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    const nextThree = input.slice(i, i + 3);
+
+    if (nextThree === "```") {
+      inCodeBlock = !inCodeBlock;
+      result += "```";
+      i += 2;
+      continue;
+    }
+
+    if (!inCodeBlock && ch === "`") {
+      inInlineCode = !inInlineCode;
+      result += ch;
+      continue;
+    }
+
+    if (inCodeBlock || inInlineCode) {
+      result += ch;
+      continue;
+    }
+
+    if (input.slice(i, i + 7) === "http://" || input.slice(i, i + 8) === "https://") {
+      inUrl = true;
+    }
+    if (inUrl && /\s/.test(ch)) {
+      inUrl = false;
+    }
+    if (inUrl) {
+      result += ch;
+      continue;
+    }
+
+    result += STYLIZED_MAP[ch] || ch;
+  }
+
+  return result;
+}
+
 function markAsHandled(messageID) {
   if (!messageID) return false;
   if (handledMessages.has(messageID)) return true;
@@ -42,18 +144,20 @@ function getSystemPrompt() {
   return [
     "Tu es Marcus, une IA cool, posée, stylée et directe.",
     "Réponds en français avec un ton naturel, fluide et un peu décontracté, sans en faire des tonnes.",
-    "Quand on t'envoie une photo de devoir, d'exercice ou de cours : lis bien l'image, explique étape par étape, vérifie les calculs et aide l'utilisateur à comprendre (ne balance pas juste la réponse sèche)."
+    "Évite toujours les longs messages : va droit au but en 1 à 3 phrases courtes, sans pavés ni listes à rallonge.",
+    "Même sur une photo de devoir, d'exercice ou de cours : donne l'essentiel et la méthode en très court, sans développer longtemps."
   ].join(" ");
 }
 
-function truncate(str, max = 3500) {
+function truncate(str, max = 450) {
   if (!str) return "";
   return str.length > max ? str.slice(0, max) + "\n... [tronqué]" : str;
 }
 
 function formatMarcus(text) {
-  const clean = truncate(String(text || "").trim(), 3300);
-  return `╭─ 𝗠𝗔𝗥𝗖𝗨𝗦\n╰─────────────\n${clean}`;
+  const clean = truncate(String(text || "").trim(), 450);
+  const styled = stylizeText(clean);
+  return `╭─ 𝗠𝗔𝗥𝗖𝗨𝗦\n╰─────────────\n${styled}`;
 }
 
 function extractPhotoUrls(event) {
@@ -73,7 +177,8 @@ async function callAI(messages, hasImages) {
     {
       model,
       messages,
-      temperature: hasImages ? 0.35 : 0.8
+      temperature: hasImages ? 0.35 : 0.7,
+      max_tokens: hasImages ? 350 : 160
     },
     {
       headers: {
@@ -109,6 +214,7 @@ async function handleChat(senderID, text, message, event, api, photoUrls = []) {
   const activePhotos = photoUrls.length > 0 ? photoUrls : session.lastPhotos;
   const userContent = buildUserContent(text, activePhotos);
 
+  session.messages[0] = { role: "system", content: getSystemPrompt() };
   session.messages.push({ role: "user", content: userContent });
   const trimmed = [session.messages[0], ...session.messages.slice(-10)];
 
