@@ -21,6 +21,23 @@ function markAsHandled(messageID) {
   return false;
 }
 
+async function reactToMessage(api, message, messageID, emoji) {
+  if (!messageID) return;
+  try {
+    if (typeof message?.react === "function") {
+      await message.react(emoji, messageID);
+      return;
+    }
+    if (typeof api?.setMessageReaction === "function") {
+      await new Promise((resolve) => {
+        api.setMessageReaction(emoji, messageID, () => resolve(), true);
+      });
+    }
+  } catch (_) {
+    // Ignore si l'API de réaction n'est pas dispo sur ce transport
+  }
+}
+
 function getSystemPrompt() {
   return [
     "Tu es Marcus, une IA cool, posée, stylée et directe.",
@@ -45,6 +62,7 @@ function extractPhotoUrls(event) {
     .filter((a) => a && (a.type === "photo" || a.type === "image") && a.url)
     .map((a) => a.url);
 }
+
 async function callAI(messages, hasImages) {
   const url = hasImages ? VISION_URL : SONIC_URL;
   const model = hasImages ? VISION_MODEL : SONIC_MODEL;
@@ -82,7 +100,7 @@ function buildUserContent(text, photoUrls) {
   return parts;
 }
 
-async function handleChat(senderID, text, message, photoUrls = []) {
+async function handleChat(senderID, text, message, event, api, photoUrls = []) {
   const session = sessions.get(senderID) || {
     messages: [{ role: "system", content: getSystemPrompt() }],
     lastPhotos: []
@@ -94,10 +112,14 @@ async function handleChat(senderID, text, message, photoUrls = []) {
   session.messages.push({ role: "user", content: userContent });
   const trimmed = [session.messages[0], ...session.messages.slice(-10)];
 
+  await reactToMessage(api, message, event?.messageID, "🔍");
+
   let answer;
   try {
     answer = await callAI(trimmed, activePhotos.length > 0);
+    await reactToMessage(api, message, event?.messageID, "✅");
   } catch (err) {
+    await reactToMessage(api, message, event?.messageID, "❌");
     if (activePhotos.length > 0) {
       session.messages.pop();
       throw new Error(
@@ -128,7 +150,7 @@ module.exports = {
   config: {
     name: "marcus",
     aliases: ["mrc"],
-    version: "2.4.0",
+    version: "2.5.0",
     author: "国︱PEDRI ぐ條",
     countDown: 2,
     role: 0,
@@ -140,7 +162,7 @@ module.exports = {
       fr: "{pn} <message> (+ photo)\nmarcus <message> (+ photo)\n{pn} -clear\nRéponds à un message de Marcus pour continuer sur le même devoir."
     }
   },
-  onStart: async function ({ message, event, args }) {
+  onStart: async function ({ message, event, args, api }) {
     if (markAsHandled(event.messageID)) return;
 
     const senderID = event.senderID;
@@ -157,14 +179,14 @@ module.exports = {
     }
 
     try {
-      return await handleChat(senderID, raw, message, photoUrls);
+      return await handleChat(senderID, raw, message, event, api, photoUrls);
     } catch (err) {
       const apiErr = err.response?.data?.error?.message || err.message;
       return message.reply(formatMarcus(`Erreur : ${apiErr}`));
     }
   },
 
-  onChat: async function ({ message, event }) {
+  onChat: async function ({ message, event, api }) {
     const body = (event.body || "").trim();
     const photoUrls = extractPhotoUrls(event);
 
@@ -189,14 +211,14 @@ module.exports = {
     }
 
     try {
-      return await handleChat(senderID, raw, message, photoUrls);
+      return await handleChat(senderID, raw, message, event, api, photoUrls);
     } catch (err) {
       const apiErr = err.response?.data?.error?.message || err.message;
       return message.reply(formatMarcus(`Erreur : ${apiErr}`));
     }
   },
 
-  onReply: async function ({ message, event, Reply }) {
+  onReply: async function ({ message, event, Reply, api }) {
     if (!Reply || Reply.commandName !== "marcus") return;
     if (Reply.author && event.senderID !== Reply.author && !global.utils?.isAdmin?.(event.senderID)) return;
 
@@ -207,10 +229,14 @@ module.exports = {
     if (!text && photoUrls.length === 0) return;
 
     try {
-      return await handleChat(event.senderID, text, message, photoUrls);
+      return await handleChat(senderIDFallback(event), text, message, event, api, photoUrls);
     } catch (err) {
       const apiErr = err.response?.data?.error?.message || err.message;
       return message.reply(formatMarcus(`Erreur : ${apiErr}`));
     }
   }
 };
+
+function senderIDFallback(event) {
+  return event.senderID;
+}
