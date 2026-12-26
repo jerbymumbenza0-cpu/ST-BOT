@@ -8,11 +8,6 @@ const { promisify } = require("util");
 
 const execFileAsync = promisify(execFile);
 
-// ============================================================================
-// COLLE TA CLE GITHUB ICI (ou utilise process.env.GITHUB_TOKEN)
-// ============================================================================
-const CMD_GITHUB_TOKEN = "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"; // Ex: "github_pat_..." ou "ghp_..."
-
 const MAX_PUBLIC_LINES = 400;
 const PENDING_TTL_MS = 15 * 60 * 1000;
 
@@ -20,23 +15,6 @@ const repoState = new Map();
 const pendingChanges = new Map();
 const userSettings = new Map();
 const inflightLocks = new Set();
-const STYLIZED_MAP = {
-  a: "ᥲ", b: "ᑲ", c: "ᥴ", d: "ძ", e: "ᥱ", f: "𝖿", g: "ց", h: "һ",
-  i: "і", j: "ј", k: "κ", l: "ᥣ", m: "m", n: "ᥒ", o: "᥆", p: "⍴",
-  q: "𝗊", r: "r", s: "s", t: "𝗍", u: "ᥙ", v: "᥎", w: "w", x: "x",
-  y: "ᥡ", z: "z",
-  A: "A", B: "B", C: "C", D: "D", E: "E", F: "F", G: "G", H: "H",
-  I: "І", J: "J", K: "K", L: "L", M: "M", N: "N", O: "O", P: "P",
-  Q: "Q", R: "R", S: "S", T: "T", U: "U", V: "V", W: "W", X: "X",
-  Y: "Y", Z: "Z"
-};
-
-function stylize(text = "", enabled = true) {
-  if (!enabled) return String(text);
-  return Array.from(String(text))
-    .map((ch) => (Object.prototype.hasOwnProperty.call(STYLIZED_MAP, ch) ? STYLIZED_MAP[ch] : ch))
-    .join("");
-}
 
 function makeKey(event = {}) {
   const threadID = event.threadID ?? event.thread_id ?? "default";
@@ -49,19 +27,17 @@ function getSettings(key) {
   return {
     pdfMask: saved.pdfMask !== undefined ? Boolean(saved.pdfMask) : true,
     maxPublicLines: Number(saved.maxPublicLines) > 0 ? Number(saved.maxPublicLines) : MAX_PUBLIC_LINES,
-    stylized: saved.stylized !== undefined ? Boolean(saved.stylized) : true,
     autoInstall: saved.autoInstall !== undefined ? Boolean(saved.autoInstall) : true,
     viewerUrl: String(saved.viewerUrl || process.env.CODE_VIEWER_URL || "").replace(/\/+$/, "")
   };
 }
+
 function resolveToken(agent) {
-  const token = String(process.env.GITHUB_TOKEN || CMD_GITHUB_TOKEN || "").trim();
-  if (token && agent && typeof agent.setGitHubToken === "function") {
-    try {
-      agent.setGitHubToken(token);
-    } catch (_) {}
-  }
-  return token;
+  return String(
+    (agent && typeof agent.getGitHubToken === "function" ? agent.getGitHubToken() : "") ||
+      process.env.GITHUB_TOKEN ||
+      ""
+  ).trim();
 }
 
 function navLine(repo, branch = "main", filePath = "") {
@@ -73,13 +49,13 @@ function navLine(repo, branch = "main", filePath = "") {
     ? `➡️ ${cleanRepo} (${cleanBranch}) → ${cleanPath}`
     : `📂 ${cleanRepo} (${cleanBranch})`;
 }
-
 function scrub(text = "") {
   return String(text)
     .replace(/github_pat_[A-Za-z0-9_]+/g, "[REDACTED]")
     .replace(/gh[pousr]_[A-Za-z0-9]+/g, "[REDACTED]")
     .replace(/(mongodb(?:\+srv)?:\/\/[^:\s]+:)[^@\s]+(@)/gi, "$1[REDACTED]$2");
 }
+
 function toPdfAscii(text = "") {
   return scrub(text)
     .replace(/→/g, "->")
@@ -212,6 +188,7 @@ async function sendCodeAsPdf({ api, event, title, code, caption, viewerUrl }) {
     fs.unlink(tmpFile, () => {});
   }
 }
+
 function getValidPending(key) {
   const draft = pendingChanges.get(key);
   if (!draft) return null;
@@ -280,7 +257,7 @@ async function runPostCommitHook({ agent, draft, settings, api, event }) {
   } catch (err) {
     await safeSendMessage(
       api,
-      stylize(`Commit ok, hook cmd a verifier : ${scrub(err?.message || "erreur")}`, settings.stylized),
+      `Commit ok, hook cmd a verifier : ${scrub(err?.message || "erreur")}`,
       event.threadID,
       event.messageID
     );
@@ -302,9 +279,9 @@ async function applyPendingChange({ api, event, agent, token, key, settings }) {
     const hookStatus = await runPostCommitHook({ agent, draft, settings, api, event });
     const lines = [
       navLine(draft.repo, draft.branch, draft.filePath),
-      stylize(`Enregistre sur GitHub (${commitId}) !`, settings.stylized)
+      `Enregistre sur GitHub (${commitId}) !`
     ];
-    if (hookStatus) lines.push(stylize(hookStatus, settings.stylized));
+    if (hookStatus) lines.push(hookStatus);
 
     await safeSendMessage(api, lines.join("\n"), event.threadID, event.messageID);
     return true;
@@ -314,8 +291,8 @@ async function applyPendingChange({ api, event, agent, token, key, settings }) {
       api,
       [
         navLine(draft.repo, draft.branch, draft.filePath),
-        stylize(`Petit souci (brouillon garde) : ${msg}`, settings.stylized),
-        stylize("Reagis avec 👍 ou dis « oui » pour retenter.", settings.stylized)
+        `Petit souci (brouillon garde) : ${msg}`,
+        "Reagis avec 👍 ou dis « oui » pour retenter."
       ].join("\n"),
       event.threadID,
       event.messageID
@@ -359,22 +336,13 @@ async function handleReactionOrReply({ api, event, agent }) {
     /^(non|annule|cancel|stop)$/i.test(body);
 
   if (isConfirm) {
-    if (!token) {
-      await safeSendMessage(
-        api,
-        stylize("Ajoute ta cle dans CMD_GITHUB_TOKEN ou GITHUB_TOKEN.", settings.stylized),
-        event.threadID,
-        event.messageID
-      );
-      return true;
-    }
     await applyPendingChange({ api, event, agent, token, key, settings });
     return true;
   }
 
   if (isCancel) {
     pendingChanges.delete(key);
-    await safeSendMessage(api, stylize("C'est annule, tranquil.", settings.stylized), event.threadID, event.messageID);
+    await safeSendMessage(api, "C'est annule, tranquil.", event.threadID, event.messageID);
     return true;
   }
 
@@ -388,7 +356,6 @@ async function handleEvent({ api, event, agent }) {
   }
 
   const key = makeKey(event);
-  const settings = getSettings(key);
   const state = repoState.get(key);
   const logType = String(event.logMessageType || event.type || "").toLowerCase();
 
@@ -397,7 +364,7 @@ async function handleEvent({ api, event, agent }) {
     if (newName) {
       await safeSendMessage(
         api,
-        [navLine(state.active.repo, state.active.branch), stylize(`Salon renomme : ${newName}`, settings.stylized)].join("\n"),
+        [navLine(state.active.repo, state.active.branch), `Salon renomme : ${newName}`].join("\n"),
         event.threadID
       );
       return true;
@@ -412,15 +379,6 @@ async function handleCommand({ api, event, args = [], agent }) {
   if (await handleEvent({ api, event, agent })) return;
 
   const token = resolveToken(agent);
-  if (!token) {
-    return safeSendMessage(
-      api,
-      stylize("Ajoute ta nouvelle cle dans CMD_GITHUB_TOKEN ou dans GITHUB_TOKEN.", settings.stylized),
-      event.threadID,
-      event.messageID
-    );
-  }
-
   const state = repoState.get(key) || { list: [], active: null };
   const raw = (Array.isArray(args) ? args.join(" ") : String(args || event.body || "")).trim();
   const lower = raw.toLowerCase();
@@ -428,7 +386,7 @@ async function handleCommand({ api, event, args = [], agent }) {
   if (/^reglages?$/i.test(lower)) {
     return safeSendMessage(
       api,
-      `pdfMask: ${settings.pdfMask} | maxPublicLines: ${settings.maxPublicLines} | stylized: ${settings.stylized} | autoInstall: ${settings.autoInstall} | viewerUrl: ${settings.viewerUrl || "none"}`,
+      `pdfMask: ${settings.pdfMask} | maxPublicLines: ${settings.maxPublicLines} | autoInstall: ${settings.autoInstall} | viewerUrl: ${settings.viewerUrl || "none"}`,
       event.threadID,
       event.messageID
     );
@@ -437,27 +395,22 @@ async function handleCommand({ api, event, args = [], agent }) {
   if (limitMatch) {
     const val = Math.max(50, Number(limitMatch[1]));
     userSettings.set(key, { ...settings, maxPublicLines: val });
-    return safeSendMessage(api, stylize(`Limite public : ${val} lignes.`, settings.stylized), event.threadID, event.messageID);
+    return safeSendMessage(api, `Limite public : ${val} lignes.`, event.threadID, event.messageID);
   }
   const pdfMatch = lower.match(/^reglage\s+pdf\s+(on|off)$/i);
   if (pdfMatch) {
     userSettings.set(key, { ...settings, pdfMask: pdfMatch[1] === "on" });
-    return safeSendMessage(api, stylize(`Masquage PDF : ${pdfMatch[1]}.`, settings.stylized), event.threadID, event.messageID);
-  }
-  const styleMatch = lower.match(/^reglage\s+style\s+(on|off)$/i);
-  if (styleMatch) {
-    userSettings.set(key, { ...settings, stylized: styleMatch[1] === "on" });
-    return safeSendMessage(api, stylize(`Clavier stylise : ${styleMatch[1]}.`, settings.stylized), event.threadID, event.messageID);
+    return safeSendMessage(api, `Masquage PDF : ${pdfMatch[1]}.`, event.threadID, event.messageID);
   }
   const installMatch = lower.match(/^reglage\s+install\s+(on|off)$/i);
   if (installMatch) {
     userSettings.set(key, { ...settings, autoInstall: installMatch[1] === "on" });
-    return safeSendMessage(api, stylize(`Auto-install cmd : ${installMatch[1]}.`, settings.stylized), event.threadID, event.messageID);
+    return safeSendMessage(api, `Auto-install cmd : ${installMatch[1]}.`, event.threadID, event.messageID);
   }
   const viewerMatch = raw.match(/^reglage\s+viewer\s+(https?:\/\/\S+)$/i);
   if (viewerMatch) {
     userSettings.set(key, { ...settings, viewerUrl: viewerMatch[1].replace(/\/+$/, "") });
-    return safeSendMessage(api, stylize("URL /view mise a jour.", settings.stylized), event.threadID, event.messageID);
+    return safeSendMessage(api, "URL /view mise a jour.", event.threadID, event.messageID);
   }
 
   if (/^(montre|liste|affiche|voir)\s+(mes\s+)?(d[ée]p[ôo]ts?|repos?)/i.test(lower)) {
@@ -469,17 +422,17 @@ async function handleCommand({ api, event, args = [], agent }) {
     }));
     repoState.set(key, state);
     if (!state.list.length) {
-      return safeSendMessage(api, stylize("Aucun depot trouve.", settings.stylized), event.threadID, event.messageID);
+      return safeSendMessage(api, "Aucun depot trouve.", event.threadID, event.messageID);
     }
     const out = state.list.map((r, i) => `${i + 1}. ${r.private ? "🔒" : "🌐"} ${r.repo} (${r.branch})`);
-    return safeSendMessage(api, [stylize("Depots :", settings.stylized), ...out].join("\n"), event.threadID, event.messageID);
+    return safeSendMessage(api, ["Depots :", ...out].join("\n"), event.threadID, event.messageID);
   }
 
   const num = lower.match(/^(?:repo|d[ée]p[ôo]t|ouvre|choisis)?\s*(\d+)$/i);
   if (num && state.list.length) {
     const chosen = state.list[Number(num[1]) - 1];
     if (!chosen) {
-      return safeSendMessage(api, stylize("Numero invalide.", settings.stylized), event.threadID, event.messageID);
+      return safeSendMessage(api, "Numero invalide.", event.threadID, event.messageID);
     }
     state.active = { repo: chosen.repo, branch: chosen.branch };
     repoState.set(key, state);
@@ -491,7 +444,7 @@ async function handleCommand({ api, event, args = [], agent }) {
   const modMatch = raw.match(/^(?:modifie|ecris|cree|remplace)\s+([^\s]+)\s+([\s\S]+)$/i);
   if (modMatch) {
     if (!state.active || !state.active.repo) {
-      return safeSendMessage(api, stylize("Choisis d abord un depot.", settings.stylized), event.threadID, event.messageID);
+      return safeSendMessage(api, "Choisis d abord un depot.", event.threadID, event.messageID);
     }
     const filePath = modMatch[1].replace(/^\/+/, "");
     const nextContent = scrub(modMatch[2].replace(/^```[a-z]*\s*|\s*```$/g, ""));
@@ -511,8 +464,8 @@ async function handleCommand({ api, event, args = [], agent }) {
     const header = navLine(repo, branch, filePath);
     const caption = [
       header,
-      stylize(current ? "Modif prete (SHA ok)." : "Creation prete.", settings.stylized),
-      stylize("Reagis avec 👍 ou dis « oui » pour enregistrer, ❌ pour annuler.", settings.stylized)
+      current ? "Modif prete (SHA ok)." : "Creation prete.",
+      "Reagis avec 👍 ou dis « oui » pour enregistrer, ❌ pour annuler."
     ].join("\n");
 
     return sendCodeAsPdf({
@@ -528,7 +481,7 @@ async function handleCommand({ api, event, args = [], agent }) {
   const fileMatch = raw.match(/^(?:vas?\s+sur|ouvre|lis|affiche)\s+([^\s]+\.[a-z0-9_-]+)$/i);
   if (fileMatch) {
     if (!state.active || !state.active.repo) {
-      return safeSendMessage(api, stylize("Choisis d abord un depot.", settings.stylized), event.threadID, event.messageID);
+      return safeSendMessage(api, "Choisis d abord un depot.", event.threadID, event.messageID);
     }
     const filePath = fileMatch[1].replace(/^\/+/, "");
     const { repo, branch } = state.active;
@@ -552,14 +505,14 @@ async function handleCommand({ api, event, args = [], agent }) {
       event,
       title: `${repo} (${branch}) -> ${filePath} (${totalLines} lignes)`,
       code: safeContent,
-      caption: `${header}\n${stylize(reason, settings.stylized)}`,
+      caption: `${header}\n${reason}`,
       viewerUrl: buildViewerUrl(repo, branch, filePath, settings)
     });
   }
 
   return safeSendMessage(
     api,
-    stylize("Commandes : montre mes depots, numero, vas sur fichier, modifie fichier <code/texte>, reglages.", settings.stylized),
+    "Commandes : montre mes depots, numero, vas sur fichier, modifie fichier <code/texte>, reglages.",
     event.threadID,
     event.messageID
   );
